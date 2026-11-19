@@ -704,6 +704,15 @@ export class DriversService {
     // Compare-and-set on the target's observed owner prevents another admin
     // from silently overwriting a device that changed hands after our read.
     return this.prisma.$transaction(async (tx) => {
+      const lockedDrivers = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "drivers"
+        WHERE "id" = ${driverId}
+        FOR NO KEY UPDATE
+      `;
+      if (lockedDrivers.length !== 1) {
+        throw new BadRequestException("Chofer no encontrado");
+      }
+
       await tx.driver.update({
         where: { id: driverId },
         data: { updatedAt: new Date() },

@@ -751,9 +751,9 @@ export class CommissionService {
         sourceType: true,
         status: true,
         reference: true,
-        approvedAt: true,
         settlementBatchId: true,
         createdAt: true,
+        approvedAt: true,
         paidAt: true,
       },
     });
@@ -837,10 +837,10 @@ export class CommissionService {
           reference: true,
           entityId: true,
           type: true,
+          currency: true,
           amount: true,
           netAmount: true,
           taxAmount: true,
-          currency: true,
           status: true,
         },
       });
@@ -941,6 +941,7 @@ export class CommissionService {
           reversal.status !== "COMPLETED"
         ) {
           discrepancies.push(
+            `Commission ${c.id} reversal ledger financial identity mismatch`,
             `Commission ${c.id} reversal ledger attribution/amount/status mismatch`,
           );
         }

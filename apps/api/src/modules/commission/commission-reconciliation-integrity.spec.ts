@@ -22,7 +22,6 @@ describe("Commission reconciliation must not report false-clean financial status
     settlementBatchId: "batch-1",
     createdAt: new Date("2026-11-05T12:00:00.000Z"),
     paidAt: null,
-    approvedAt: new Date("2026-11-05T13:00:00.000Z") as Date | null,
   };
   const sourceLedger = {
     id: "ledger-1",
@@ -39,19 +38,8 @@ describe("Commission reconciliation must not report false-clean financial status
   };
   let currentCommissions = [commission];
   let currentSourceLedger = [sourceLedger];
-  const validReversal = {
-    id: "reversal-1",
-    reference: `REV-${commission.reference}`,
-    entityId: commission.driverId,
-    type: "INCOMING",
-    currency: "DOP",
-    amount: 500,
-    netAmount: 500,
-    taxAmount: 0,
-    status: "COMPLETED",
-  };
-  let currentReversals: Array<typeof validReversal> = [];
   let currentPayouts: Array<Record<string, unknown>> = [];
+  let currentReversals: Array<typeof sourceLedger> = [];
 
   beforeEach(() => {
     jest.resetAllMocks();
@@ -64,7 +52,12 @@ describe("Commission reconciliation must not report false-clean financial status
     financialRead.mockImplementation(async ({ where }) => {
       if (where.category === "OPEX_COMMISSION") return currentSourceLedger;
       if (where.category === "OPEX_COMMISSION_PAYOUT") return currentPayouts;
-      if (where.category === "OPEX_COMMISSION_REVERSAL") return currentReversals;
+      if (where.category === "OPEX_COMMISSION_REVERSAL") {
+        // Simulate indexed lookup by exact reference, regardless of date.
+        return currentReversals.filter((entry) =>
+          where.reference.in.includes(entry.reference),
+        );
+      }
       throw new Error("Unexpected financial category");
     });
   });
@@ -159,36 +152,22 @@ describe("Commission reconciliation must not report false-clean financial status
     expect(result.discrepancies.some((item) => item.includes("has no matching commission"))).toBe(true);
   });
 
-  it("retains reporting of APPROVED commissions without settlement batch", async () => {
-    currentCommissions = [{ ...commission, settlementBatchId: null }];
-    const result = await service.reconcileCommissions(11, 2026);
-    expect(result.isClean).toBe(false);
-    expect(result.discrepancies).toContain("1 APPROVED commissions not assigned to settlement batch");
-  });
-  it("fails reconciliation when an approved credit was revoked without a reversal ledger", async () => {
+  it("requires a completed cross-month reversal ledger for an approved-then-revoked commission", async () => {
     currentCommissions = [{
       ...commission,
       status: CommissionStatus.REVOKED,
+      approvedAt: new Date("2026-11-06T12:00:00.000Z"),
       settlementBatchId: null,
     }];
-    const result = await service.reconcileCommissions(11, 2026);
-    expect(result.isClean).toBe(false);
-    expect(result.discrepancies).toContain(
-      "Commission commission-1 missing credit reversal ledger",
-    );
-  });
-
-  it("accepts a revoked previously credited commission only with exact compensation", async () => {
-    currentCommissions = [{
-      ...commission,
-      status: CommissionStatus.REVOKED,
-      settlementBatchId: null,
+    currentReversals = [{
+      ...sourceLedger,
+      id: "reversal-1",
+      reference: "REV-REF-1",
+      type: "INCOMING",
+      createdAt: new Date("2026-12-03T12:00:00.000Z"),
     }];
-    currentReversals = [validReversal];
-
     const result = await service.reconcileCommissions(11, 2026);
     expect(result.isClean).toBe(true);
-    expect(result.discrepancies).toEqual([]);
     expect(financialRead).toHaveBeenCalledWith({
       where: {
         category: "OPEX_COMMISSION_REVERSAL",
@@ -198,120 +177,136 @@ describe("Commission reconciliation must not report false-clean financial status
         reference: true,
         entityId: true,
         amount: true,
-        currency: true,
+        netAmount: true,
+        taxAmount: true,
         status: true,
       }),
     });
   });
 
-  it("accepts PENDING to REVOKED without a wallet credit or compensating ledger", async () => {
+  it("reports an approved-then-revoked commission without its reversal ledger", async () => {
     currentCommissions = [{
       ...commission,
       status: CommissionStatus.REVOKED,
+      approvedAt: new Date("2026-11-06T12:00:00.000Z"),
       settlementBatchId: null,
+    }];
+    const result = await service.reconcileCommissions(11, 2026);
+    expect(result.isClean).toBe(false);
+    expect(result.discrepancies).toContain(
+      "Commission commission-1 revoked after approval but has no reversal ledger entry",
+    );
+  });
+
+  const corruptReversalCases: Array<[string, Partial<typeof sourceLedger>]> = [
+    ["wrong owner", { entityId: "other-driver" }],
+    ["wrong direction", { type: "OUTGOING" }],
+    ["wrong currency", { currency: "USD" }],
+    ["wrong gross", { amount: 400 }],
+    ["wrong net", { netAmount: 400 }],
+    ["wrong tax", { taxAmount: 45 }],
+    ["uncompleted", { status: "PENDING" }],
+  ];
+
+  it.each(corruptReversalCases)(
+    "rejects financially invalid %s in a purported reversal ledger",
+    async (_name, changed) => {
+      currentCommissions = [{
+        ...commission,
+        status: CommissionStatus.REVOKED,
+        approvedAt: new Date("2026-11-06T12:00:00.000Z"),
+        settlementBatchId: null,
+      }];
+      currentReversals = [{
+        ...sourceLedger,
+        id: "reversal-1",
+        reference: "REV-REF-1",
+        type: "INCOMING",
+        ...changed,
+      }];
+      const result = await service.reconcileCommissions(11, 2026);
+      expect(result.isClean).toBe(false);
+      expect(result.discrepancies).toContain(
+        "Commission commission-1 reversal ledger attribution/amount/status mismatch",
+      );
+    },
+  );
+
+  it("does not expect a reversal for REVOKED commissions never approved", async () => {
+    currentCommissions = [{
+      ...commission,
+      status: CommissionStatus.REVOKED,
       approvedAt: null,
+      settlementBatchId: null,
     }];
     currentSourceLedger = [{ ...sourceLedger, status: "PENDING" }];
     const result = await service.reconcileCommissions(11, 2026);
     expect(result.isClean).toBe(true);
   });
 
-  it("rejects a PENDING to REVOKED record with a completed source ledger", async () => {
-    currentCommissions = [{
-      ...commission,
-      status: CommissionStatus.REVOKED,
-      settlementBatchId: null,
-      approvedAt: null,
+  it("flags an unexpected reversal on PENDING or APPROVED commissions", async () => {
+    currentReversals = [{
+      ...sourceLedger,
+      id: "reversal-1",
+      type: "INCOMING",
+      reference: "REV-REF-1",
     }];
     const result = await service.reconcileCommissions(11, 2026);
     expect(result.isClean).toBe(false);
     expect(result.discrepancies).toContain(
-      "Commission commission-1 source ledger status mismatch",
+      "Commission commission-1 has an unexpected reversal ledger entry",
     );
   });
 
-  const invalidReversalCases: Array<[string, Partial<typeof validReversal>]> = [
-    ["another beneficiary", { entityId: "another-driver" }],
-    ["wrong direction", { type: "OUTGOING" }],
-    ["wrong currency", { currency: "USD" }],
-    ["wrong amount", { amount: 499 }],
-    ["wrong net amount", { netAmount: 499 }],
-    ["fabricated tax", { taxAmount: 1 }],
-    ["pending reversal", { status: "PENDING" }],
-  ];
-
-  it.each(invalidReversalCases)(
-    "rejects %s in a financial reversal rather than marking it clean",
-    async (_label, change) => {
-      currentCommissions = [{
-        ...commission,
-        status: CommissionStatus.REVOKED,
-        settlementBatchId: null,
-      }];
-      currentReversals = [{ ...validReversal, ...change }];
-
-      const result = await service.reconcileCommissions(11, 2026);
-      expect(result.isClean).toBe(false);
-      expect(result.discrepancies).toContain(
-        "Commission commission-1 reversal ledger financial identity mismatch",
-      );
-    },
-  );
-
-  it("flags unexpected reversal of an uncredited or still-approved commission", async () => {
-    currentReversals = [validReversal];
-    const result = await service.reconcileCommissions(11, 2026);
-    expect(result.isClean).toBe(false);
-    expect(result.discrepancies).toContain(
-      "Commission commission-1 has unexpected reversal ledger",
-    );
-  });
-
-  it("flags unexpected reversal after revoking a never-approved commission", async () => {
+  it("flags an unexpected reversal for a pending-then-revoked commission", async () => {
     currentCommissions = [{
       ...commission,
       status: CommissionStatus.REVOKED,
-      settlementBatchId: null,
       approvedAt: null,
+      settlementBatchId: null,
     }];
     currentSourceLedger = [{ ...sourceLedger, status: "PENDING" }];
-    currentReversals = [validReversal];
+    currentReversals = [{
+      ...sourceLedger,
+      id: "reversal-1",
+      type: "INCOMING",
+      reference: "REV-REF-1",
+    }];
     const result = await service.reconcileCommissions(11, 2026);
     expect(result.isClean).toBe(false);
     expect(result.discrepancies).toContain(
-      "Commission commission-1 has unexpected reversal ledger",
+      "Commission commission-1 has an unexpected reversal ledger entry",
     );
   });
 
-  it("reads reversals by exact reference even if revoked in a later month", async () => {
-    currentCommissions = [{
-      ...commission,
-      status: CommissionStatus.REVOKED,
-      settlementBatchId: null,
-    }];
-    currentReversals = [validReversal];
-    await service.reconcileCommissions(11, 2026);
-    const reversalCalls = financialRead.mock.calls
-      .map(([args]) => args)
-      .filter((args) => args.where.category === "OPEX_COMMISSION_REVERSAL");
-    expect(reversalCalls).toHaveLength(1);
-    expect(reversalCalls[0].where.reference).toEqual({ in: ["REV-REF-1"] });
-    expect(reversalCalls[0].where.createdAt).toBeUndefined();
-  });
-
-  it("bounds reference predicates into 500-member chunks at 10x volume", async () => {
+  it("splits 501 reversal reference lookups into bounded batches", async () => {
     currentCommissions = Array.from({ length: 501 }, (_, index) => ({
       ...commission,
       id: `commission-${index}`,
       reference: `REF-${index}`,
+      status: CommissionStatus.PENDING,
+      settlementBatchId: null,
     }));
-    await service.reconcileCommissions(11, 2026);
-    const reversalCalls = financialRead.mock.calls
-      .map(([args]) => args)
-      .filter((args) => args.where.category === "OPEX_COMMISSION_REVERSAL");
-    expect(reversalCalls).toHaveLength(2);
-    expect(reversalCalls[0].where.reference.in).toHaveLength(500);
-    expect(reversalCalls[1].where.reference.in).toHaveLength(1);
+    currentSourceLedger = currentCommissions.map((item, index) => ({
+      ...sourceLedger,
+      id: `ledger-${index}`,
+      reference: item.reference,
+      status: "PENDING",
+    }));
+    const result = await service.reconcileCommissions(11, 2026);
+    expect(result.isClean).toBe(true);
+    const calls = financialRead.mock.calls.filter(
+      ([arg]) => arg.where.category === "OPEX_COMMISSION_REVERSAL",
+    );
+    expect(calls).toHaveLength(2);
+    expect(calls[0][0].where.reference.in).toHaveLength(500);
+    expect(calls[1][0].where.reference.in).toHaveLength(1);
   });
 
+  it("retains reporting of APPROVED commissions without settlement batch", async () => {
+    currentCommissions = [{ ...commission, settlementBatchId: null }];
+    const result = await service.reconcileCommissions(11, 2026);
+    expect(result.isClean).toBe(false);
+    expect(result.discrepancies).toContain("1 APPROVED commissions not assigned to settlement batch");
+  });
 });

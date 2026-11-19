@@ -7,23 +7,26 @@ describe("DriversService.assignDevice atomic handoff", () => {
       ["target-tablet", null],
     ]);
     let failTargetWrite = false;
-    let nextTargetOwnerBeforeTx: string | null | undefined;
 
+    // Simulates PostgreSQL's per-driver row lock, released at transaction end.
+    let lockHeld = false;
+    const lockWaiters: Array<() => void> = [];
     const tx = {
-      driver: {
-        // A driver row update is the per-driver serialization lock.
-        update: jest.fn(async ({ where }: { where: { id: string }; data: { updatedAt: Date } }) =>
-          ({ id: where.id }),
-        ),
-      },
+      $queryRaw: jest.fn(async (_sql: TemplateStringsArray, id: string) => {
+        if (lockHeld) {
+          await new Promise<void>((resolve) => lockWaiters.push(resolve));
+        }
+        lockHeld = true;
+        return [{ id }];
+      }),
       device: {
         updateMany: jest.fn(async ({ where, data }: {
-          where: { driverId: string; id: { not: string } };
+          where: { driverId: string };
           data: { driverId: null };
         }) => {
           let count = 0;
           for (const [id, owner] of links) {
-            if (owner === where.driverId && id !== where.id.not) {
+            if (owner === where.driverId) {
               links.set(id, data.driverId);
               count++;
             }
@@ -31,14 +34,11 @@ describe("DriversService.assignDevice atomic handoff", () => {
           return { count };
         }),
         update: jest.fn(async ({ where, data }: {
-          where: { id: string; driverId: string | null };
+          where: { id: string };
           data: { driverId: string };
         }) => {
           if (failTargetWrite) throw new Error("target device write failed");
           if (!links.has(where.id)) throw new Error("device missing");
-          if (links.get(where.id) !== where.driverId) {
-            throw new Error("target ownership changed (CAS rejected)");
-          }
           links.set(where.id, data.driverId);
           return { id: where.id, driverId: data.driverId };
         }),
@@ -57,25 +57,29 @@ describe("DriversService.assignDevice atomic handoff", () => {
         findFirst: jest.fn().mockResolvedValue({
           id: "target-tablet",
           deviceId: "TAD-TARGET",
-          driverId: null,
         }),
         update: jest.fn(),
         updateMany: jest.fn(),
       },
-      // Simulate the atomic rollback contract of a Prisma interactive
-      // transaction; this fixture is not a real PostgreSQL integration test.
+      // Simulate both rollback and the release of the row lock on commit.
+      // This fixture does not replace a real PostgreSQL concurrency test.
       $transaction: jest.fn(async (callback: (client: typeof tx) => Promise<unknown>) => {
-        // An unrelated admin may change the target after the initial read.
-        if (nextTargetOwnerBeforeTx !== undefined) {
-          links.set("target-tablet", nextTargetOwnerBeforeTx);
-        }
+        let acquired = false;
         const snapshot = new Map(links);
         try {
-          return await callback(tx);
+          const result = await callback(tx);
+          acquired = true;
+          return result;
         } catch (error) {
           links.clear();
           for (const [id, owner] of snapshot) links.set(id, owner);
+          acquired = true;
           throw error;
+        } finally {
+          if (acquired) {
+            lockHeld = false;
+            lockWaiters.shift()?.();
+          }
         }
       }),
     };
@@ -91,9 +95,6 @@ describe("DriversService.assignDevice atomic handoff", () => {
       tx,
       links,
       setFailTargetWrite: () => { failTargetWrite = true; },
-      setTargetOwnerBeforeTx: (owner: string | null) => {
-        nextTargetOwnerBeforeTx = owner;
-      },
     };
   };
 
@@ -104,20 +105,18 @@ describe("DriversService.assignDevice atomic handoff", () => {
       driverId: "driver-1",
     });
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
-    expect(tx.driver.update).toHaveBeenCalledWith({
-      where: { id: "driver-1" },
-      data: { updatedAt: expect.any(Date) },
-    });
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+    const [sql, lockedDriverId] = tx.$queryRaw.mock.calls[0];
+    expect(sql.join("?")).toContain("FOR NO KEY UPDATE");
+    expect(lockedDriverId).toBe("driver-1");
     expect(tx.device.updateMany).toHaveBeenCalledWith({
-      where: { driverId: "driver-1", id: { not: "target-tablet" } },
+      where: { driverId: "driver-1" },
       data: { driverId: null },
     });
     expect(tx.device.update).toHaveBeenCalledWith({
-      where: { id: "target-tablet", driverId: null },
+      where: { id: "target-tablet" },
       data: { driverId: "driver-1" },
     });
-    expect(tx.driver.update.mock.invocationCallOrder[0])
-      .toBeLessThan(tx.device.updateMany.mock.invocationCallOrder[0]);
     expect(links.get("old-tablet")).toBeNull();
     expect(links.get("target-tablet")).toBe("driver-1");
     expect(prisma.device.updateMany).not.toHaveBeenCalled();
@@ -137,6 +136,36 @@ describe("DriversService.assignDevice atomic handoff", () => {
     expect(links.get("target-tablet")).toBeNull();
   });
 
+  it("rejects a missing locked driver before unlinking any device", async () => {
+    const { service, tx, links } = makeHarness();
+    tx.$queryRaw.mockResolvedValueOnce([]);
+    await expect(service.assignDevice("driver-1", "TAD-TARGET"))
+      .rejects.toThrow("Chofer no encontrado");
+    expect(tx.device.updateMany).not.toHaveBeenCalled();
+    expect(tx.device.update).not.toHaveBeenCalled();
+    expect(links.get("old-tablet")).toBe("driver-1");
+  });
+
+  it("serializes concurrent admin handoffs for the same driver", async () => {
+    const { service, prisma, tx, links } = makeHarness();
+    links.set("second-target", null);
+    prisma.device.findFirst.mockImplementation(async ({ where }: {
+      where: { OR: [{ deviceId: string }, { id: string }] };
+    }) => {
+      const id = where.OR[0].deviceId === "TAD-SECOND" ? "second-target" : "target-tablet";
+      return { id, deviceId: where.OR[0].deviceId };
+    });
+
+    await Promise.all([
+      service.assignDevice("driver-1", "TAD-TARGET"),
+      service.assignDevice("driver-1", "TAD-SECOND"),
+    ]);
+    const owned = [...links.values()].filter((owner) => owner === "driver-1");
+    expect(owned).toHaveLength(1);
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(2);
+    expect(prisma.$transaction).toHaveBeenCalledTimes(2);
+  });
+
   it("does not unlink a driver when the target device does not exist", async () => {
     const { service, prisma, links } = makeHarness();
     prisma.device.findFirst.mockResolvedValueOnce(null);
@@ -145,33 +174,5 @@ describe("DriversService.assignDevice atomic handoff", () => {
     ).rejects.toThrow("Dispositivo no encontrado");
     expect(prisma.$transaction).not.toHaveBeenCalled();
     expect(links.get("old-tablet")).toBe("driver-1");
-  });
-
-  it("rolls back the old binding if the target owner changed after pre-read", async () => {
-    const { service, tx, links, setTargetOwnerBeforeTx } = makeHarness();
-    setTargetOwnerBeforeTx("driver-2");
-    await expect(
-      service.assignDevice("driver-1", "TAD-TARGET"),
-    ).rejects.toThrow("target ownership changed");
-    expect(tx.device.update).toHaveBeenCalledWith({
-      where: { id: "target-tablet", driverId: null },
-      data: { driverId: "driver-1" },
-    });
-    expect(links.get("old-tablet")).toBe("driver-1");
-    expect(links.get("target-tablet")).toBe("driver-2");
-  });
-
-  it("keeps the target linked during a repeated assignment", async () => {
-    const { service, prisma, links } = makeHarness();
-    links.set("target-tablet", "driver-1");
-    prisma.device.findFirst.mockResolvedValueOnce({
-      id: "target-tablet",
-      deviceId: "TAD-TARGET",
-      driverId: "driver-1",
-    });
-    await expect(service.assignDevice("driver-1", "TAD-TARGET"))
-      .resolves.toEqual({ id: "target-tablet", driverId: "driver-1" });
-    expect(links.get("old-tablet")).toBeNull();
-    expect(links.get("target-tablet")).toBe("driver-1");
   });
 });

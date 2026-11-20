@@ -1,5 +1,5 @@
 import type { ExecutionContext } from "@nestjs/common";
-import { ForbiddenException } from "@nestjs/common";
+import { ForbiddenException, UnauthorizedException } from "@nestjs/common";
 import * as jwt from "jsonwebtoken";
 import type { PrismaService } from "../../prisma/prisma.service";
 import { DeviceTokenGuard } from "./device-token.guard";
@@ -20,17 +20,17 @@ describe("DeviceTokenGuard device ownership", () => {
 
   const contextFor = (overrides: Record<string, unknown> = {}) => {
     const request = {
-      body: { deviceId: "TAD-A" },
-      query: {},
-      params: {},
-      ...overrides,
       headers: {
         "x-device-token": jwt.sign(
-          { deviceId: "TAD-A", type: "OFFLINE_LICENSE" },
+          { deviceId: "TAD-A", type: "DEVICE_AUTH" },
           signingKey,
         ),
         ...(overrides.headers as Record<string, unknown> | undefined),
       },
+      body: { deviceId: "TAD-A" },
+      query: {},
+      params: {},
+      ...overrides,
     };
     return {
       context: {
@@ -39,6 +39,76 @@ describe("DeviceTokenGuard device ownership", () => {
       request,
     };
   };
+
+  it.each(["OFFLINE_LICENSE", "KILLSWITCH_GRACE", "pairing", "user_session"])(
+    "rejects a signed %s JWT, even for the correct device",
+    async (type) => {
+      const token = jwt.sign({ deviceId: "TAD-A", type }, signingKey);
+      const { context, request } = contextFor({
+        headers: { "x-device-token": token },
+      });
+      await expect(guard.canActivate(context)).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
+      expect(findUnique).not.toHaveBeenCalled();
+      expect(request).not.toHaveProperty("authenticatedDeviceId");
+    },
+  );
+
+  it("rejects an otherwise signed token without an explicit device purpose", async () => {
+    const token = jwt.sign({ deviceId: "TAD-A" }, signingKey);
+    const { context } = contextFor({
+      headers: { "x-device-token": token },
+    });
+    await expect(guard.canActivate(context)).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(findUnique).not.toHaveBeenCalled();
+  });
+
+  it("rejects a device token using an unexpected JWT algorithm", async () => {
+    const token = jwt.sign(
+      { deviceId: "TAD-A", type: "DEVICE_AUTH" },
+      signingKey,
+      { algorithm: "HS384" },
+    );
+    const { context } = contextFor({
+      headers: { "x-device-token": token },
+    });
+    await expect(guard.canActivate(context)).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(findUnique).not.toHaveBeenCalled();
+  });
+
+  it("rejects a valid-purpose token with an invalid signature", async () => {
+    const token = jwt.sign(
+      { deviceId: "TAD-A", type: "DEVICE_AUTH" },
+      "wrong-fixture-key",
+    );
+    const { context } = contextFor({
+      headers: { "x-device-token": token },
+    });
+    await expect(guard.canActivate(context)).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(findUnique).not.toHaveBeenCalled();
+  });
+
+  it("rejects an expired device credential", async () => {
+    const token = jwt.sign(
+      { deviceId: "TAD-A", type: "DEVICE_AUTH" },
+      signingKey,
+      { expiresIn: -1 },
+    );
+    const { context } = contextFor({
+      headers: { "x-device-token": token },
+    });
+    await expect(guard.canActivate(context)).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(findUnique).not.toHaveBeenCalled();
+  });
 
   it("authorizes a device requesting only its own resources", async () => {
     const { context, request } = contextFor();
@@ -56,7 +126,7 @@ describe("DeviceTokenGuard device ownership", () => {
     [{ query: { device_id: "TAD-B" } }, "GET /assets/manifest"],
     [{ headers: { "x-device-id": "TAD-B" } }, "conflicting device header"],
     [{ params: { deviceId: "TAD-B" } }, "path-scoped device"],
-  ])("rejects cross-device access (%s, %s)", async (override, description) => {
+  ])("rejects cross-device access (%s, %s)", async (override) => {
     const { context } = contextFor(override);
     await expect(guard.canActivate(context)).rejects.toBeInstanceOf(
       ForbiddenException,

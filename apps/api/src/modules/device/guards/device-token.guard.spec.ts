@@ -20,6 +20,10 @@ describe("DeviceTokenGuard device ownership", () => {
 
   const contextFor = (overrides: Record<string, unknown> = {}) => {
     const request = {
+      body: { deviceId: "TAD-A" },
+      query: {},
+      params: {},
+      ...overrides,
       headers: {
         "x-device-token": jwt.sign(
           { deviceId: "TAD-A", type: "DEVICE_AUTH" },
@@ -27,10 +31,6 @@ describe("DeviceTokenGuard device ownership", () => {
         ),
         ...(overrides.headers as Record<string, unknown> | undefined),
       },
-      body: { deviceId: "TAD-A" },
-      query: {},
-      params: {},
-      ...overrides,
     };
     return {
       context: {
@@ -120,13 +120,15 @@ describe("DeviceTokenGuard device ownership", () => {
     expect(request).toHaveProperty("authenticatedDeviceId", "TAD-A");
   });
 
-  it.each([
+  const crossDeviceCases: Array<[Record<string, unknown>, string]> = [
     [{ body: { deviceId: "TAD-B" } }, "POST /device/sync"],
     [{ body: { device_id: "TAD-B" } }, "POST /device/bulk-sync"],
     [{ query: { device_id: "TAD-B" } }, "GET /assets/manifest"],
     [{ headers: { "x-device-id": "TAD-B" } }, "conflicting device header"],
     [{ params: { deviceId: "TAD-B" } }, "path-scoped device"],
-  ])("rejects cross-device access (%s, %s)", async (override) => {
+  ];
+
+  it.each(crossDeviceCases)("rejects cross-device access (%s, %s)", async (override) => {
     const { context } = contextFor(override);
     await expect(guard.canActivate(context)).rejects.toBeInstanceOf(
       ForbiddenException,

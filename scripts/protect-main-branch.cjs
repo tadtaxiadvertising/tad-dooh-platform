@@ -91,8 +91,13 @@ function assertInstalled(config) {
       !Array.isArray(checks.checks) ||
       !checks.checks.some(c => c.context === CHECK_NAME && c.app_id === GITHUB_ACTIONS_APP_ID) ||
       config?.enforce_admins?.enabled !== true ||
+<<<<<<< HEAD
       !Number.isInteger(approvals?.required_approving_review_count) ||
       approvals.required_approving_review_count < 1 ||
+=======
+      !Number.isInteger(approvals?.required_approving_review_count) ||
+      approvals.required_approving_review_count < 1 ||
+>>>>>>> 09cad233
       approvals?.dismiss_stale_reviews !== true ||
       approvals?.require_last_push_approval !== true ||
       config?.required_conversation_resolution?.enabled !== true ||
@@ -143,8 +148,10 @@ module.exports = {
 
 if (require.main === module) {
   try {
+<<<<<<< HEAD
     if (process.argv.length > 3) throw new Error("UNEXPECTED_ARGUMENTS");
     run({ mode: process.argv.length === 2 ? "--plan" : process.argv[2] });
+>>>>>>> 09cad233 (fix(release): add admin-only fail-closed main protection installer (#313))
   } catch (error) {
     console.error("[protect-main] REFUSED (" + error.message + "). No claim of completed protection.");
     process.exitCode = 1;

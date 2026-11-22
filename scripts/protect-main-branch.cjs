@@ -151,7 +151,10 @@ if (require.main === module) {
 <<<<<<< HEAD
     if (process.argv.length > 3) throw new Error("UNEXPECTED_ARGUMENTS");
     run({ mode: process.argv.length === 2 ? "--plan" : process.argv[2] });
->>>>>>> 09cad233 (fix(release): add admin-only fail-closed main protection installer (#313))
+=======
+    if (process.argv.length > 3) throw new Error("UNEXPECTED_ARGUMENTS");
+    run({ mode: process.argv.length === 2 ? "--plan" : process.argv[2] });
+>>>>>>> 119a7ef0 (fix(release): reject extra CLI arguments before any GitHub write (#313))
   } catch (error) {
     console.error("[protect-main] REFUSED (" + error.message + "). No claim of completed protection.");
     process.exitCode = 1;

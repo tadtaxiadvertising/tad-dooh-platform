@@ -109,6 +109,60 @@ test.describe("Driver registration public routing", () => {
     expect(requestCount).toBe(1);
   });
 
+  test("communicates progress, moves focus and keeps passwords hidden by default", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.goto("/register");
+    const progress = page.getByRole("progressbar");
+    const steps = page.getByRole("list", { name: "Pasos del registro" });
+    await expect(progress).toHaveAttribute("aria-valuenow", "0");
+    await expect(steps.locator('[aria-current="step"]')).toHaveText("Tu perfil");
+
+    await page.getByLabel("Nombre completo").fill("María Conductora");
+    await page.getByLabel("Teléfono").fill("8095550101");
+    await page.getByRole("button", { name: "Continuar" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Cuéntanos sobre tu vehículo" }),
+    ).toBeFocused();
+    await expect(progress).toHaveAttribute("aria-valuenow", "1");
+    await expect(steps.locator('[aria-current="step"]')).toHaveText(
+      "Tu vehículo",
+    );
+
+    await page.getByLabel("Modelo del vehículo").fill("Toyota Prius");
+    await page.getByLabel("Placa").fill("A123456");
+    await page.getByRole("button", { name: "Continuar" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Protege tu cuenta" }),
+    ).toBeFocused();
+    await expect(progress).toHaveAttribute("aria-valuenow", "2");
+    await expect(steps.locator('[aria-current="step"]')).toHaveText("Seguridad");
+    const password = page.locator('input[name="password"]');
+    const confirmation = page.getByLabel("Confirmar contraseña");
+    const visibility = page.getByRole("checkbox", {
+      name: "Mostrar contraseñas",
+    });
+    await password.fill("SafePass123");
+    await confirmation.fill("SafePass123");
+    await expect(password).toHaveAttribute("type", "password");
+    await expect(confirmation).toHaveAttribute("type", "password");
+    await visibility.check();
+    await expect(password).toHaveAttribute("type", "text");
+    await expect(confirmation).toHaveAttribute("type", "text");
+    await page.getByRole("button", { name: "Atrás" }).click();
+    await page.getByRole("button", { name: "Continuar" }).click();
+    await expect(visibility).not.toBeChecked();
+    await expect(password).toHaveAttribute("type", "password");
+    await expect(password).toHaveValue("SafePass123");
+    await expect(confirmation).toHaveValue("SafePass123");
+    expect(
+      await page.locator("main").evaluate((main) => {
+        return main.scrollWidth <= main.clientWidth;
+      }),
+    ).toBeTruthy();
+  });
+
   test("rejects mismatched passwords without sending a request", async ({
     page,
   }) => {

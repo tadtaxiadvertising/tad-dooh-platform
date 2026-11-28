@@ -433,11 +433,15 @@ export default function LandingPage() {
                 ))}
               </ul>
               <a
+                id="campaign-intro-next"
                 className="landing-button landing-button-light"
-                href={advertiserDestination}
-                onClick={() => cta("advertiser_login", "simulator_intro")}
+                href={finalDestination}
+                onClick={() => cta(finalEvent, "simulator_intro")}
               >
-                Entrar a mi portal <ArrowUpRight size={18} aria-hidden="true" />
+                {links.signupEnabled
+                  ? "Solicitar mi campaña"
+                  : "Entrar a mi portal"}{" "}
+                <ArrowUpRight size={18} aria-hidden="true" />
               </a>
               <p className="landing-disclaimer">
                 {links.signupEnabled

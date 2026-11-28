@@ -311,6 +311,43 @@ test('wizard disables back navigation while submitting or after successful regis
 });
 
 
+test('wizard shows visible stage names and hides progress for uncertain outcomes', () => {
+  const props = { step: 3, totalSteps: 4, stepLabels: ['Beneficios', 'Simulación', 'Datos y acuerdos', 'Solicitud recibida'],
+    onNext() {}, onPrev() {}, onClose() {}, children: React.createElement('p', null, 'Fixture') };
+  const active = render(wizard, props);
+  const current = active.find('li', node => node['aria-current'] === 'step');
+  assert.equal(text(current.children), '3. Datos y acuerdos');
+  assert.ok(!active.html.includes('sr-only'), 'Step labels should be visible');
+  assert.ok(active.html.includes('Paso 3 de 3'));
+  assert.equal(active.find('div', node => node.role === 'region').tabIndex, -1);
+  const uncertain = render(wizard, { ...props, outcomeUncertain: true, navigationLocked: true });
+  assert.ok(!uncertain.html.includes('Progreso de incorporación'));
+  assert.ok(uncertain.html.includes('Verificación del registro'));
+  assert.equal(uncertain.find('button', node => node['aria-label'] === 'Volver al paso anterior').disabled, true);
+});
+
+test('receipt is immediately readable in both motion modes and keeps the login action', () => {
+  for (const reduced of [false, true]) {
+    let next = 0;
+    const page = render(success, { onContinue() { next++; }, campaignData: {
+      companyName: 'Fixture', screens: 12, months: 4, budget: 120000, impressions: 123,
+    } }, reduced);
+    assert.ok(!page.html.includes('opacity:0'));
+    assert.ok(!page.html.includes('visibility:hidden'));
+    assert.ok(page.html.includes('Impactos estimados'));
+    assert.ok(page.html.includes('Pendiente de revisión y pago'));
+    const button = page.find('button', node => text(node.children) === 'Ir a iniciar sesión');
+    assert.equal(button.type, 'button');
+    button.onClick();
+    assert.equal(next, 1);
+    assert.equal(page.find('ol', node => React.Children.count(node.children) === 4) != null, true);
+    for (const node of page.elements) assert.equal(node.props.transition?.repeat, undefined);
+  }
+  const missing = render(success, { onContinue() {} });
+  assert.ok(!missing.html.includes('0 pantallas'));
+  assert.ok(!missing.html.includes('Impactos estimados'));
+});
+
 test('registration receipt distinguishes recorded pre-tax subtotal from pending confirmation', () => {
   const props = { companyName: 'Fixture', screens: 12, months: 4, impressions: 123 };
   const verified = render(success, { onContinue() {}, campaignData: { ...props, budget: 120000 } });

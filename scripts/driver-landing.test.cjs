@@ -249,14 +249,18 @@ test('driver hero renders the local approved PNG through next/image with intrins
     'The checked-in PNG must include its final chunk.');
 });
 
-test('driver landing forwards the signup feature flag and preserves its corresponding participation destination', () => {
+test('driver landing gates canonical registration links and preserves disabled-mode destinations', () => {
   for (const [value, enabled] of [[undefined, false], ['false', false], ['true', true]]) {
     const { tree, EarningsLab } = landingHarness({ NEXT_PUBLIC_LANDING_SIGNUP_ENABLED: value });
     assert.equal(tree.find(node => node.type === EarningsLab).props.signupEnabled, enabled);
     const hero = tree.find(node => node.type === 'section' && node.props['aria-labelledby'] === 'hero-title');
     const links = nodes(hero).filter(node => node.type === 'a');
     assert.equal(links[0].props.href, '#calculadora');
-    assert.equal(links[1].props.href, enabled ? '#como-participar' : '#condiciones');
+    assert.equal(links[1].props.href, enabled ? '/register' : '#condiciones');
+    const closing = tree.find(node => node.type === 'section' && node.props['aria-labelledby'] === 'closing-title');
+    const closingLinks = nodes(closing).filter(node => node.type === 'a');
+    assert.equal(closingLinks[0].props.href, enabled ? '/register' : '#como-participar');
+    assert.equal(closingLinks[1].props.href, '/driver/login');
   }
 });
 

@@ -1,11 +1,29 @@
 "use client";
 
-import React, { FormEvent, useRef, useState } from "react";
+import React, { FormEvent, useEffect, useRef, useState } from "react";
 import axios from "axios";
 import Link from "next/link";
 import { TadButton, TadCard, TadInput, TadProgress } from "@tad/ui";
 
 type RegistrationStep = 1 | 2 | 3;
+
+const STEPS = [
+  {
+    label: "Tu perfil",
+    title: "Empecemos contigo",
+    description: "Indícanos tu nombre y el teléfono que usarás para acceder.",
+  },
+  {
+    label: "Tu vehículo",
+    title: "Cuéntanos sobre tu vehículo",
+    description: "Completa los datos del vehículo que deseas incorporar a TAD.",
+  },
+  {
+    label: "Seguridad",
+    title: "Protege tu cuenta",
+    description: "Crea una contraseña para acceder a tu portal de conductor.",
+  },
+] as const;
 
 type RegistrationForm = {
   name: string;
@@ -41,6 +59,17 @@ export function DriverRegistrationWizard() {
   const submissionLocked = useRef(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const previousStep = useRef(step);
+  const currentStep = STEPS[step - 1];
+
+  useEffect(() => {
+    if (previousStep.current !== step || success) {
+      headingRef.current?.focus();
+    }
+    previousStep.current = step;
+  }, [step, success]);
 
   const updateField = (field: keyof RegistrationForm, value: string) => {
     setForm((current) => ({ ...current, [field]: value }));
@@ -65,6 +94,7 @@ export function DriverRegistrationWizard() {
   const handleBack = () => {
     if (submissionLocked.current) return;
     setError("");
+    setShowPassword(false);
     setStep((current) => Math.max(1, current - 1) as RegistrationStep);
   };
 
@@ -100,6 +130,8 @@ export function DriverRegistrationWizard() {
         vehicleModel: form.vehicleModel.trim(),
         licensePlate: form.licensePlate.trim(),
       });
+      setForm(INITIAL_FORM);
+      setShowPassword(false);
       setSuccess(
         "Solicitud registrada. Tu perfil quedó pendiente de aprobación y pago.",
       );
@@ -121,7 +153,13 @@ export function DriverRegistrationWizard() {
         <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-full bg-emerald-400/10 text-2xl text-emerald-300">
           ✓
         </div>
-        <h1 className="text-2xl font-black text-white">Solicitud recibida</h1>
+        <h1
+          ref={headingRef}
+          tabIndex={-1}
+          className="text-2xl font-black text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FFD400]"
+        >
+          Solicitud recibida
+        </h1>
         <p role="status" className="mt-3 text-sm leading-6 text-zinc-300">
           {success}
         </p>
@@ -137,7 +175,7 @@ export function DriverRegistrationWizard() {
 
   return (
     <TadCard variant="elevated" padding="lg" className="w-full max-w-lg">
-      <div className="mb-7">
+      <div className="mb-6">
         <p className="text-xs font-black uppercase tracking-[0.2em] text-[#FFD400]">
           Registro de conductor
         </p>
@@ -145,26 +183,60 @@ export function DriverRegistrationWizard() {
           Únete a la red TAD
         </h1>
         <p className="mt-2 text-sm leading-6 text-zinc-400">
-          Completa tu solicitud en tres pasos. La cuenta queda pendiente hasta
-          la aprobación administrativa.
+          Completa tu solicitud en tres pasos. La incorporación está sujeta a
+          aprobación administrativa y a las condiciones del programa.
         </p>
       </div>
 
       <TadProgress
-        value={step}
+        value={step - 1}
         max={3}
-        label={"Paso " + step + " de 3"}
-        showValue
-        className="mb-8"
+        label={`Paso ${step} de 3`}
+        aria-valuetext={`${step - 1} de 3 pasos completados`}
+        className="mb-3"
       />
+      <ol
+        aria-label="Pasos del registro"
+        className="mb-7 grid grid-cols-3 gap-2 text-xs font-bold"
+      >
+        {STEPS.map((item, index) => (
+          <li
+            key={item.label}
+            aria-current={index + 1 === step ? "step" : undefined}
+            className={
+              index + 1 === step ? "text-[#FFD400]" : "text-zinc-400"
+            }
+          >
+            {item.label}
+          </li>
+        ))}
+      </ol>
 
-      <form onSubmit={handleSubmit} noValidate>
+      <h2
+        id="registration-step-title"
+        ref={headingRef}
+        tabIndex={-1}
+        className="text-xl font-bold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FFD400]"
+      >
+        {currentStep.title}
+      </h2>
+      <p className="mb-5 mt-2 text-sm leading-6 text-zinc-400">
+        {currentStep.description}
+      </p>
+
+      <form
+        onSubmit={handleSubmit}
+        noValidate
+        aria-labelledby="registration-step-title"
+        aria-busy={loading}
+      >
         {step === 1 && (
           <div className="space-y-4">
             <TadInput
               label="Nombre completo"
               name="name"
               autoComplete="name"
+              placeholder="Ej. María Pérez"
               value={form.name}
               onChange={(event) => updateField("name", event.target.value)}
               required
@@ -174,6 +246,7 @@ export function DriverRegistrationWizard() {
               name="phone"
               type="tel"
               autoComplete="tel"
+              placeholder="Ej. 809 555 0101"
               value={form.phone}
               onChange={(event) => updateField("phone", event.target.value)}
               required
@@ -186,6 +259,7 @@ export function DriverRegistrationWizard() {
             <TadInput
               label="Modelo del vehículo"
               name="vehicleModel"
+              placeholder="Ej. Toyota Prius"
               value={form.vehicleModel}
               onChange={(event) =>
                 updateField("vehicleModel", event.target.value)
@@ -195,6 +269,7 @@ export function DriverRegistrationWizard() {
             <TadInput
               label="Placa"
               name="licensePlate"
+              placeholder="Ej. A123456"
               value={form.licensePlate}
               onChange={(event) =>
                 updateField("licensePlate", event.target.value)
@@ -209,8 +284,9 @@ export function DriverRegistrationWizard() {
             <TadInput
               label="Contraseña"
               name="password"
-              type="password"
+              type={showPassword ? "text" : "password"}
               autoComplete="new-password"
+              disabled={loading}
               value={form.password}
               onChange={(event) => updateField("password", event.target.value)}
               hint="Usa al menos 6 caracteres."
@@ -220,8 +296,9 @@ export function DriverRegistrationWizard() {
             <TadInput
               label="Confirmar contraseña"
               name="confirmPassword"
-              type="password"
+              type={showPassword ? "text" : "password"}
               autoComplete="new-password"
+              disabled={loading}
               value={form.confirmPassword}
               onChange={(event) =>
                 updateField("confirmPassword", event.target.value)
@@ -229,6 +306,16 @@ export function DriverRegistrationWizard() {
               required
               minLength={6}
             />
+            <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm text-zinc-200">
+              <input
+                type="checkbox"
+                checked={showPassword}
+                onChange={(event) => setShowPassword(event.target.checked)}
+                disabled={loading}
+                className="h-5 w-5 shrink-0 accent-[#FFD400] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FFD400]"
+              />
+              Mostrar contraseñas
+            </label>
             <p className="rounded-xl border border-white/10 bg-white/[0.03] p-4 text-xs leading-5 text-zinc-400">
               Al enviar, tu solicitud queda pendiente de aprobación y pago. Esta
               pantalla es informativa y no activa una cuenta automáticamente.

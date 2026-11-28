@@ -248,6 +248,12 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Verify reviewed API runtime schema pin
+        run: |
+          set -euo pipefail
+          node scripts/assert-api-runtime-schema.cjs
+          node --test scripts/api-runtime-schema-pin.test.cjs
+
       - name: Prisma validate schema
         env:
           DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/ci_test_db"

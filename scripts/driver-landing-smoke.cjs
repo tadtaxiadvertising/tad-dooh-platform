@@ -321,10 +321,13 @@ async function main() {
         'Signup CTA exposure must match the explicitly expected build mode.');
       const hero = page.locator('section[aria-labelledby="hero-title"]');
       assert.equal(await hero.getByRole('link', { name: 'Solicitar registro', exact: true }).count(), signupExpected ? 1 : 0);
+      const closing = page.locator('section[aria-labelledby="closing-title"]');
       if (signupExpected) {
         assert.equal(await hero.getByRole('link', { name: 'Solicitar registro', exact: true }).getAttribute('href'), '/register');
+        assert.equal(await closing.getByRole('link', { name: 'Solicitar registro', exact: true }).getAttribute('href'), '/register');
       } else {
         assert.equal(await hero.getByRole('link', { name: 'Ver las condiciones', exact: true }).getAttribute('href'), '#condiciones');
+        assert.equal(await closing.getByRole('link', { name: 'Conoce cómo participar', exact: true }).getAttribute('href'), '#como-participar');
       }
     });
 

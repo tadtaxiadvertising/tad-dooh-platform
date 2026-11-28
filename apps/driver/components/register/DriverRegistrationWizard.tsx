@@ -16,7 +16,7 @@ const STEPS = [
   {
     label: "Tu vehículo",
     title: "Cuéntanos sobre tu vehículo",
-    description: "Completa los datos del vehículo que deseas incorporar a TAD.",
+    description: "Completa los datos del vehículo que incorporarás a TAD.",
   },
   {
     label: "Seguridad",
@@ -203,9 +203,7 @@ export function DriverRegistrationWizard() {
           <li
             key={item.label}
             aria-current={index + 1 === step ? "step" : undefined}
-            className={
-              index + 1 === step ? "text-[#FFD400]" : "text-zinc-400"
-            }
+            className={index + 1 === step ? "text-[#FFD400]" : "text-zinc-400"}
           >
             {item.label}
           </li>

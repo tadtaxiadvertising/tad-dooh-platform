@@ -171,6 +171,9 @@ async function assertAdvertiserLinks(page) {
     'Advertiser public landing must not contain other portals.');
   assert.equal(links.some(link => /\/advertiser\/onboarding/.test(link)), false,
     'Signup should remain gated by default in the isolated smoke environment.');
+  const intro = page.locator('#campaign-intro-next');
+  assert.equal(await intro.count(), 1);
+  assert.equal(new URL(await intro.getAttribute('href'), page.url()).pathname, '/advertiser/login');
 }
 
 async function main() {

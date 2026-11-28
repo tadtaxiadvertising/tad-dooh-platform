@@ -317,11 +317,13 @@ async function main() {
       for (const pathname of ['/politica-de-cookies', '/politica-de-privacidad', '/terminos-de-servicio', '/aviso-legal']) {
         assert.ok(await page.locator(`a[href="${pathname}"]`).count(), `Missing legal link ${pathname}`);
       }
-      assert.equal(await page.locator('a[href="/register"]').count(), signupExpected ? 2 : 0,
+      assert.equal(await page.locator('a[href="/register"]').count(), signupExpected ? 3 : 0,
         'Signup CTA exposure must match the explicitly expected build mode.');
       const hero = page.locator('section[aria-labelledby="hero-title"]');
       assert.equal(await hero.getByRole('link', { name: 'Solicitar registro', exact: true }).count(), signupExpected ? 1 : 0);
       const closing = page.locator('section[aria-labelledby="closing-title"]');
+      const calculator = page.locator('#calculadora');
+      assert.equal(await calculator.getByRole('link', { name: signupExpected ? 'Solicitar evaluación' : 'Entender cómo participar', exact: true }).getAttribute('href'), signupExpected ? '/register' : '#como-participar');
       if (signupExpected) {
         assert.equal(await hero.getByRole('link', { name: 'Solicitar registro', exact: true }).getAttribute('href'), '/register');
         assert.equal(await closing.getByRole('link', { name: 'Solicitar registro', exact: true }).getAttribute('href'), '/register');
@@ -563,8 +565,10 @@ async function main() {
           await assertHeroImage(staticPage, base, `Driver no-JS ${width}px`);
           await staticPage.evaluate(() => scrollTo(0, 0));
           assert.equal(await staticPage.locator('header a[href="/driver/login"]').count(), 1);
-          assert.equal(await staticPage.locator('a[href="/register"]').count(), signupExpected ? 2 : 0);
+          assert.equal(await staticPage.locator('a[href="/register"]').count(), signupExpected ? 3 : 0);
           assert.equal(await staticPage.locator('section[aria-labelledby="hero-title"] a[href="/register"]').count(), signupExpected ? 1 : 0);
+          assert.equal(await staticPage.locator('#calculadora a[href="/register"]').count(), signupExpected ? 1 : 0);
+          assert.equal(await staticPage.locator('section[aria-labelledby="closing-title"] a[href="/register"]').count(), signupExpected ? 1 : 0);
           if (screenshots) await staticPage.screenshot({
             path: path.join(screenshots, `driver-landing-${width}-no-js.png`), fullPage: true });
         }

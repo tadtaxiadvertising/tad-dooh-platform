@@ -283,12 +283,14 @@ export default function DriverLandingPage() {
                 </a>
                 <a
                   className={styles.textLink}
-                  href={signupEnabled ? "#como-participar" : "#condiciones"}
+                  href={signupEnabled ? "/register" : "#condiciones"}
                 >
-                  {signupEnabled
-                    ? "Conoce cómo participar"
-                    : "Ver las condiciones"}{" "}
-                  <ArrowDown size={15} aria-hidden="true" />
+                  {signupEnabled ? "Solicitar registro" : "Ver las condiciones"}{" "}
+                  {signupEnabled ? (
+                    <ArrowRight size={15} aria-hidden="true" />
+                  ) : (
+                    <ArrowDown size={15} aria-hidden="true" />
+                  )}
                 </a>
               </div>
               <p className={styles.heroNote}>

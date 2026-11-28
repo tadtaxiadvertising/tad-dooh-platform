@@ -254,6 +254,7 @@ async function assertLabGeometry(page, label) {
 async function main() {
   const base = localUrl(process.env.DRIVER_LANDING_BASE_URL);
   const screenshots = screenshotDirectory();
+  const signupExpected = process.env.DRIVER_LANDING_EXPECT_SIGNUP === 'true';
   const browser = await chromium().launch({ headless: true });
   const remote = [];
   const api = [];
@@ -308,7 +309,7 @@ async function main() {
       }
       assert.equal(await page.locator('header').getByRole('link', { name: 'Ingresar', exact: true })
         .getAttribute('href'), '/driver/login');
-      const participation = new URL(await page.getByRole('link', { name: 'Conoce cómo participar', exact: false }).first()
+      const participation = new URL(await page.locator('header a[href="#como-participar"]:visible').first()
         .getAttribute('href'), base);
       assert.equal(participation.origin, base.origin);
       assert.equal(participation.pathname, '/');
@@ -316,8 +317,15 @@ async function main() {
       for (const pathname of ['/politica-de-cookies', '/politica-de-privacidad', '/terminos-de-servicio', '/aviso-legal']) {
         assert.ok(await page.locator(`a[href="${pathname}"]`).count(), `Missing legal link ${pathname}`);
       }
-      assert.equal(await page.locator('a[href="/register"]').count(), 0,
-        'Run default smoke with NEXT_PUBLIC_LANDING_SIGNUP_ENABLED unset or false.');
+      assert.equal(await page.locator('a[href="/register"]').count(), signupExpected ? 2 : 0,
+        'Signup CTA exposure must match the explicitly expected build mode.');
+      const hero = page.locator('section[aria-labelledby="hero-title"]');
+      assert.equal(await hero.getByRole('link', { name: 'Solicitar registro', exact: true }).count(), signupExpected ? 1 : 0);
+      if (signupExpected) {
+        assert.equal(await hero.getByRole('link', { name: 'Solicitar registro', exact: true }).getAttribute('href'), '/register');
+      } else {
+        assert.equal(await hero.getByRole('link', { name: 'Ver las condiciones', exact: true }).getAttribute('href'), '#condiciones');
+      }
     });
 
     await check('Driver opportunity choices update accessible content with keyboard, keep one active option and restore', async () => {
@@ -399,7 +407,7 @@ async function main() {
     });
 
     await check('Participation anchor and native FAQ are operable by keyboard', async () => {
-      const participation = page.getByRole('link', { name: 'Conoce cómo participar', exact: false }).first();
+      const participation = page.locator('header a[href="#como-participar"]:visible').first();
       await participation.focus();
       await participation.press('Enter');
       assert.equal(new URL(page.url()).hash, '#como-participar');
@@ -552,7 +560,8 @@ async function main() {
           await assertHeroImage(staticPage, base, `Driver no-JS ${width}px`);
           await staticPage.evaluate(() => scrollTo(0, 0));
           assert.equal(await staticPage.locator('header a[href="/driver/login"]').count(), 1);
-          assert.equal(await staticPage.locator('a[href="/register"]').count(), 0);
+          assert.equal(await staticPage.locator('a[href="/register"]').count(), signupExpected ? 2 : 0);
+          assert.equal(await staticPage.locator('section[aria-labelledby="hero-title"] a[href="/register"]').count(), signupExpected ? 1 : 0);
           if (screenshots) await staticPage.screenshot({
             path: path.join(screenshots, `driver-landing-${width}-no-js.png`), fullPage: true });
         }

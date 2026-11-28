@@ -59,7 +59,7 @@ export function DriverRegistrationWizard() {
     }
 
     setError("");
-    setStep((current) => Math.min(3, current + 1) as RegistrationStep);
+    setStep(step === 1 ? 2 : 3);
   };
 
   const handleBack = () => {

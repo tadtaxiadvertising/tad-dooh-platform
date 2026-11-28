@@ -109,15 +109,16 @@ test.describe("Driver registration public routing", () => {
     expect(requestCount).toBe(1);
   });
 
-  test("communicates progress, moves focus and keeps passwords hidden by default", async ({
+  test("shows step progress, focus and password visibility", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 360, height: 740 });
     await page.goto("/register");
     const progress = page.getByRole("progressbar");
     const steps = page.getByRole("list", { name: "Pasos del registro" });
+    const current = steps.locator('[aria-current="step"]');
     await expect(progress).toHaveAttribute("aria-valuenow", "0");
-    await expect(steps.locator('[aria-current="step"]')).toHaveText("Tu perfil");
+    await expect(current).toHaveText("Tu perfil");
 
     await page.getByLabel("Nombre completo").fill("María Conductora");
     await page.getByLabel("Teléfono").fill("8095550101");
@@ -126,9 +127,7 @@ test.describe("Driver registration public routing", () => {
       page.getByRole("heading", { name: "Cuéntanos sobre tu vehículo" }),
     ).toBeFocused();
     await expect(progress).toHaveAttribute("aria-valuenow", "1");
-    await expect(steps.locator('[aria-current="step"]')).toHaveText(
-      "Tu vehículo",
-    );
+    await expect(current).toHaveText("Tu vehículo");
 
     await page.getByLabel("Modelo del vehículo").fill("Toyota Prius");
     await page.getByLabel("Placa").fill("A123456");
@@ -137,7 +136,7 @@ test.describe("Driver registration public routing", () => {
       page.getByRole("heading", { name: "Protege tu cuenta" }),
     ).toBeFocused();
     await expect(progress).toHaveAttribute("aria-valuenow", "2");
-    await expect(steps.locator('[aria-current="step"]')).toHaveText("Seguridad");
+    await expect(current).toHaveText("Seguridad");
     const password = page.locator('input[name="password"]');
     const confirmation = page.getByLabel("Confirmar contraseña");
     const visibility = page.getByRole("checkbox", {

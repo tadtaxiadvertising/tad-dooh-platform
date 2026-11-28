@@ -121,9 +121,9 @@ async function verify() {
       { cwd: api, env: { ...process.env, DATABASE_URL: url.href }, timeout: 60000,
         maxBuffer: 4 * 1024 * 1024 });
     await sql(selectFixtureDDL(diff.stdout));
-    await sql("CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN;");
-    await sql(fs.readFileSync(path.join(api,
-      "prisma/migrations/20261128_payment_intent_ownership_expand/migration.sql"), "utf8"));
+    // Prove the current runtime can use the 52-model schema without ownership.
+    assert.equal(await sql("SELECT to_regclass('public.payment_intent_owners') IS NULL"), "t");
+    assert.equal(first.paymentIntentOwner, undefined);
     require("ts-node").register({ transpileOnly: true, project: path.join(api, "tsconfig.json") });
     const { PaymentEvidenceService } = require("../src/modules/payments/services/payment-evidence.service.ts");
     const service = new PaymentEvidenceService(first, {});
@@ -183,48 +183,6 @@ async function verify() {
         assert.equal(attribution, null);
       }
     }
-
-    // EXPAND migration uses the real SQL, not merely Prisma-generated DDL.
-    const ownerLead = await lead("DRIVER");
-    const ownerPayment = await payment(ownerLead, "DRIVER_SUBSCRIPTION");
-    const advertiser = await first.advertiser.create({ data: {
-      companyName: "Synthetic Owner", contactName: "Fixture",
-      email: "owner@example.invalid",
-    } });
-    const ownerId = ownerPayment.intent.id;
-    assert.equal(await first.paymentIntentOwner.count(), 0);
-    const assignment = { paymentIntentId: ownerId, assignedBy: "fixture-operator" };
-    await assert.rejects(first.paymentIntentOwner.create({ data: assignment }));
-    await assert.rejects(first.paymentIntentOwner.create({ data: {
-      ...assignment, driverId: driver.id, advertiserId: advertiser.id,
-    } }));
-    await assert.rejects(first.paymentIntentOwner.create({ data: {
-      ...assignment, driverId: randomUUID(),
-    } }));
-    await assert.rejects(first.paymentIntentOwner.create({ data: {
-      ...assignment, driverId: driver.id, assignedBy: " ",
-    } }));
-    await first.paymentIntentOwner.create({ data: { ...assignment, driverId: driver.id } });
-    await assert.rejects(first.paymentIntentOwner.create({ data: {
-      ...assignment, advertiserId: advertiser.id,
-    } }));
-    assert.equal(await first.paymentIntentOwner.count(), 1);
-    const storedOwner = await second.paymentIntentOwner.findUniqueOrThrow({
-      where: { paymentIntentId: ownerId },
-    });
-    assert.equal(storedOwner.driverId, driver.id);
-    assert.equal(storedOwner.advertiserId, null);
-    const advertiserLead = await lead();
-    const advertiserPayment = await payment(advertiserLead);
-    await first.paymentIntentOwner.create({ data: {
-      paymentIntentId: advertiserPayment.intent.id, advertiserId: advertiser.id,
-      assignedBy: "fixture-operator",
-    } });
-    assert.equal(await first.paymentIntentOwner.count(), 2);
-    assert.equal(await sql("SELECT relrowsecurity FROM pg_class WHERE oid = 'payment_intent_owners'::regclass"), "t");
-    assert.equal(await sql("SELECT has_table_privilege('anon', 'payment_intent_owners', 'SELECT')"), "f");
-    assert.equal(await sql("SELECT has_table_privilege('authenticated', 'payment_intent_owners', 'INSERT')"), "f");
-    console.log("PASS additive ownership registry: one explicit owner, foreign keys, actor and RLS");
 
     const sameLead = await lead();
     const same = await payment(sameLead);
@@ -667,6 +625,53 @@ async function verify() {
     await verifyPayment(rollbackPayment, "PAYMENT_CONFIRMED");
     await verifyCommission(rollbackLead, 1);
     console.log("PASS database failure rolls back all effects and a retry succeeds");
+
+    // Keep every payment regression above on the actual pre-EXPAND runtime.
+    assert.equal(await sql("SELECT to_regclass('public.payment_intent_owners') IS NULL"), "t");
+    console.log("PASS payment runtime without ownership registry");
+    // The pending migration remains immutable. Verify its physical contract
+    // independently of the generated client, only in this disposable fixture.
+    await sql("CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN;");
+    await sql(fs.readFileSync(path.join(api,
+      "prisma/migrations/20261128_payment_intent_ownership_expand/migration.sql"), "utf8"));
+    const ownerPayment = await payment(await lead("DRIVER"), "DRIVER_SUBSCRIPTION");
+    const advertiser = await first.advertiser.create({ data: {
+      companyName: "Synthetic Owner", contactName: "Fixture",
+      email: "owner@example.invalid",
+    } });
+    const ownerId = ownerPayment.intent.id;
+    const insertOwner = (intentId, driverId, advertiserId, actor) =>
+      first.$executeRawUnsafe(
+        "INSERT INTO payment_intent_owners (payment_intent_id, driver_id, advertiser_id, assigned_by) VALUES ($1, $2, $3::uuid, $4)",
+        intentId, driverId, advertiserId, actor,
+      );
+    const pgError = code => error => error.code === "P2010" && error.meta?.code === code;
+    const ownerCount = async () => (await second.$queryRawUnsafe(
+      "SELECT count(*)::int AS count FROM payment_intent_owners"
+    ))[0].count;
+    assert.equal(await ownerCount(), 0);
+    await assert.rejects(insertOwner(ownerId, null, null, "fixture-operator"), pgError("23514"));
+    await assert.rejects(insertOwner(ownerId, driver.id, advertiser.id, "fixture-operator"), pgError("23514"));
+    await assert.rejects(insertOwner(ownerId, randomUUID(), null, "fixture-operator"), pgError("23503"));
+    await assert.rejects(insertOwner(ownerId, driver.id, null, " "), pgError("23514"));
+    await assert.rejects(insertOwner(randomUUID(), driver.id, null, "fixture-operator"), pgError("23503"));
+    await assert.rejects(insertOwner(ownerId, null, randomUUID(), "fixture-operator"), pgError("23503"));
+    await insertOwner(ownerId, driver.id, null, "fixture-operator");
+    await assert.rejects(insertOwner(ownerId, null, advertiser.id, "fixture-operator"), pgError("23505"));
+    assert.equal(await ownerCount(), 1);
+    const [storedOwner] = await second.$queryRawUnsafe(
+      "SELECT driver_id, advertiser_id FROM payment_intent_owners WHERE payment_intent_id = $1", ownerId
+    );
+    assert.equal(storedOwner.driver_id, driver.id);
+    assert.equal(storedOwner.advertiser_id, null);
+    const advertiserPayment = await payment(await lead());
+    await insertOwner(advertiserPayment.intent.id, null, advertiser.id, "fixture-operator");
+    assert.equal(await ownerCount(), 2);
+    assert.equal(await sql("SELECT relrowsecurity FROM pg_class WHERE oid = 'payment_intent_owners'::regclass"), "t");
+    assert.equal(await sql("SELECT has_table_privilege('anon', 'payment_intent_owners', 'SELECT')"), "f");
+    assert.equal(await sql("SELECT has_table_privilege('authenticated', 'payment_intent_owners', 'INSERT')"), "f");
+    await verifyPayment(rollbackPayment, "PAYMENT_CONFIRMED");
+    console.log("PASS additive ownership registry: one explicit owner, foreign keys, actor and RLS");
 
   } finally {
     const disconnected = await Promise.allSettled(clients.map(client => client.$disconnect()));

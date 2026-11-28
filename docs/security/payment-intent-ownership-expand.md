@@ -1,6 +1,6 @@
 # Payment intent ownership — EXPAND (issue #627)
 
-Status: proposed, not deployed. The admin-only containment remains active.
+Status: deferred from runtime schema following the production startup incident. The immutable EXPAND migration remains pending; admin-only containment remains active.
 
 ## Evidence and decision
 
@@ -20,3 +20,10 @@ A separate registry preserves existing payment scalar projections and avoids cha
 ## 10x
 
 Primary key by intent and owner indexes support bounded lookup. No new service, queue or distributed lock. Assignment is expected to be infrequent; index overhead is limited to registry entries. Monitor authorization denials and ambiguous assignments without logging sensitive payer data.
+
+
+## Incident recovery compatibility
+
+The 53-model API image failed closed against the confirmed 52-model catalog. Restore the exact pre-EXPAND schema from 27f1adb while retaining all later payment-service code, strict parity checks and production migration/release holds. No runtime consumer of the ownership delegate was found. Never drop a table or remove/edit an applied migration to achieve compatibility. The original migration stays unchanged in history; do not run the ordinary migration runner against production. The fixture runs all payment regressions before creating the ownership table and then verifies the actual pending SQL through independent PostgreSQL clients.
+
+Production deployment is an operator-controlled recovery action, not authorized by this repository change alone. Freeze EasyPanel automatic builds, use the verified compatible candidate only after exact-SHA checks and operator review, then confirm strict parity and HTTPS readiness. The existing release hold stays BLOCKED. Reintroduce the Prisma model only after the owner-confirmed target has an independently verified restore, reviewed additive migration and confirmed physical contract. No ownership assignment or self-service activation is enabled.

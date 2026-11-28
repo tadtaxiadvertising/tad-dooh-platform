@@ -36,3 +36,17 @@ test("required Prisma job runs pin guard before validation and generation", () =
   assert.match(prisma, /node --test scripts\/api-runtime-schema-pin\.test\.cjs/);
   assert.doesNotMatch(prisma, /continue-on-error:\s*true/);
 });
+
+test("direct API Docker builds verify the schema before dependency install", () => {
+  const dockerfile = fs.readFileSync(path.join(root, "Dockerfile.api"), "utf8");
+  const first = dockerfile.indexOf("RUN node scripts/assert-api-runtime-schema.cjs");
+  assert.ok(first >= 0);
+  assert.ok(dockerfile.indexOf("COPY scripts/assert-api-runtime-schema.cjs ./scripts/") < first);
+  assert.ok(dockerfile.indexOf("COPY apps/api/prisma/schema.prisma ./apps/api/prisma/schema.prisma") < first);
+  assert.ok(dockerfile.includes("COPY scripts/assert-api-runtime-schema.cjs ./scripts/"));
+  assert.ok(dockerfile.includes("COPY apps/api/prisma/schema.prisma ./apps/api/prisma/schema.prisma"));
+  assert.ok(first < dockerfile.indexOf("RUN apk add"));
+  assert.ok(first < dockerfile.indexOf("RUN pnpm install"));
+  assert.ok(first < dockerfile.indexOf("RUN npx prisma generate"));
+  assert.doesNotMatch(dockerfile, /RUN node scripts\/assert-api-runtime-schema\.cjs[^\n]*\|\|/);
+});

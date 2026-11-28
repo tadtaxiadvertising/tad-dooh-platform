@@ -58,6 +58,57 @@ test.describe("Driver registration public routing", () => {
     await expect(page.getByLabel("Teléfono")).toHaveValue("8095550101");
   });
 
+  test("supports Enter and does not skip steps on repeated submit events", async ({
+    page,
+  }) => {
+    await page.goto("/register");
+    await page.getByLabel("Nombre completo").fill("María Conductora");
+    await page.getByLabel("Teléfono").fill("8095550101");
+    await page.getByLabel("Teléfono").press("Enter");
+
+    await expect(page.getByLabel("Modelo del vehículo")).toBeVisible();
+    await page.getByLabel("Placa").press("Enter");
+    await expect(page.getByRole("alert")).toContainText("Completa los campos");
+    await page.getByLabel("Modelo del vehículo").fill("Toyota Prius");
+    await page.getByLabel("Placa").fill("A123456");
+    await page.locator("form").evaluate((form: HTMLFormElement) => {
+      form.requestSubmit();
+      form.requestSubmit();
+    });
+    await expect(page.getByLabel("Confirmar contraseña")).toBeVisible();
+  });
+
+  test("ignores consecutive registration submissions before loading renders", async ({
+    page,
+  }) => {
+    let requestCount = 0;
+    await page.route("**/api/proxy/auth/driver/register", async (route) => {
+      requestCount += 1;
+      await route.fulfill({ status: 201, body: "{}" });
+    });
+
+    await page.goto("/register");
+    await page.getByLabel("Nombre completo").fill("María Conductora");
+    await page.getByLabel("Teléfono").fill("8095550101");
+    await page.locator("form").evaluate((form: HTMLFormElement) => {
+      form.requestSubmit();
+      form.requestSubmit();
+    });
+    await expect(page.getByLabel("Modelo del vehículo")).toBeVisible();
+    await page.getByLabel("Modelo del vehículo").fill("Toyota Prius");
+    await page.getByLabel("Placa").fill("A123456");
+    await page.getByRole("button", { name: "Continuar" }).click();
+    await page.locator('input[name="password"]').fill("SafePass123");
+    await page.getByLabel("Confirmar contraseña").fill("SafePass123");
+    await page.locator("form").evaluate((form: HTMLFormElement) => {
+      form.requestSubmit();
+      form.requestSubmit();
+    });
+
+    await expect(page.getByRole("status")).toContainText("pendiente");
+    expect(requestCount).toBe(1);
+  });
+
   test("rejects mismatched passwords without sending a request", async ({
     page,
   }) => {

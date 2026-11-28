@@ -1,6 +1,6 @@
 "use client";
 
-import React, { FormEvent, useState } from "react";
+import React, { FormEvent, useRef, useState } from "react";
 import axios from "axios";
 import Link from "next/link";
 import { TadButton, TadCard, TadInput, TadProgress } from "@tad/ui";
@@ -38,6 +38,7 @@ export function DriverRegistrationWizard() {
   const [step, setStep] = useState<RegistrationStep>(1);
   const [form, setForm] = useState<RegistrationForm>(INITIAL_FORM);
   const [loading, setLoading] = useState(false);
+  const submissionLocked = useRef(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
@@ -58,17 +59,22 @@ export function DriverRegistrationWizard() {
     }
 
     setError("");
-    setStep((current) => Math.min(3, current + 1) as RegistrationStep);
+    setStep(step === 1 ? 2 : 3);
   };
 
   const handleBack = () => {
+    if (submissionLocked.current) return;
     setError("");
     setStep((current) => Math.max(1, current - 1) as RegistrationStep);
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (loading) return;
+    if (submissionLocked.current) return;
+    if (step < 3) {
+      handleNext();
+      return;
+    }
 
     setError("");
     setSuccess("");
@@ -83,6 +89,8 @@ export function DriverRegistrationWizard() {
       return;
     }
 
+    // Guard consecutive submit events before React renders the loading state.
+    submissionLocked.current = true;
     setLoading(true);
     try {
       await axios.post("/api/proxy/auth/driver/register", {
@@ -96,6 +104,7 @@ export function DriverRegistrationWizard() {
         "Solicitud registrada. Tu perfil quedó pendiente de aprobación y pago.",
       );
     } catch (requestError) {
+      submissionLocked.current = false;
       setError(getBackendMessage(requestError));
     } finally {
       setLoading(false);
@@ -245,7 +254,7 @@ export function DriverRegistrationWizard() {
             </TadButton>
           )}
           {step < 3 ? (
-            <TadButton type="button" fullWidth onClick={handleNext}>
+            <TadButton type="submit" fullWidth>
               Continuar
             </TadButton>
           ) : (

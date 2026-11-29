@@ -337,6 +337,8 @@ async function main() {
       const hero = page.locator('section[aria-labelledby="hero-title"]');
       const choices = hero.locator('ul[aria-label="Explora las tres oportunidades para conductores"] button');
       assert.equal(await choices.count(), 3);
+      assert.equal(await hero.getByRole('heading', { name: 'Tres formas de participar' }).isVisible(), true);
+      assert.match(await hero.locator('figcaption').innerText(), /detrás del reposacabezas del copiloto/);
       const summaries = new Set();
       for (const index of [0, 1, 2]) {
         const button = choices.nth(index);
@@ -451,6 +453,16 @@ async function main() {
         await assertNoHorizontalOverflow(page, `Driver ${width}px`);
         await assertLabGeometry(page, `Driver ${width}px`);
         await assertHeroImage(page, base, `Driver ${width}px`);
+        const chapterGeometry = await page.locator('ul[aria-label="Explora las tres oportunidades para conductores"] button').evaluateAll(buttons =>
+          buttons.map(button => {
+            const rect = button.getBoundingClientRect();
+            return { height: rect.height, left: rect.left, right: rect.right,
+              overflow: button.scrollWidth > button.clientWidth + 1 };
+          }));
+        assert.equal(chapterGeometry.length, 3);
+        assert.ok(chapterGeometry.every(button => button.height >= 44 && !button.overflow &&
+          button.left >= -1 && button.right <= width + 1),
+          `Driver ${width}px: chapter controls must remain readable and touch accessible.`);
         if (width <= 800) {
           const order = await page.locator('section[aria-labelledby="hero-title"]').evaluate(hero => {
             const cta = hero.querySelector('a[href="#calculadora"]');

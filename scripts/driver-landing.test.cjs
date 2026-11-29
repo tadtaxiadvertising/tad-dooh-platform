@@ -227,7 +227,14 @@ test('driver hero renders the local approved PNG through next/image with intrins
     node.type === 'ul' &&
     node.props['aria-label'] === 'Explora las tres oportunidades para conductores'),
     'Three opportunities remain directly interactive and visible after the taxi.');
-  const images = nodes(visual.type(visual.props)).filter(node => node.type === Image);
+  const title = nodes(intro).find(node => node.type === 'h1');
+  assert.equal(title.props.children[0], 'Tus viajes pueden generar');
+  assert.equal(nodes(title).find(node => node.type === 'span').props.children, 'ingresos adicionales.');
+  assert.ok(nodes(opportunityChoices).some(node =>
+    node.type === 'h2' && node.props.children === 'Tres formas de participar'));
+  const visualTree = nodes(visual.type(visual.props));
+  assert.match(visualTree.find(node => node.type === 'figcaption').props.children, /detrás del reposacabezas del copiloto/);
+  const images = visualTree.filter(node => node.type === Image);
   assert.equal(images.length, 1, 'Use one taxi image; the asset already includes its screen callout.');
   const image = images[0].props;
   assert.ok(image.src === taxiImage, 'Preserve the static import so Next emits a public media file.');

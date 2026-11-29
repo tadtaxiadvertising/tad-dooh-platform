@@ -464,7 +464,13 @@ export default function AdvertiserOnboarding() {
         onPrev={prevStep}
         onClose={goToLogin}
         navigationLocked={loading || submissionUncertain || step === 4}
-        stepLabels={["Beneficios", "Simulador", "Compromiso", "Éxito"]}
+        outcomeUncertain={submissionUncertain}
+        stepLabels={[
+          "Beneficios",
+          "Simulación",
+          "Datos y acuerdos",
+          "Solicitud recibida",
+        ]}
       >
         {renderStepContent()}
       </OnboardingWizard>

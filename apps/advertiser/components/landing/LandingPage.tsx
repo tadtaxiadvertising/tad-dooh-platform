@@ -185,7 +185,7 @@ export default function LandingPage() {
           <small>TAXI ADVERTISING</small>
         </a>
         <nav aria-label="Navegación principal" className="landing-nav">
-          <a href="#motion-story">Cómo funciona</a>
+          <a href="#como-funciona">Cómo funciona</a>
           <a href="#interaccion-qr">Promociones con QR</a>
           <a href="#experiencia">Simula tu campaña</a>
           <a href="#preguntas">Preguntas</a>
@@ -194,7 +194,7 @@ export default function LandingPage() {
           <summary>Secciones</summary>
           <nav aria-label="Secciones de anunciantes en móvil">
             <a
-              href="#motion-story"
+              href="#como-funciona"
               onClick={(e) =>
                 e.currentTarget.closest("details")?.removeAttribute("open")
               }
@@ -266,6 +266,13 @@ export default function LandingPage() {
               >
                 Ver la interacción QR{" "}
                 <ArrowRight size={17} aria-hidden="true" />
+              </a>
+              <a
+                className="landing-text-link"
+                href="#motion-story"
+                onClick={() => cta("campaign_story", "hero")}
+              >
+                Ver el recorrido <ArrowRight size={17} aria-hidden="true" />
               </a>
             </div>
             <div className="landing-hero-proof">

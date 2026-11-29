@@ -185,7 +185,7 @@ export default function LandingPage() {
           <small>TAXI ADVERTISING</small>
         </a>
         <nav aria-label="Navegación principal" className="landing-nav">
-          <a href="#como-funciona">Cómo funciona</a>
+          <a href="#motion-story">Cómo funciona</a>
           <a href="#interaccion-qr">Promociones con QR</a>
           <a href="#experiencia">Simula tu campaña</a>
           <a href="#preguntas">Preguntas</a>
@@ -194,7 +194,7 @@ export default function LandingPage() {
           <summary>Secciones</summary>
           <nav aria-label="Secciones de anunciantes en móvil">
             <a
-              href="#como-funciona"
+              href="#motion-story"
               onClick={(e) =>
                 e.currentTarget.closest("details")?.removeAttribute("open")
               }

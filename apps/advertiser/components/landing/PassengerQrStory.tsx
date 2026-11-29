@@ -220,6 +220,18 @@ export default function PassengerQrStory({ brandName = "" }: Props) {
           </div>
           <p>Escanea solo si le interesa.</p>
         </div>
+        <div className={styles.scanActions}>
+          <button
+            type="button"
+            className={styles.scanButton}
+            aria-controls="qr-demo-destination"
+            onClick={() => setScanned((current) => !current)}
+          >
+            <ScanLine size={18} aria-hidden="true" />
+            {scanned ? "Reiniciar demostración" : "Simular escaneo del QR"}
+          </button>
+          <p>Prueba local: no requiere cámara ni envía datos.</p>
+        </div>
         <div className={styles.connector} aria-hidden="true">
           <ArrowRight size={27} />
         </div>
@@ -257,19 +269,6 @@ export default function PassengerQrStory({ brandName = "" }: Props) {
               : "El destino espera al pasajero."}
           </p>
         </div>
-      </div>
-
-      <div className={styles.scanActions}>
-        <button
-          type="button"
-          className={styles.scanButton}
-          aria-controls="qr-demo-destination"
-          onClick={() => setScanned((current) => !current)}
-        >
-          <ScanLine size={18} aria-hidden="true" />
-          {scanned ? "Reiniciar demostración" : "Simular escaneo del QR"}
-        </button>
-        <p>Prueba local: no requiere cámara ni envía datos.</p>
       </div>
 
       <ol className={styles.steps}>

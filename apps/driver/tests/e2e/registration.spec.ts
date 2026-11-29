@@ -68,7 +68,15 @@ test.describe("Driver registration public routing", () => {
 
     await expect(page.getByLabel("Modelo del vehículo")).toBeVisible();
     await page.getByLabel("Placa").press("Enter");
-    await expect(page.getByRole("alert")).toContainText("Completa los campos");
+    await expect(page.getByLabel("Modelo del vehículo")).toBeFocused();
+    await expect(page.getByLabel("Modelo del vehículo")).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+    await expect(page.getByLabel("Placa")).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
     await page.getByLabel("Modelo del vehículo").fill("Toyota Prius");
     await page.getByLabel("Placa").fill("A123456");
     await page.locator("form").evaluate((form: HTMLFormElement) => {
@@ -160,6 +168,51 @@ test.describe("Driver registration public routing", () => {
         return main.scrollWidth <= main.clientWidth;
       }),
     ).toBeTruthy();
+  });
+
+  test("shows and clears individual errors before advancing", async ({ page }) => {
+    let requestCount = 0;
+    await page.route("**/api/proxy/auth/driver/register", async (route) => {
+      requestCount += 1;
+      await route.fulfill({ status: 201, body: "{}" });
+    });
+
+    await page.goto("/register");
+    const name = page.getByLabel("Nombre completo");
+    const phone = page.getByLabel("Teléfono");
+    await page.getByRole("button", { name: "Continuar" }).click();
+    await expect(name).toBeFocused();
+    await expect(name).toHaveAccessibleDescription(
+      "Escribe tu nombre completo.",
+    );
+    await expect(phone).toHaveAccessibleDescription("Escribe tu teléfono.");
+    await name.fill("María Conductora");
+    await expect(name).not.toHaveAttribute("aria-invalid", "true");
+    await expect(phone).toHaveAttribute("aria-invalid", "true");
+    await phone.fill("8095550101");
+    await expect(phone).not.toHaveAttribute("aria-invalid", "true");
+    await page.getByRole("button", { name: "Continuar" }).click();
+    await page.getByLabel("Modelo del vehículo").fill("Toyota Prius");
+    await page.getByLabel("Placa").fill("A123456");
+    await page.getByRole("button", { name: "Continuar" }).click();
+
+    const password = page.locator('input[name="password"]');
+    const confirmation = page.getByLabel("Confirmar contraseña");
+    await password.fill("12345");
+    await confirmation.fill("12345");
+    await page.getByRole("button", { name: "Crear cuenta" }).click();
+    await expect(password).toBeFocused();
+    await expect(password).toHaveAccessibleDescription(
+      "Usa al menos 6 caracteres.",
+    );
+    await password.fill("123456");
+    await expect(password).not.toHaveAttribute("aria-invalid", "true");
+    await expect(confirmation).toHaveAccessibleDescription(
+      "Las contraseñas no coinciden.",
+    );
+    await confirmation.fill("123456");
+    await expect(confirmation).not.toHaveAttribute("aria-invalid", "true");
+    expect(requestCount).toBe(0);
   });
 
   test("rejects mismatched passwords without sending a request", async ({

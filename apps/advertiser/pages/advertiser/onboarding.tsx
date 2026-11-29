@@ -71,6 +71,7 @@ export default function AdvertiserOnboarding() {
   });
 
   const [error, setError] = useState("");
+  const [showFieldErrors, setShowFieldErrors] = useState(false);
   const [loading, setLoading] = useState(false);
   const [submissionUncertain, setSubmissionUncertain] = useState(false);
   // Synchronous lock covers repeated events before React commits loading state.
@@ -192,6 +193,7 @@ export default function AdvertiserOnboarding() {
   const prevStep = () => {
     if (submissionLocked.current) return;
     setError("");
+    setShowFieldErrors(false);
     setStep((s) => Math.max(s - 1, 1) as OnboardingStep);
   };
   const goToLogin = () => router.push("/advertiser/login");
@@ -202,21 +204,35 @@ export default function AdvertiserOnboarding() {
     router.push("/advertiser/login");
   };
 
+  const fieldErrors: Partial<Record<keyof CommitmentForm, string>> = {};
+  const requiredFields = [
+    "rnc",
+    "repName",
+    "companyName",
+    "email",
+    "phone",
+    "password",
+  ] as const;
+  for (const field of requiredFields) {
+    const value = field === "password" ? form[field] : form[field].trim();
+    if (!value) fieldErrors[field] = "Completa este campo.";
+  }
+  const hasMissingFields = Object.keys(fieldErrors).length > 0;
+  if (!fieldErrors.email && !EMAIL_RE.test(form.email.trim())) {
+    fieldErrors.email = "Ingresa un correo corporativo válido.";
+  }
+  if (!fieldErrors.password && form.password.length < 8) {
+    fieldErrors.password = "Usa al menos 8 caracteres.";
+  }
+
   const validateCommitment = (): string => {
-    if (
-      !form.rnc.trim() ||
-      !form.repName.trim() ||
-      !form.companyName.trim() ||
-      !form.email.trim() ||
-      !form.phone.trim() ||
-      !form.password
-    ) {
+    if (hasMissingFields) {
       return "Todos los campos son obligatorios";
     }
-    if (!EMAIL_RE.test(form.email.trim())) {
+    if (fieldErrors.email) {
       return "Ingresa un correo corporativo válido";
     }
-    if (form.password.length < 8) {
+    if (fieldErrors.password) {
       return "La contraseña debe tener al menos 8 caracteres";
     }
     if (
@@ -243,9 +259,11 @@ export default function AdvertiserOnboarding() {
     }
     const validationError = validateCommitment();
     if (validationError) {
-      setError(validationError);
+      setError("");
+      setShowFieldErrors(true);
       return;
     }
+    setShowFieldErrors(false);
 
     let attemptKey: string;
     try {
@@ -426,7 +444,8 @@ export default function AdvertiserOnboarding() {
             onSubmit={handleSubmit}
             onPrev={prevStep}
             isLoading={loading}
-            error={error}
+            error={error || (showFieldErrors ? validateCommitment() : "")}
+            fieldErrors={showFieldErrors ? fieldErrors : undefined}
           />
         );
       case 4:

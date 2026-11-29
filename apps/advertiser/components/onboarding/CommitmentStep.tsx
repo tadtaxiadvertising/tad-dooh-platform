@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
 import {
   ArrowLeft,
   BadgeCheck,
@@ -15,13 +14,10 @@ import {
   Mail,
   Phone,
   Lock,
-  CheckCircle2,
-  ChevronDown,
   Shield,
   UserCheck,
   Database,
 } from "lucide-react";
-import clsx from "clsx";
 
 export interface CommitmentForm {
   rnc: string;
@@ -54,6 +50,7 @@ interface CommitmentStepProps {
   onPrev: () => void;
   isLoading: boolean;
   error: string;
+  fieldErrors?: Partial<Record<keyof CommitmentForm, string>>;
 }
 
 interface LegalDocument {
@@ -247,41 +244,67 @@ Al aceptar, confirmas haber leído, comprendido y autorizado libremente este tra
 ];
 
 const inputClass =
-  "w-full min-h-[48px] bg-black/60 border border-white/10 rounded-xl px-4 text-sm font-bold text-white placeholder:text-white/25 focus:outline-none focus:border-[#FDCB01]/70 transition-colors";
+  "min-h-12 w-full rounded-xl border bg-black/60 px-4 py-3 text-base text-white placeholder:text-zinc-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FDCB01] disabled:opacity-60";
 
-function Field({
-  id,
-  label,
-  icon: Icon,
-  children,
-}: {
-  id: string;
-  label: string;
-  icon: React.ElementType;
-  children: React.ReactNode;
-}) {
-  return (
-    <motion.div
-      className="group"
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4 }}
-    >
-      <label
-        htmlFor={id}
-        className="block text-[10px] font-black uppercase tracking-widest mb-1.5 ml-1 text-[#AAAAAA] group-focus-within:text-[#FDCB01] transition-colors"
-      >
-        {label}
-      </label>
-      <div className="relative">
-        <div className="absolute inset-y-0 left-3.5 flex items-center text-white/25 group-focus-within:text-[#FDCB01] transition-colors pointer-events-none">
-          <Icon className="w-4 h-4" />
-        </div>
-        {children}
-      </div>
-    </motion.div>
-  );
-}
+const FIELDS = [
+  {
+    key: "rnc",
+    label: "RNC / Cédula del negocio",
+    icon: FileText,
+    placeholder: "1-31-00000-1",
+    autoComplete: "off",
+    type: "text",
+  },
+  {
+    key: "repName",
+    label: "Representante autorizado",
+    icon: User,
+    placeholder: "Nombre completo",
+    autoComplete: "name",
+    type: "text",
+  },
+  {
+    key: "companyName",
+    label: "Nombre del negocio / Marca",
+    icon: Building2,
+    placeholder: "Tu marca",
+    autoComplete: "organization",
+    type: "text",
+  },
+  {
+    key: "email",
+    label: "Correo corporativo",
+    icon: Mail,
+    placeholder: "contacto@tuempresa.com",
+    autoComplete: "email",
+    type: "email",
+  },
+  {
+    key: "phone",
+    label: "Teléfono de contacto",
+    icon: Phone,
+    placeholder: "809-555-0000",
+    autoComplete: "tel",
+    type: "tel",
+  },
+  {
+    key: "password",
+    label: "Contraseña",
+    icon: Lock,
+    placeholder: "Mínimo 8 caracteres",
+    autoComplete: "new-password",
+    type: "password",
+  },
+] as const;
+
+const FIELD_IDS: Record<keyof CommitmentForm, string> = {
+  rnc: "ob-rnc",
+  repName: "ob-rep",
+  companyName: "ob-company",
+  email: "ob-email",
+  phone: "ob-phone",
+  password: "ob-pass",
+};
 
 export default function CommitmentStep({
   form,
@@ -293,288 +316,201 @@ export default function CommitmentStep({
   onPrev,
   isLoading,
   error,
+  fieldErrors = {},
 }: CommitmentStepProps) {
   const [showPassword, setShowPassword] = useState(false);
-  const [expandedDoc, setExpandedDoc] = useState<
-    keyof CommitmentAgreements | null
-  >(null);
-
-  const allAgreed = Object.values(agreements).every((v) => v);
+  const accepted = LEGAL_DOCUMENTS.filter((doc) => agreements[doc.id]).length;
+  const allAgreed = Object.values(agreements).every((value) => value);
 
   return (
-    <motion.div
-      className="flex flex-col flex-1"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ duration: 0.4 }}
-    >
-      <motion.div
-        className="text-center pt-5 pb-6"
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5 }}
-      >
-        <motion.h1
-          className="text-[26px] sm:text-4xl font-black text-white uppercase tracking-tight leading-[1.05] mb-2"
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-        >
-          Asegura tu campaña
-        </motion.h1>
-        <motion.p
-          className="text-xs text-[#AAAAAA] font-bold uppercase tracking-wider"
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.1 }}
-        >
-          Tu plan simulado:{" "}
-          <span className="text-[#22C55E]">
+    <section className="flex flex-1 flex-col">
+      <header className="pb-6 pt-4">
+        <p className="text-xs font-bold uppercase tracking-wider text-[#FDCB01]">
+          Datos y acuerdos
+        </p>
+        <h1 className="mt-2 text-3xl font-black leading-tight text-white">
+          Registra tu negocio
+        </h1>
+        <p className="mt-2 text-sm leading-6 text-zinc-300">
+          Revisa tu plan, completa tus datos y acepta los documentos para
+          solicitar una revisión comercial.
+        </p>
+        <div className="mt-4 rounded-xl border border-white/10 bg-black/50 p-4">
+          <p className="text-sm text-zinc-300">Plan simulado · Sin ITBIS</p>
+          <p className="mt-1 text-sm font-medium text-white">
             {campaignSummary.city && `${campaignSummary.city} · `}
-            {campaignSummary.screens} pantallas · {campaignSummary.months} mes
-            {campaignSummary.months > 1 ? "es" : ""} · RD$
-            {campaignSummary.budget.toLocaleString()}
-          </span>
-        </motion.p>
-      </motion.div>
+            {campaignSummary.screens} pantallas · {campaignSummary.months}{" "}
+            {campaignSummary.months === 1 ? "mes" : "meses"}
+          </p>
+          <p className="mt-2 text-2xl font-black tabular-nums text-white">
+            RD$ {campaignSummary.budget.toLocaleString("es-DO")}
+          </p>
+          <p className="mt-2 text-sm text-zinc-400">
+            No reserva pantallas ni confirma un cobro.
+          </p>
+        </div>
+      </header>
 
       <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          onSubmit();
+        aria-label="Registro del anunciante"
+        aria-busy={isLoading}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!isLoading && allAgreed) onSubmit();
         }}
         noValidate
-        className="bg-[#121212]/80 border border-white/10 rounded-xl p-5 sm:p-8 space-y-4 flex-1 flex flex-col overflow-y-auto"
+        className="min-w-0 space-y-6 rounded-2xl border border-white/10 bg-[#121212]/80 p-4 sm:p-6"
       >
-        <AnimatePresence>
-          {error && (
-            <motion.div
-              key="error"
-              className="p-3 bg-red-500/10 border border-red-500/25 rounded-lg flex items-center gap-2 text-red-400"
-              initial={{ opacity: 0, y: -10, height: 0 }}
-              animate={{ opacity: 1, y: 0, height: "auto" }}
-              exit={{ opacity: 0, y: -10, height: 0 }}
-            >
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <p className="text-[11px] font-bold">{error}</p>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        <motion.div
-          className="grid grid-cols-1 sm:grid-cols-2 gap-4"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 0.2, duration: 0.4 }}
-        >
-          <Field id="ob-rnc" label="RNC / Cédula del negocio" icon={FileText}>
-            <input
-              id="ob-rnc"
-              type="text"
-              value={form.rnc}
-              onChange={(e) => onFormChange({ rnc: e.target.value })}
-              placeholder="1-31-00000-1"
-              autoComplete="off"
-              className={`${inputClass} pl-11`}
-            />
-          </Field>
-
-          <Field id="ob-rep" label="Representante autorizado" icon={User}>
-            <input
-              id="ob-rep"
-              type="text"
-              value={form.repName}
-              onChange={(e) => onFormChange({ repName: e.target.value })}
-              placeholder="Nombre completo"
-              autoComplete="name"
-              className={`${inputClass} pl-11`}
-            />
-          </Field>
-        </motion.div>
-
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 0.3, duration: 0.4 }}
-        >
-          <Field
-            id="ob-company"
-            label="Nombre del negocio / Marca"
-            icon={Building2}
+        {error && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-lg border border-red-500/25 bg-red-500/10 p-3 text-sm text-red-300"
           >
-            <input
-              id="ob-company"
-              type="text"
-              value={form.companyName}
-              onChange={(e) => onFormChange({ companyName: e.target.value })}
-              placeholder="Tu marca"
-              autoComplete="organization"
-              className={`${inputClass} pl-11`}
-            />
-          </Field>
-        </motion.div>
+            <AlertCircle className="h-5 w-5 shrink-0" aria-hidden="true" />
+            <p>{error}</p>
+          </div>
+        )}
 
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 0.4, duration: 0.4 }}
-        >
-          <Field id="ob-email" label="Correo corporativo" icon={Mail}>
-            <input
-              id="ob-email"
-              type="email"
-              value={form.email}
-              onChange={(e) => onFormChange({ email: e.target.value })}
-              placeholder="contacto@tuempresa.com"
-              autoComplete="email"
-              className={`${inputClass} pl-11`}
-            />
-          </Field>
-        </motion.div>
+        <fieldset disabled={isLoading} className="min-w-0 space-y-4">
+          <legend className="mb-2 text-lg font-bold text-white">
+            Información del negocio
+          </legend>
+          <p className="text-sm text-zinc-400">
+            Todos los campos son obligatorios.
+          </p>
+          {FIELDS.map((field) => {
+            const id = FIELD_IDS[field.key];
+            const message = fieldErrors[field.key];
+            const isPassword = field.key === "password";
+            const Icon = field.icon;
+            return (
+              <div key={field.key} className="min-w-0">
+                <label
+                  htmlFor={id}
+                  className="mb-2 block text-sm font-semibold text-zinc-200"
+                >
+                  {field.label}
+                </label>
+                <div className="relative flex min-w-0 items-center gap-2">
+                  <Icon
+                    className="pointer-events-none absolute left-3 h-4 w-4 text-zinc-400"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id={id}
+                    name={field.key}
+                    type={isPassword && showPassword ? "text" : field.type}
+                    value={form[field.key]}
+                    onChange={(event) =>
+                      onFormChange({ [field.key]: event.target.value })
+                    }
+                    placeholder={field.placeholder}
+                    autoComplete={field.autoComplete}
+                    required
+                    minLength={isPassword ? 8 : undefined}
+                    aria-invalid={message ? true : undefined}
+                    aria-describedby={
+                      message
+                        ? `${id}-error`
+                        : isPassword
+                          ? `${id}-hint`
+                          : undefined
+                    }
+                    className={`${inputClass} min-w-0 pl-10 ${message ? "border-red-400" : "border-white/10"}`}
+                  />
+                  {isPassword && (
+                    <button
+                      type="button"
+                      aria-label={
+                        showPassword
+                          ? "Ocultar contraseña"
+                          : "Mostrar contraseña"
+                      }
+                      aria-pressed={showPassword}
+                      aria-controls={id}
+                      onClick={() => setShowPassword((value) => !value)}
+                      className="grid h-12 w-12 shrink-0 place-items-center rounded-xl border border-white/10 text-zinc-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FDCB01]"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="h-5 w-5" aria-hidden="true" />
+                      ) : (
+                        <Eye className="h-5 w-5" aria-hidden="true" />
+                      )}
+                    </button>
+                  )}
+                </div>
+                {message ? (
+                  <p id={`${id}-error`} className="mt-2 text-sm text-red-300">
+                    {message}
+                  </p>
+                ) : isPassword ? (
+                  <p id={`${id}-hint`} className="mt-2 text-sm text-zinc-400">
+                    Usa al menos 8 caracteres.
+                  </p>
+                ) : null}
+              </div>
+            );
+          })}
+        </fieldset>
 
-        <motion.div
-          className="grid grid-cols-1 sm:grid-cols-2 gap-4"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 0.5, duration: 0.4 }}
-        >
-          <Field id="ob-phone" label="Teléfono de contacto" icon={Phone}>
-            <input
-              id="ob-phone"
-              type="tel"
-              value={form.phone}
-              onChange={(e) => onFormChange({ phone: e.target.value })}
-              placeholder="809-555-0000"
-              autoComplete="tel"
-              className={`${inputClass} pl-11`}
+        <fieldset disabled={isLoading} className="min-w-0 space-y-3">
+          <legend className="mb-2 text-lg font-bold text-white">
+            Documentos legales obligatorios
+          </legend>
+          <p className="text-sm leading-6 text-zinc-300">
+            Lee cada documento y marca su casilla si estás de acuerdo. Abrir un
+            documento no significa aceptarlo.
+          </p>
+          <p role="status" className="text-sm font-semibold text-[#FDCB01]">
+            {accepted} de {LEGAL_DOCUMENTS.length} aceptados
+          </p>
+          {LEGAL_DOCUMENTS.map((doc) => (
+            <LegalDocumentCard
+              key={doc.id}
+              doc={doc}
+              checked={agreements[doc.id]}
+              onChange={onAgreementsChange}
             />
-          </Field>
+          ))}
+        </fieldset>
 
-          <motion.div className="group relative">
-            <Field id="ob-pass" label="Contraseña" icon={Lock}>
-              <input
-                id="ob-pass"
-                type={showPassword ? "text" : "password"}
-                value={form.password}
-                onChange={(e) => onFormChange({ password: e.target.value })}
-                placeholder="Mínimo 6 caracteres"
-                autoComplete="new-password"
-                className={`${inputClass} pl-11 pr-11`}
+        <p className="text-sm leading-6 text-zinc-400">
+          La solicitud queda pendiente de revisión. El envío no activa una
+          campaña ni confirma un pago.
+        </p>
+        <div className="flex flex-col gap-3">
+          <button
+            type="submit"
+            disabled={isLoading || !allAgreed}
+            className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-[#FDCB01] px-4 py-3 text-sm font-black text-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {isLoading ? (
+              <Loader2
+                className="h-5 w-5 animate-spin motion-reduce:animate-none"
+                aria-hidden="true"
               />
-            </Field>
-            <motion.button
-              type="button"
-              tabIndex={-1}
-              onClick={() => setShowPassword(!showPassword)}
-              aria-label={
-                showPassword ? "Ocultar contraseña" : "Mostrar contraseña"
-              }
-              className="absolute right-3.5 bottom-[13px] text-white/30 hover:text-[#FDCB01] transition-colors"
-              whileTap={{ scale: 0.9 }}
-            >
-              {showPassword ? (
-                <EyeOff className="w-4 h-4" />
-              ) : (
-                <Eye className="w-4 h-4" />
-              )}
-            </motion.button>
-          </motion.div>
-        </motion.div>
-
-        {/* Legal Documents as Interactive Glass Cards */}
-        <motion.div
-          className="pt-2 space-y-3 border-t border-white/[0.06] mt-2"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 0.6, duration: 0.4 }}
-        >
-          <motion.h3
-            className="text-[10px] font-black text-gray-500 uppercase tracking-widest mb-3"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-          >
-            Documentos Legales{" "}
-            <span className="text-[#FDCB00]">(Obligatorios)</span>
-          </motion.h3>
-
-          <AnimatePresence mode="wait">
-            {LEGAL_DOCUMENTS.map((doc, index) => (
-              <motion.div
-                key={doc.id}
-                layout
-                initial={{ opacity: 0, height: 0, y: 20 }}
-                animate={{ opacity: 1, height: "auto", y: 0 }}
-                exit={{ opacity: 0, height: 0, y: -20 }}
-                transition={{
-                  delay: index * 0.08,
-                  duration: 0.4,
-                  ease: [0.22, 1, 0.36, 1],
-                }}
-              >
-                <LegalDocumentCard
-                  doc={doc}
-                  checked={agreements[doc.id]}
-                  onChange={onAgreementsChange}
-                  isExpanded={expandedDoc === doc.id}
-                  onToggleExpand={() =>
-                    setExpandedDoc(expandedDoc === doc.id ? null : doc.id)
-                  }
-                />
-              </motion.div>
-            ))}
-          </AnimatePresence>
-        </motion.div>
-
-        <motion.div
-          className="flex flex-col sm:flex-row gap-3 pt-2 mt-auto"
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.8, duration: 0.5 }}
-        >
-          <motion.button
+            ) : (
+              <BadgeCheck className="h-5 w-5" aria-hidden="true" />
+            )}
+            {isLoading ? "Enviando solicitud..." : "Enviar solicitud"}
+          </button>
+          {!allAgreed && (
+            <p className="text-center text-sm text-zinc-400">
+              Acepta los cuatro documentos para habilitar el envío.
+            </p>
+          )}
+          <button
             type="button"
             onClick={onPrev}
             disabled={isLoading}
-            className="order-2 sm:order-1 w-full min-h-[48px] py-3 bg-white/[0.04] border border-white/10 text-[#AAAAAA] hover:text-white rounded-xl text-[11px] font-black uppercase tracking-widest transition-all active:scale-[0.98] flex items-center justify-center gap-2 disabled:opacity-50"
-            whileHover={{
-              scale: 1.02,
-              backgroundColor: "rgba(255,255,255,0.08)",
-            }}
-            whileTap={{ scale: 0.98 }}
+            className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-white/10 px-4 py-3 text-sm font-semibold text-zinc-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FDCB01] disabled:opacity-50"
           >
-            <ArrowLeft className="w-4 h-4" />
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             Ajustar simulación
-          </motion.button>
-          <motion.button
-            type="submit"
-            disabled={isLoading || !allAgreed}
-            className={clsx(
-              "order-1 sm:order-2 w-full min-h-[52px] font-black uppercase tracking-[0.12em] text-sm py-4 rounded-xl transition-all active:scale-[0.98] flex items-center justify-center gap-2.5 disabled:opacity-50",
-              allAgreed
-                ? "bg-[#FDCB01] hover:bg-white text-black shadow-[0_0_44px_rgba(253,203,1,0.28)]"
-                : "bg-white/5 text-gray-600 cursor-not-allowed",
-            )}
-            whileHover={
-              allAgreed
-                ? { scale: 1.02, boxShadow: "0 10px 50px rgba(253,203,1,0.4)" }
-                : {}
-            }
-            whileTap={allAgreed ? { scale: 0.98 } : {}}
-          >
-            {isLoading ? (
-              <>
-                <Loader2 className="w-5 h-5 animate-spin" />
-                <span>Asegurando...</span>
-              </>
-            ) : (
-              <>
-                <BadgeCheck className="w-5 h-5" />
-                <span>Asegurar mi campaña</span>
-              </>
-            )}
-          </motion.button>
-        </motion.div>
+          </button>
+        </div>
       </form>
-    </motion.div>
+    </section>
   );
 }
 
@@ -582,137 +518,54 @@ function LegalDocumentCard({
   doc,
   checked,
   onChange,
-  isExpanded,
-  onToggleExpand,
 }: {
   doc: LegalDocument;
   checked: boolean;
   onChange: (patch: Partial<CommitmentAgreements>) => void;
-  isExpanded: boolean;
-  onToggleExpand: () => void;
 }) {
   const Icon = doc.icon;
+  const titleId = `agreement-${doc.id}-title`;
+  const descriptionId = `agreement-${doc.id}-description`;
 
   return (
-    <motion.div
-      className={`relative stitched-card p-4 overflow-hidden ${checked ? "ring-1" : ""} ${doc.borderColor}`}
-      whileHover={{
-        y: -2,
-        boxShadow: "0 25px 50px rgba(0,0,0,0.5), 0 0 30px rgba(253,203,1,0.08)",
-      }}
-      style={
-        checked
-          ? {
-              boxShadow:
-                "0 20px 50px rgba(0,0,0,0.5), 0 0 30px rgba(253,203,1,0.1), inset 0 1px 1px rgba(255,255,255,0.1)",
-            }
-          : {}
-      }
-    >
+    <section className="min-w-0 rounded-xl border border-white/10 bg-black/30 p-3">
       <div className="flex items-start gap-3">
-        <motion.div className="flex-shrink-0 mt-0.5" whileTap={{ scale: 0.9 }}>
-          <label className="cursor-pointer block">
-            <input
-              type="checkbox"
-              checked={checked}
-              onChange={(e) =>
-                onChange({
-                  [doc.id]: e.target.checked,
-                } as Partial<CommitmentAgreements>)
-              }
-              className="sr-only peer"
-            />
-            <motion.div
-              className="w-6 h-6 rounded-lg border-2 flex items-center justify-center transition-all duration-300 peer-checked:bg-[#FDCB01] peer-checked:border-[#FDCB01] peer-checked:text-black peer-focus-visible:ring-2 peer-focus-visible:ring-[#FDCB01]/50 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-black"
-              animate={{
-                borderColor: checked ? "#FDCB01" : "rgba(255,255,255,0.1)",
-                backgroundColor: checked ? "#FDCB01" : "transparent",
-              }}
-              whileHover={{ scale: 1.15 }}
-              whileTap={{ scale: 0.9 }}
-            >
-              <motion.div
-                animate={{ scale: checked ? [1, 1.2, 1] : 0 }}
-                transition={{ type: "spring", stiffness: 260, damping: 20 }}
-              >
-                <CheckCircle2 className="w-4 h-4 text-black" />
-              </motion.div>
-            </motion.div>
-          </label>
-        </motion.div>
-
-        <div className="flex-1 min-w-0">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <div
-                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${doc.bgColor} ${doc.borderColor} ${doc.color}`}
-              >
-                <Icon className="w-5 h-5" />
-              </div>
-              <div>
-                <h4 className="text-sm font-black text-white uppercase tracking-tight">
-                  {doc.title}
-                </h4>
-                <p className="text-[11px] text-gray-400 mt-0.5 leading-relaxed">
-                  {doc.description}
-                </p>
-              </div>
-            </div>
-
-            <motion.button
-              type="button"
-              onClick={onToggleExpand}
-              className="flex-shrink-0 p-2 rounded-lg bg-white/10 hover:bg-white/20 transition-colors text-gray-300 hover:text-[#FDCB01] border border-white/10"
-              whileTap={{ scale: 0.9 }}
-              animate={{ rotate: isExpanded ? 180 : 0 }}
-              style={{ zIndex: 10 }}
-            >
-              <ChevronDown className="w-5 h-5" />
-            </motion.button>
-          </div>
-
-          <AnimatePresence>
-            {isExpanded && (
-              <motion.div
-                key="expanded"
-                className="mt-4 pt-4 border-t border-white/10"
-                initial={{ opacity: 0, height: 0, y: -10 }}
-                animate={{ opacity: 1, height: "auto", y: 0 }}
-                exit={{ opacity: 0, height: 0, y: -10 }}
-                transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-              >
-                <div className="bg-black/40 rounded-xl p-4 max-h-64 overflow-y-auto custom-scrollbar">
-                  <pre className="text-[10px] text-gray-300 leading-relaxed whitespace-pre-wrap font-sans">
-                    {doc.fullText}
-                  </pre>
-                </div>
-                <motion.div
-                  className="mt-3 flex items-center gap-2 text-[10px] font-bold uppercase tracking-wider"
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5 text-[#22C55E]" />
-                  <span className="text-[#22C55E]">
-                    He leído y comprendo este documento
-                  </span>
-                </motion.div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+        <Icon
+          className="mt-1 h-5 w-5 shrink-0 text-[#FDCB01]"
+          aria-hidden="true"
+        />
+        <div className="min-w-0">
+          <h3 id={titleId} className="text-sm font-bold text-white">
+            {doc.title}
+          </h3>
+          <p
+            id={descriptionId}
+            className="mt-1 text-sm leading-6 text-zinc-300"
+          >
+            {doc.description}
+          </p>
         </div>
       </div>
-
-      {doc.required && (
-        <motion.div
-          className="absolute top-3 right-3"
-          initial={{ opacity: 0, scale: 0.8 }}
-          animate={{ opacity: 1, scale: 1 }}
-        >
-          <span className="px-1.5 py-0.5 text-[7px] font-black uppercase tracking-wider bg-red-500/20 text-red-400 border border-red-500/30 rounded">
-            REQUERIDO
-          </span>
-        </motion.div>
-      )}
-    </motion.div>
+      <details className="mt-3">
+        <summary className="min-h-11 cursor-pointer rounded-lg py-3 text-sm font-semibold text-[#FDCB01] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FDCB01]">
+          Leer documento: {doc.title}
+        </summary>
+        <p className="whitespace-pre-wrap break-words rounded-lg bg-black/40 p-3 text-sm leading-6 text-zinc-200">
+          {doc.fullText}
+        </p>
+      </details>
+      <label className="mt-2 flex min-h-12 cursor-pointer items-center gap-3 rounded-lg border border-white/10 px-3 py-2 text-sm text-zinc-200">
+        <input
+          type="checkbox"
+          name={doc.id}
+          checked={checked}
+          required={doc.required}
+          aria-describedby={descriptionId}
+          onChange={(event) => onChange({ [doc.id]: event.target.checked })}
+          className="h-5 w-5 shrink-0 accent-[#FDCB01] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FDCB01]"
+        />
+        Acepto: {doc.title}
+      </label>
+    </section>
   );
 }

@@ -43,6 +43,34 @@ const INITIAL_FORM: RegistrationForm = {
   confirmPassword: "",
 };
 
+function validateStep(
+  step: RegistrationStep,
+  form: RegistrationForm,
+): Partial<Record<keyof RegistrationForm, string>> {
+  if (step === 1) {
+    return {
+      ...(!form.name.trim() && { name: "Escribe tu nombre completo." }),
+      ...(!form.phone.trim() && { phone: "Escribe tu teléfono." }),
+    };
+  }
+  if (step === 2) {
+    return {
+      ...(!form.vehicleModel.trim() && {
+        vehicleModel: "Escribe el modelo de tu vehículo.",
+      }),
+      ...(!form.licensePlate.trim() && { licensePlate: "Escribe tu placa." }),
+    };
+  }
+  return {
+    ...(form.password.length < 6 && {
+      password: "Usa al menos 6 caracteres.",
+    }),
+    ...(form.password !== form.confirmPassword && {
+      confirmPassword: "Las contraseñas no coinciden.",
+    }),
+  };
+}
+
 function getBackendMessage(error: unknown): string {
   if (axios.isAxiosError(error)) {
     const message = error.response?.data?.message;
@@ -58,11 +86,13 @@ export function DriverRegistrationWizard() {
   const [loading, setLoading] = useState(false);
   const submissionLocked = useRef(false);
   const [error, setError] = useState("");
+  const [showFieldErrors, setShowFieldErrors] = useState(false);
   const [success, setSuccess] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const previousStep = useRef(step);
   const currentStep = STEPS[step - 1];
+  const fieldErrors = showFieldErrors ? validateStep(step, form) : {};
 
   useEffect(() => {
     if (previousStep.current !== step || success) {
@@ -76,48 +106,34 @@ export function DriverRegistrationWizard() {
     setError("");
   };
 
-  const handleNext = () => {
-    const missing =
-      step === 1
-        ? !form.name.trim() || !form.phone.trim()
-        : !form.vehicleModel.trim() || !form.licensePlate.trim();
-
-    if (missing) {
-      setError("Completa los campos requeridos para continuar.");
-      return;
-    }
-
-    setError("");
-    setStep(step === 1 ? 2 : 3);
-  };
-
   const handleBack = () => {
     if (submissionLocked.current) return;
     setError("");
     setShowPassword(false);
+    setShowFieldErrors(false);
     setStep((current) => Math.max(1, current - 1) as RegistrationStep);
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (submissionLocked.current) return;
-    if (step < 3) {
-      handleNext();
-      return;
-    }
-
     setError("");
+    const errors = validateStep(step, form);
+    const firstInvalid = Object.keys(errors)[0];
+    if (firstInvalid) {
+      setShowFieldErrors(true);
+      const input = event.currentTarget.elements.namedItem(firstInvalid);
+      if (input instanceof HTMLInputElement) input.focus();
+      return;
+    }
+
+    setShowFieldErrors(false);
+    if (step < 3) {
+      setStep(step === 1 ? 2 : 3);
+      return;
+    }
+
     setSuccess("");
-
-    if (form.password.length < 6) {
-      setError("La contraseña debe tener al menos 6 caracteres.");
-      return;
-    }
-
-    if (form.password !== form.confirmPassword) {
-      setError("Las contraseñas no coinciden.");
-      return;
-    }
 
     // Guard consecutive submit events before React renders the loading state.
     submissionLocked.current = true;
@@ -233,6 +249,7 @@ export function DriverRegistrationWizard() {
             <TadInput
               label="Nombre completo"
               name="name"
+              error={fieldErrors.name}
               autoComplete="name"
               placeholder="Ej. María Pérez"
               value={form.name}
@@ -242,6 +259,7 @@ export function DriverRegistrationWizard() {
             <TadInput
               label="Teléfono"
               name="phone"
+              error={fieldErrors.phone}
               type="tel"
               autoComplete="tel"
               placeholder="Ej. 809 555 0101"
@@ -257,6 +275,7 @@ export function DriverRegistrationWizard() {
             <TadInput
               label="Modelo del vehículo"
               name="vehicleModel"
+              error={fieldErrors.vehicleModel}
               placeholder="Ej. Toyota Prius"
               value={form.vehicleModel}
               onChange={(event) =>
@@ -267,6 +286,7 @@ export function DriverRegistrationWizard() {
             <TadInput
               label="Placa"
               name="licensePlate"
+              error={fieldErrors.licensePlate}
               placeholder="Ej. A123456"
               value={form.licensePlate}
               onChange={(event) =>
@@ -282,6 +302,7 @@ export function DriverRegistrationWizard() {
             <TadInput
               label="Contraseña"
               name="password"
+              error={fieldErrors.password}
               type={showPassword ? "text" : "password"}
               autoComplete="new-password"
               disabled={loading}
@@ -294,6 +315,7 @@ export function DriverRegistrationWizard() {
             <TadInput
               label="Confirmar contraseña"
               name="confirmPassword"
+              error={fieldErrors.confirmPassword}
               type={showPassword ? "text" : "password"}
               autoComplete="new-password"
               disabled={loading}

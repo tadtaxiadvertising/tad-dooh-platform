@@ -574,7 +574,7 @@ export class FleetService {
 
     // Device.id is the UUID referenced by DriverLocation.deviceId.
     // Undefined is reserved for the controller's explicit ADMIN scope.
-    const authorizedDeviceIds =
+    const deviceIds =
       advertiserId === undefined
         ? undefined
         : (
@@ -595,16 +595,11 @@ export class FleetService {
             })
           ).map((device) => device.id);
 
-    if (authorizedDeviceIds?.length === 0) return [];
+    if (deviceIds?.length === 0) return [];
 
-    const deviceScope =
-      authorizedDeviceIds === undefined
-        ? {}
-        : { id: { in: authorizedDeviceIds } };
+    const deviceScope = deviceIds === undefined ? {} : { id: { in: deviceIds } };
     const locationScope =
-      authorizedDeviceIds === undefined
-        ? {}
-        : { deviceId: { in: authorizedDeviceIds } };
+      deviceIds === undefined ? {} : { deviceId: { in: deviceIds } };
 
     const drivers = await this.prisma.driver.findMany({
       where: { devices: { some: deviceScope } },
@@ -666,6 +661,7 @@ export class FleetService {
       const lastLocation = driver.locations[0] || null;
       const todayStats = countMap.get(driver.id) || { count: 0, avgSpeed: 0 };
       const device = driver.devices[0] || null;
+      const deviceTaxiNumber = device?.taxiNumber ?? null;
 
       return {
         driverId: driver.id,
@@ -673,7 +669,7 @@ export class FleetService {
         phone: isAdmin ? driver.phone : null,
         taxiNumber: isAdmin
           ? driver.taxiNumber || driver.licensePlate
-          : device?.taxiNumber ?? null,
+          : deviceTaxiNumber,
         plate: isAdmin ? driver.taxiPlate || driver.licensePlate : null,
         status: isAdmin ? driver.status : null,
         subscriptionPaid: isAdmin ? driver.subscriptionPaid : null,

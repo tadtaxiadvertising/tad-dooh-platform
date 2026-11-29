@@ -569,7 +569,10 @@ export class FleetService {
   async getTrackingSummary(advertiserId?: string) {
     const now = new Date();
     if (advertiserId !== undefined && !advertiserId.trim()) {
-      throw new HttpException("ADVERTISER_SCOPE_REQUIRED", HttpStatus.FORBIDDEN);
+      throw new HttpException(
+        "ADVERTISER_SCOPE_REQUIRED",
+        HttpStatus.FORBIDDEN,
+      );
     }
 
     // Device.id is the UUID referenced by DriverLocation.deviceId.
@@ -597,7 +600,8 @@ export class FleetService {
 
     if (deviceIds?.length === 0) return [];
 
-    const deviceScope = deviceIds === undefined ? {} : { id: { in: deviceIds } };
+    const deviceScope =
+      deviceIds === undefined ? {} : { id: { in: deviceIds } };
     const locationScope =
       deviceIds === undefined ? {} : { deviceId: { in: deviceIds } };
 

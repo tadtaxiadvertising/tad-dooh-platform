@@ -530,12 +530,18 @@ function LegalDocumentCard({
   return (
     <section className="min-w-0 rounded-xl border border-white/10 bg-black/30 p-3">
       <div className="flex items-start gap-3">
-        <Icon className="mt-1 h-5 w-5 shrink-0 text-[#FDCB01]" aria-hidden="true" />
+        <Icon
+          className="mt-1 h-5 w-5 shrink-0 text-[#FDCB01]"
+          aria-hidden="true"
+        />
         <div className="min-w-0">
           <h3 id={titleId} className="text-sm font-bold text-white">
             {doc.title}
           </h3>
-          <p id={descriptionId} className="mt-1 text-sm leading-6 text-zinc-300">
+          <p
+            id={descriptionId}
+            className="mt-1 text-sm leading-6 text-zinc-300"
+          >
             {doc.description}
           </p>
         </div>

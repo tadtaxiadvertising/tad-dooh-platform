@@ -175,9 +175,7 @@ export default function DriverLandingPage() {
   return (
     <>
       <Head>
-        <title>
-          TAD Driver | Tus viajes, nuevas oportunidades de ingresos
-        </title>
+        <title>TAD Driver | Tus viajes, nuevas oportunidades de ingresos</title>
         <meta
           name="description"
           content="Conoce TAD Driver: publicidad en una pantalla detrás del reposacabezas del copiloto y oportunidades por campañas elegibles, ventas aprobadas y referidos activados. Participación sujeta a aprobación y condiciones."

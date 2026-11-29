@@ -3,19 +3,17 @@
  *
  * Este módulo automatiza la validación de documentos de conductores.
  *
- * REQUISITOS: Para activar la verificación real, necesitas una API key de:
- *   - Onfido (https://onfido.com) — líder en verificación de identidad LATAM
- *   - O cualquier proveedor KYC (Persona, Trulioo, etc.)
+ * REQUISITOS FUTUROS: La verificación automática requiere integrar y validar
+ * un proveedor KYC (por ejemplo Onfido, Persona o Trulioo).
  *
- * SIN API KEY: El módulo funciona en modo MOCK y registra los documentos
- * para revisión manual del admin.
+ * SEGURIDAD: Una API key por sí sola no verifica identidad. Hasta implementar
+ * un adaptador real, todos los documentos requieren revisión manual.
  *
  * FLUJO:
  *   1. Conductor sube foto de cédula + licencia de conducir
  *   2. El módulo valida formato y metadatos
- *   3. Si hay API key → verificación automática
- *   4. Si no hay API key → modo MOCK, se marca como PENDING_REVIEW
- *   5. Admin revisa y aprueba
+ *   3. Hasta integrar y validar un proveedor real, se marca como PENDING_REVIEW
+ *   4. Admin revisa y aprueba
  *
  * INTEGRACIÓN:
  *   - Endpoint: POST /api/v1/kyc/submit

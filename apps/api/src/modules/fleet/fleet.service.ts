@@ -567,160 +567,136 @@ export class FleetService {
    * Retorna un resumen por chofer: total de puntos GPS, última ubicación, velocidad promedio.
    */
   async getTrackingSummary(advertiserId?: string) {
-    try {
-      // 1. Obtener todos los drivers con su(s) tablet(s) vinculada(s)
-      const where: Record<string, unknown> = { devices: { some: {} } };
-      if (advertiserId) {
-        where.devices = {
-          some: {
-            campaigns: {
-              some: {
-                campaign: {
-                  advertiserId: advertiserId,
+    const now = new Date();
+    if (advertiserId !== undefined && !advertiserId.trim()) {
+      throw new HttpException("ADVERTISER_SCOPE_REQUIRED", HttpStatus.FORBIDDEN);
+    }
+
+    // Device.id is the UUID referenced by DriverLocation.deviceId.
+    // Undefined is reserved for the controller's explicit ADMIN scope.
+    const authorizedDeviceIds =
+      advertiserId === undefined
+        ? undefined
+        : (
+            await this.prisma.device.findMany({
+              where: {
+                campaigns: {
+                  some: {
+                    campaign: {
+                      advertiserId,
+                      active: true,
+                      startDate: { lte: now },
+                      endDate: { gte: now },
+                    },
+                  },
                 },
               },
-            },
-          },
-        };
-      }
+              select: { id: true },
+            })
+          ).map((device) => device.id);
 
-      const drivers = await this.prisma.driver.findMany({
-        where,
-        include: {
-          devices: {
-            // We also want to filter the devices shown per driver if needed,
-            // but usually a driver has 1 device and if that device is assigned to the advertiser, we show the driver.
-            select: {
-              deviceId: true,
-              taxiNumber: true,
-              city: true,
-              batteryLevel: true,
-              lastSeen: true,
-            },
-          },
-          locations: {
-            orderBy: { timestamp: "desc" },
-            take: 1,
+    if (authorizedDeviceIds?.length === 0) return [];
+
+    const deviceScope =
+      authorizedDeviceIds === undefined
+        ? {}
+        : { id: { in: authorizedDeviceIds } };
+    const locationScope =
+      authorizedDeviceIds === undefined
+        ? {}
+        : { deviceId: { in: authorizedDeviceIds } };
+
+    const drivers = await this.prisma.driver.findMany({
+      where: { devices: { some: deviceScope } },
+      include: {
+        devices: {
+          where: deviceScope,
+          select: {
+            deviceId: true,
+            taxiNumber: true,
+            city: true,
+            batteryLevel: true,
+            lastSeen: true,
           },
         },
-      });
+        locations: {
+          where: locationScope,
+          orderBy: { timestamp: "desc" },
+          take: 1,
+        },
+      },
+    });
 
-      if (drivers.length === 0) return [];
+    if (drivers.length === 0) return [];
 
-      // 2. Contar puntos GPS de HOY (batch optimization)
-      const todayStart = new Date();
-      todayStart.setHours(0, 0, 0, 0);
+    const todayStart = new Date(now);
+    todayStart.setHours(0, 0, 0, 0);
+    const driverIds = drivers.map((driver) => driver.id);
+    const [counts, totalCounts] = await Promise.all([
+      this.prisma.driverLocation.groupBy({
+        by: ["driverId"],
+        _count: { id: true },
+        _avg: { speed: true },
+        where: {
+          ...locationScope,
+          driverId: { in: driverIds },
+          timestamp: { gte: todayStart },
+        },
+      }),
+      this.prisma.driverLocation.groupBy({
+        by: ["driverId"],
+        _count: { id: true },
+        where: { ...locationScope, driverId: { in: driverIds } },
+      }),
+    ]);
 
-      const driverIds = drivers.map((d) => d.id);
+    const countMap = new Map(
+      counts.map((count) => [
+        count.driverId,
+        { count: count._count.id, avgSpeed: count._avg?.speed ?? 0 },
+      ]),
+    );
+    const totalMap = new Map(
+      totalCounts.map((count) => [count.driverId, count._count.id]),
+    );
+    const fiveMinMs = 5 * 60 * 1000;
+    const isAdmin = advertiserId === undefined;
 
-      // Defensive parallel queries — if either groupBy fails, degrade gracefully
-      let countMap = new Map<string, { count: number; avgSpeed: number }>();
-      let totalMap = new Map<string, number>();
+    return drivers.map((driver) => {
+      const lastLocation = driver.locations[0] || null;
+      const todayStats = countMap.get(driver.id) || { count: 0, avgSpeed: 0 };
+      const device = driver.devices[0] || null;
 
-      try {
-        const [counts, totalCounts] = await Promise.all([
-          this.prisma.driverLocation.groupBy({
-            by: ["driverId"],
-            _count: { id: true },
-            _avg: { speed: true },
-            where: {
-              driverId: { in: driverIds },
-              timestamp: { gte: todayStart },
-            },
-          }),
-          this.prisma.driverLocation.groupBy({
-            by: ["driverId"],
-            _count: { id: true },
-            where: { driverId: { in: driverIds } },
-          }),
-        ]);
-
-        countMap = new Map(
-          counts.map((c) => [
-            c.driverId,
-            {
-              count: c._count.id,
-              avgSpeed: c._avg?.speed ?? 0,
-            },
-          ]),
-        );
-
-        totalMap = new Map(
-          (
-            totalCounts as Array<{ driverId: string; _count: { id: number } }>
-          ).map((c) => [c.driverId, c._count.id]),
-        );
-      } catch (groupByError: unknown) {
-        const errorMessage =
-          groupByError instanceof Error
-            ? groupByError.message
-            : String(groupByError);
-        // Degraded mode: return basic driver data without GPS stats
-        const logger = new Logger("FleetService");
-        logger.warn(
-          `[FleetService] groupBy on driverLocation failed, degrading gracefully: ${errorMessage}`,
-        );
-      }
-
-      const now = new Date();
-      const fiveMinMs = 5 * 60 * 1000;
-
-      return drivers.map((d) => {
-        const lastLocation = d.locations[0] || null;
-        const todayStats = countMap.get(d.id) || { count: 0, avgSpeed: 0 };
-        const totalPoints = totalMap.get(d.id) || 0;
-
-        // Determinar si está activo (señal en los últimos 5 minutos)
-        const isActive = lastLocation
-          ? now.getTime() - new Date(lastLocation.timestamp).getTime() <
-            fiveMinMs
-          : false;
-
-        return {
-          driverId: d.id,
-          driverName: d.fullName,
-          phone: d.phone,
-          taxiNumber: d.taxiNumber || d.licensePlate,
-          plate: d.taxiPlate || d.licensePlate,
-          status: d.status,
-          subscriptionPaid: d.subscriptionPaid,
-          devicesCount: d.devices.length,
-          device: d.devices[0]
+      return {
+        driverId: driver.id,
+        driverName: isAdmin ? driver.fullName : "Conductor",
+        phone: isAdmin ? driver.phone : null,
+        taxiNumber: isAdmin
+          ? driver.taxiNumber || driver.licensePlate
+          : device?.taxiNumber ?? null,
+        plate: isAdmin ? driver.taxiPlate || driver.licensePlate : null,
+        status: isAdmin ? driver.status : null,
+        subscriptionPaid: isAdmin ? driver.subscriptionPaid : null,
+        devicesCount: driver.devices.length,
+        device,
+        tracking: {
+          isActive: lastLocation
+            ? now.getTime() - lastLocation.timestamp.getTime() < fiveMinMs
+            : false,
+          pointsToday: todayStats.count,
+          totalPoints: totalMap.get(driver.id) || 0,
+          avgSpeedToday: parseFloat(todayStats.avgSpeed.toFixed(1)),
+          lastPosition: lastLocation
             ? {
-                deviceId: d.devices[0].deviceId,
-                taxiNumber: d.devices[0].taxiNumber,
-                city: d.devices[0].city,
-                batteryLevel: d.devices[0].batteryLevel,
-                lastSeen: d.devices[0].lastSeen,
+                lat: lastLocation.latitude,
+                lng: lastLocation.longitude,
+                speed: lastLocation.speed || 0,
+                timestamp: lastLocation.timestamp,
               }
             : null,
-          tracking: {
-            isActive,
-            pointsToday: todayStats.count,
-            totalPoints,
-            avgSpeedToday:
-              typeof todayStats.avgSpeed === "number"
-                ? parseFloat(todayStats.avgSpeed.toFixed(1))
-                : 0,
-            lastPosition: lastLocation
-              ? {
-                  lat: lastLocation.latitude,
-                  lng: lastLocation.longitude,
-                  speed: lastLocation.speed || 0,
-                  timestamp: lastLocation.timestamp,
-                }
-              : null,
-          },
-        };
-      });
-    } catch (error: unknown) {
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
-      const logger = new Logger("FleetService");
-      logger.error(`CRITICAL: Error in getTrackingSummary: ${errorMessage}`);
-      // Return empty array instead of throwing 500 — the UI handles empty state gracefully
-      return [];
-    }
+        },
+      };
+    });
   }
 
   // REMOVED legacy trackBatch in favor of ingestTelemetryBatch below

@@ -1078,6 +1078,37 @@ function readyOnboarding(options) {
   return harness;
 }
 
+test('onboarding exposes and clears field errors without provisioning invalid accounts', async () => {
+  const harness = readyOnboarding();
+  harness.props('Commitment').onFormChange({ rnc: ' ', email: 'invalid', password: '1234567' });
+  harness.render();
+  await harness.props('Commitment').onSubmit();
+  harness.render();
+  let form = harness.props('Commitment');
+  assert.equal(form.error, 'Todos los campos son obligatorios');
+  assert.equal(form.fieldErrors.rnc, 'Completa este campo.');
+  assert.match(form.fieldErrors.email, /correo corporativo/);
+  assert.match(form.fieldErrors.password, /8 caracteres/);
+  assert.equal(harness.requests.length, 0);
+  form.onFormChange({ rnc: 'fixture-rnc', email: 'fixture@example.invalid' });
+  harness.render();
+  form = harness.props('Commitment');
+  assert.equal(form.fieldErrors.rnc, undefined);
+  assert.equal(form.fieldErrors.email, undefined);
+  assert.match(form.error, /8 caracteres/);
+  form.onFormChange({ password: '12345678' });
+  harness.render();
+  form = harness.props('Commitment');
+  assert.equal(form.error, '');
+  assert.equal(Object.keys(form.fieldErrors).length, 0);
+  form.onAgreementsChange({ terms: false });
+  harness.render();
+  await harness.props('Commitment').onSubmit();
+  harness.render();
+  assert.match(harness.props('Commitment').error, /casillas/);
+  assert.equal(harness.requests.length, 0);
+});
+
 test('onboarding prevents concurrent and post-success submissions and preserves campaign handoff', async () => {
   const harness = readyOnboarding();
   const submit = harness.props('Commitment').onSubmit;

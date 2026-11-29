@@ -3,19 +3,17 @@
  *
  * Este módulo automatiza la validación de documentos de conductores.
  *
- * REQUISITOS: Para activar la verificación real, necesitas una API key de:
- *   - Onfido (https://onfido.com) — líder en verificación de identidad LATAM
- *   - O cualquier proveedor KYC (Persona, Trulioo, etc.)
+ * REQUISITOS FUTUROS: La verificación automática requiere integrar y validar
+ * un proveedor KYC (por ejemplo Onfido, Persona o Trulioo).
  *
- * SIN API KEY: El módulo funciona en modo MOCK y registra los documentos
- * para revisión manual del admin.
+ * SEGURIDAD: Una API key por sí sola no verifica identidad. Hasta implementar
+ * un adaptador real, todos los documentos requieren revisión manual.
  *
  * FLUJO:
  *   1. Conductor sube foto de cédula + licencia de conducir
  *   2. El módulo valida formato y metadatos
- *   3. Si hay API key → verificación automática
- *   4. Si no hay API key → modo MOCK, se marca como PENDING_REVIEW
- *   5. Admin revisa y aprueba
+ *   3. Hasta integrar y validar un proveedor real, se marca como PENDING_REVIEW
+ *   4. Admin revisa y aprueba
  *
  * INTEGRACIÓN:
  *   - Endpoint: POST /api/v1/kyc/submit
@@ -54,17 +52,13 @@ export interface KYCResult {
 export class KYCService {
   private readonly logger = new Logger(KYCService.name);
   private readonly KYC_FILES_DIR = "./kyc-files";
-  private readonly mockMode: boolean;
 
   constructor(private readonly prisma: PrismaService) {
-    this.mockMode = !process.env.KYC_API_KEY;
     if (!fs.existsSync(this.KYC_FILES_DIR)) {
       fs.mkdirSync(this.KYC_FILES_DIR, { recursive: true });
     }
-    this.logger.log(
-      this.mockMode
-        ? "📋 KYC MODO MOCK: Sin API key. Documentos quedan para revisión manual del admin."
-        : "🔐 KYC MODO PRODUCCIÓN: Validación automatizada activa.",
+    this.logger.warn(
+      "KYC en revisión manual: no hay un adaptador de proveedor verificado configurado.",
     );
   }
 
@@ -91,48 +85,35 @@ export class KYCService {
       fileHash ||
       this.generateDocumentHash(driverId, documentType, documentNumber);
 
-    if (this.mockMode) {
-      // MODO MOCK: Guardar en identidadVehicular del Driver
-      const existingIdentity =
-        (driver.identidadVehicular as Record<string, unknown>) || {};
+    // No provider adapter is implemented yet. A configured API key alone
+    // is not evidence of identity verification, so every submission remains
+    // pending manual review until a real provider response can be validated.
+    const existingIdentity =
+      (driver.identidadVehicular as Record<string, unknown>) || {};
 
-      await this.prisma.driver.update({
-        where: { id: driverId },
-        data: {
-          identidadVehicular: {
-            ...existingIdentity,
-            [`${documentType.toLowerCase()}_number`]: documentNumber,
-            [`${documentType.toLowerCase()}_hash`]: computedHash,
-            [`${documentType.toLowerCase()}_uploaded_at`]:
-              new Date().toISOString(),
-            kyc_status: "PENDING_REVIEW",
-            kyc_submitted_at: new Date().toISOString(),
-          } as Prisma.InputJsonValue,
-        },
-      });
+    await this.prisma.driver.update({
+      where: { id: driverId },
+      data: {
+        identidadVehicular: {
+          ...existingIdentity,
+          [`${documentType.toLowerCase()}_number`]: documentNumber,
+          [`${documentType.toLowerCase()}_hash`]: computedHash,
+          [`${documentType.toLowerCase()}_uploaded_at`]:
+            new Date().toISOString(),
+          kyc_status: "PENDING_REVIEW",
+          kyc_submitted_at: new Date().toISOString(),
+        } as Prisma.InputJsonValue,
+      },
+    });
 
-      this.logger.log(
-        `📋 KYC MOCK: ${documentType} ${documentNumber} → ${driverId} (PENDING_REVIEW)`,
-      );
-
-      return {
-        driverId,
-        status: "PENDING_REVIEW",
-        message: `Documento ${documentType} registrado. Pendiente de revisión por administrador.`,
-      };
-    }
-
-    // MODO REAL: Integración con proveedor KYC
-    // TODO: Implementar con Onfido/Persona cuando se configure KYC_API_KEY
     this.logger.log(
-      `🔐 KYC REAL: Verificando ${documentType} ${documentNumber}...`,
+      `KYC document submitted for manual review (type: ${documentType}).`,
     );
 
     return {
       driverId,
-      status: "VERIFIED_AUTO",
-      score: 95,
-      message: "Documento verificado automáticamente.",
+      status: "PENDING_REVIEW",
+      message: `Documento ${documentType} registrado. Pendiente de revisión por administrador.`,
     };
   }
 

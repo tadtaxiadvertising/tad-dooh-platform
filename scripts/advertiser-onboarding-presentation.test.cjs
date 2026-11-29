@@ -31,6 +31,7 @@ const allowedSources = new Set([
   'apps/advertiser/components/onboarding/SimulatorStep.tsx',
   'apps/advertiser/components/onboarding/OnboardingWizard.tsx',
   'apps/advertiser/components/onboarding/SuccessStep.tsx',
+  'apps/advertiser/components/onboarding/CommitmentStep.tsx',
   'apps/advertiser/components/advertiser/simulatorPricing.ts',
   'packages/impact-calculator/index.ts',
   'packages/impact-calculator/sources.ts',
@@ -76,6 +77,7 @@ const simulator = loadSource(path.join(ROOT, 'apps/advertiser/components/onboard
 const wizard = loadSource(path.join(ROOT, 'apps/advertiser/components/onboarding/OnboardingWizard.tsx')).OnboardingWizard;
 const pricing = loadSource(path.join(ROOT, 'apps/advertiser/components/advertiser/simulatorPricing.ts'));
 const success = loadSource(path.join(ROOT, 'apps/advertiser/components/onboarding/SuccessStep.tsx')).default;
+const commitment = loadSource(path.join(ROOT, 'apps/advertiser/components/onboarding/CommitmentStep.tsx')).default;
 
 function text(node) {
   if (node == null || typeof node === 'boolean') return '';
@@ -361,4 +363,52 @@ test('registration receipt distinguishes recorded pre-tax subtotal from pending 
     assert.doesNotMatch(pending.html, /RD\$\s*0/);
     assert.ok(pending.html.includes('Ir a iniciar sesión'));
   }
+});
+
+
+test('business registration is visible, keyboard accessible and requires explicit document acceptance', () => {
+  let submissions = 0;
+  let agreements = { representative: false, terms: false, content_policy: false, data_processing: false };
+  const props = () => ({
+    form: { rnc: '', repName: '', companyName: '', email: '', phone: '', password: '' },
+    agreements, onFormChange() {}, onAgreementsChange(patch) { agreements = { ...agreements, ...patch }; },
+    campaignSummary: { screens: 3, months: 2, budget: 15000, city: 'Santiago' },
+    onSubmit() { submissions++; }, onPrev() {}, isLoading: false, error: '',
+    fieldErrors: { email: 'Ingresa un correo corporativo válido.' },
+  });
+  const page = render(commitment, props(), true);
+  assert.ok(!page.html.includes('opacity:0'));
+  assert.ok(page.html.includes('0 de 4 aceptados'));
+  const password = page.find('input', node => node.id === 'ob-pass');
+  assert.equal(password.minLength, 8);
+  assert.equal(password.type, 'password');
+  assert.equal(password.required, true);
+  const toggle = page.find('button', node => node['aria-label'] === 'Mostrar contraseña');
+  assert.notEqual(toggle.tabIndex, -1);
+  assert.equal(toggle['aria-pressed'], false);
+  const email = page.find('input', node => node.id === 'ob-email');
+  assert.equal(email['aria-invalid'], true);
+  assert.equal(email['aria-describedby'], 'ob-email-error');
+  assert.equal(page.elements.filter(node => node.type === 'details').length, 4);
+  const checks = page.elements.filter(node => node.type === 'input' && node.props.type === 'checkbox');
+  assert.equal(checks.length, 4);
+  assert.ok(!page.html.includes('He leído y comprendo este documento'));
+  assert.equal(page.find('button', node => node.type === 'submit').disabled, true);
+  page.find('form', () => true).onSubmit({ preventDefault() {} });
+  assert.equal(submissions, 0);
+  for (const check of checks) {
+    assert.equal(check.props.required, true);
+    assert.ok(check.props['aria-describedby']);
+    check.props.onChange({ target: { checked: true } });
+  }
+  const accepted = render(commitment, props());
+  assert.ok(accepted.html.includes('4 de 4 aceptados'));
+  assert.equal(accepted.find('button', node => node.type === 'submit').disabled, false);
+  accepted.find('form', () => true).onSubmit({ preventDefault() {} });
+  assert.equal(submissions, 1);
+  const loading = render(commitment, { ...props(), isLoading: true });
+  assert.equal(loading.find('button', node => node.type === 'submit').disabled, true);
+  assert.equal(loading.elements.filter(node => node.type === 'fieldset' && node.props.disabled).length, 2);
+  loading.find('form', () => true).onSubmit({ preventDefault() {} });
+  assert.equal(submissions, 1);
 });

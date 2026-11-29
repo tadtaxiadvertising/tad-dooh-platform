@@ -560,6 +560,9 @@
 }
 .heroVisualFrame {
   aspect-ratio: 3 / 2;
+  border-radius: 28px;
+  background: radial-gradient(ellipse at 48% 62%, #ffd40019, transparent 68%),
+    radial-gradient(ellipse at 62% 24%, #ffffff0e, transparent 58%);
 }
 .heroVisualFrame :global(img) {
   display: block;
@@ -596,11 +599,13 @@
   position: static;
   display: block;
   margin: 0;
-  padding: 5px 12px 16px;
+  padding: 8px 12px 16px;
   text-align: center;
   color: #d6d2c5;
-  font-size: 10px;
-  line-height: 1.4;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.5;
 }
 .heroVisualSteps {
   display: grid;
@@ -643,13 +648,56 @@
 }
 @media (max-width: 580px) {
   .heroVisual { padding-bottom: 0; }
-  .heroVisual figcaption { font-size: 9px; padding: 4px 8px 12px; }
+  .heroVisual figcaption { font-size: 12px; padding: 6px 8px 12px; }
   .heroVisualSteps { gap: 6px; padding: 7px; border-radius: 14px; }
   .heroVisualSteps li { gap: 7px; padding: 11px 7px; font-size: 11px; }
 }
 
 /* Product-first hero: source order follows mobile reading order (intro → real taxi → opportunities). */
-.heroExperience { position: relative; z-index: 1; min-width: 0; }
+.heroExperience { position: relative; z-index: 1; min-width: 0; padding-top: 20px; }
+.heroExperience .channelHeading {
+  color: #f7f7f3;
+  font-size: clamp(19px, 2vw, 23px);
+  font-weight: 750;
+  line-height: 1.3;
+  letter-spacing: -.025em;
+}
+.heroExperience .channelIntro {
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.heroExperience .heroChannels {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 0;
+  border: 0;
+  gap: 8px;
+}
+.heroExperience .heroChannels li { display: block; min-width: 0; white-space: normal; }
+.heroExperience .heroChannels button {
+  width: 100%;
+  min-height: 54px;
+  padding: 9px 8px;
+  border-radius: 12px;
+  gap: 5px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.heroExperience .channelDescription {
+  margin-top: 12px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+@media (max-width: 370px) {
+  .heroExperience .heroChannels button {
+    flex-direction: column;
+    gap: 2px;
+    padding-inline: 4px;
+    font-size: 12px;
+  }
+}
 @media (min-width: 801px) {
   .hero {
     grid-template-rows: auto auto;
@@ -671,7 +719,7 @@
     grid-row: 2;
     align-self: start;
   }
-  .heroExperience .heroChannels { margin-top: 22px; }
+  .heroExperience .heroChannels { margin-top: 12px; }
 }
 @media (max-width: 800px) {
   .hero {
@@ -692,13 +740,11 @@
     grid-row: 3;
   }
   .heroExperience .heroChannels {
-    margin-top: 0;
+    margin-top: 12px;
   }
 }
 @media (max-width: 580px) {
   .hero { gap: 14px; }
   .heroVisual { max-width: 100%; }
-  .heroExperience .heroChannels {
-    padding-top: 15px;
-  }
+  .heroExperience { padding-top: 8px; }
 }

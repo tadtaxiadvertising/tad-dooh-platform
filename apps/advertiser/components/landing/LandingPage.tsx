@@ -264,7 +264,8 @@ export default function LandingPage() {
                 href="#interaccion-qr"
                 onClick={() => cta("campaign_story", "hero")}
               >
-                Ver la interacción QR <ArrowRight size={17} aria-hidden="true" />
+                Ver la interacción QR{" "}
+                <ArrowRight size={17} aria-hidden="true" />
               </a>
             </div>
             <div className="landing-hero-proof">

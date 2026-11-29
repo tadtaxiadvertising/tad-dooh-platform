@@ -375,7 +375,9 @@ export default function CommitmentStep({
           <legend className="mb-2 text-lg font-bold text-white">
             Información del negocio
           </legend>
-          <p className="text-sm text-zinc-400">Todos los campos son obligatorios.</p>
+          <p className="text-sm text-zinc-400">
+            Todos los campos son obligatorios.
+          </p>
           {FIELDS.map((field) => {
             const id = FIELD_IDS[field.key];
             const message = fieldErrors[field.key];
@@ -420,7 +422,9 @@ export default function CommitmentStep({
                     <button
                       type="button"
                       aria-label={
-                        showPassword ? "Ocultar contraseña" : "Mostrar contraseña"
+                        showPassword
+                          ? "Ocultar contraseña"
+                          : "Mostrar contraseña"
                       }
                       aria-pressed={showPassword}
                       aria-controls={id}

@@ -170,7 +170,9 @@ test.describe("Driver registration public routing", () => {
     ).toBeTruthy();
   });
 
-  test("shows and clears individual errors before advancing", async ({ page }) => {
+  test("shows and clears individual errors before advancing", async ({
+    page,
+  }) => {
     let requestCount = 0;
     await page.route("**/api/proxy/auth/driver/register", async (route) => {
       requestCount += 1;

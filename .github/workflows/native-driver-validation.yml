@@ -1,0 +1,76 @@
+name: Native Driver Validation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/driver-android/**'
+      - 'apps/driver-flutter/**'
+      - '.github/workflows/native-driver-validation.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/driver-android/**'
+      - 'apps/driver-flutter/**'
+      - '.github/workflows/native-driver-validation.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Android debug build and unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: apps/driver-android
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK platform
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Compile debug APK and run unit tests
+        run: bash ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest
+
+  flutter:
+    name: Flutter locked dependencies, branding tests and debug APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: apps/driver-flutter
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install pinned Flutter SDK
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch 3.44.0 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = "559ffa3f75e7402d65a8def9c28389a9b2e6fe42"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Prepare Flutter and Android SDK
+        run: |
+          flutter --version
+          flutter config --no-analytics
+          sdkmanager "platforms;android-35" "platforms;android-36" "build-tools;35.0.0" "ndk;27.0.12077973"
+          flutter precache --android
+      - name: Resolve locked dependencies
+        run: flutter pub get --enforce-lockfile
+      - name: Offline login and branding widget tests
+        run: flutter test --no-pub test/brand_logo_test.dart test/widget_test.dart
+      - name: Build debug APK without signing or deploying a release
+        run: flutter build apk --debug --no-pub
+      - name: Verify lockfile unchanged
+        run: git diff --exit-code -- pubspec.lock

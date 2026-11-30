@@ -50,6 +50,8 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/brand/tad-logo-dark.png
 
 flutter_launcher_icons:
   android: true
@@ -58,7 +60,7 @@ flutter_launcher_icons:
   min_sdk_android: 21
 
 flutter_native_splash:
-  color: "#ffffff"
-  image: "tad_launch.png"
+  color: "#101010"
+  image: "assets/brand/tad-logo-dark.png"
   android: true
   ios: true

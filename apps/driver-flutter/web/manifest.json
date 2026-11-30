@@ -1,11 +1,11 @@
 {
-    "name": "tad_driver",
-    "short_name": "tad_driver",
+    "name": "TAD Driver",
+    "short_name": "TAD Driver",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#101010",
+    "theme_color": "#101010",
+    "description": "Portal de conductores TAD DOOH.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

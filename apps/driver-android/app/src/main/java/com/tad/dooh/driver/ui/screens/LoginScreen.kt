@@ -1,5 +1,6 @@
 package com.tad.dooh.driver.ui.screens
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
@@ -8,6 +9,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import com.tad.dooh.driver.R
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -61,10 +64,10 @@ fun LoginScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // ─── Brand title ────────────────────────────────────────────────
-            Text(
-                text = "TAD Driver",
-                style = goldGradientTextStyle(),
-                fontSize = MaterialTheme.typography.displayLarge.fontSize
+            Image(
+                painter = painterResource(R.drawable.tad_logo_dark),
+                contentDescription = "TAD Driver",
+                modifier = Modifier.width(225.dp).height(50.dp)
             )
 
             Text(

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../theme/tad_theme.dart';
+import '../../widgets/tad_brand_logo.dart';
 import '../../screens/login_screen.dart' as legacy show apiLogin, persistLogin, ApiException;
 
 /// Login screen. Requiere credenciales reales (sin bypass) y respeta el
@@ -43,20 +44,7 @@ class _LoginScreenV2State extends State<LoginScreenV2> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const SizedBox(height: 40),
-              Center(
-                child: Container(
-                  width: 72, height: 72,
-                  decoration: BoxDecoration(
-                    color: TadColors.tadYellow,
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: const Center(
-                    child: Text('TAD',
-                        style: TextStyle(
-                            color: TadColors.black, fontWeight: FontWeight.w900, fontSize: 22)),
-                  ),
-                ),
-              ),
+              const Center(child: TadBrandLogo()),
               const SizedBox(height: 32),
               const Text('Iniciar sesión',
                   style: TextStyle(

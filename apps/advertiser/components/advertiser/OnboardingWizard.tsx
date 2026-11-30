@@ -1,3 +1,4 @@
+import { TADLogo } from "@tad/ui/components/TADLogo";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -153,13 +154,9 @@ export default function OnboardingWizard({
         />
 
         <div className="relative px-7 py-8 sm:px-9">
-          {/* Header — insignia TAD con halo */}
+          {/* Header — identidad TAD */}
           <div className="mb-5 flex flex-col items-center text-center">
-            <div className="animate-float mb-4 flex h-16 w-16 items-center justify-center rounded-full border border-white/10 bg-black shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_0_44px_rgba(255,212,0,0.18)]">
-              <span className="text-2xl font-black tracking-tight text-[#FFD400] drop-shadow-[0_0_12px_rgba(255,212,0,0.5)]">
-                T
-              </span>
-            </div>
+            <TADLogo variant="dark" className="h-9 mb-4" />
             <span className="text-[10px] font-black uppercase tracking-[0.3em] text-white/50">
               Bienvenida TAD
             </span>

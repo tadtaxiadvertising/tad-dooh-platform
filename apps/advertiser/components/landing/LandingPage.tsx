@@ -1,5 +1,6 @@
-import { TADLogo } from "@tad/ui/components/TADLogo";
 "use client";
+
+import { TADLogo } from "@tad/ui/components/TADLogo";
 
 import { useEffect, useRef, useState } from "react";
 import {

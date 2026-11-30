@@ -1,5 +1,6 @@
-import { TADLogo } from "@tad/ui/components/TADLogo";
 "use client";
+
+import { TADLogo } from "@tad/ui/components/TADLogo";
 
 import React, { FormEvent, useEffect, useRef, useState } from "react";
 import axios from "axios";

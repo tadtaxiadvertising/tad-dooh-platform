@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../theme/tad_theme.dart';
+import '../widgets/tad_brand_logo.dart';
 import '../models/hub_data.dart';
 import '../core/auth/auth_helpers.dart';
 
@@ -289,15 +290,7 @@ class _LoginScreenState extends State<LoginScreen> {
                  mainAxisAlignment: MainAxisAlignment.center,
                  children: [
                    // Logo
-                   const Text(
-                     'TAD Driver',
-                     style: TextStyle(
-                       color: TadColors.tadYellow,
-                       fontSize: 44,
-                       fontWeight: FontWeight.w900,
-                       letterSpacing: -1,
-                     ),
-                   ),
+                   const TadBrandLogo(),
                    const SizedBox(height: 8),
                    const Text(
                      'Inicia sesión en tu cuenta',

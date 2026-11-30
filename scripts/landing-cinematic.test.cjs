@@ -185,3 +185,37 @@ test("mobile narrative has three original decorative vector scenes without exter
   assert.doesNotMatch(art, /https?:|<image\b|fetch\(|dangerouslySetInnerHTML/);
   assert.match(css, /staticPicture\[data-static-art\] svg/);
 });
+
+test("Motion Play branding uses identical vector geometry on every web surface", () => {
+  const component = read("packages/ui/components/TADLogo.tsx");
+  const geometry = [...component.matchAll(/\bd="([^"]+)"/g)].map(match => match[1]);
+  assert.equal(geometry.length, 3, "Symbol, play mark, and wordmark must be vector paths");
+  for (const file of [
+    "apps/driver/public/tad-logo-light-mode.svg",
+    "apps/driver/public/tad-logo-dark-mode.svg",
+    "apps/player/src/assets/tad-logo-dark.svg",
+  ]) {
+    const svg = read(file);
+    assert.deepEqual([...svg.matchAll(/\bd="([^"]+)"/g)].map(match => match[1]), geometry, file);
+    assert.match(svg, /viewBox="0 0 450 100"/);
+    assert.match(svg, /fill="#FFC400"/);
+    assert.match(svg, /fill="#101010"/);
+    assert.doesNotMatch(svg, /<(?:image|text|mask|linearGradient|script)\b/);
+  }
+  for (const file of [
+    "apps/driver/public/favicon.svg",
+    "apps/driver/public/icons/icon.svg",
+    "apps/admin/public/favicon.svg",
+    "apps/advertiser/public/favicon.svg",
+    "apps/player/src/assets/tad-favicon.svg",
+  ]) {
+    assert.deepEqual([...read(file).matchAll(/\bd="([^"]+)"/g)].map(match => match[1]), geometry.slice(0, 2), file);
+  }
+  assert.match(read("apps/driver/public/tad-logo-light-mode.svg"), /fill="#101010" fill-rule="evenodd"/);
+  assert.match(read("apps/driver/public/tad-logo-dark-mode.svg"), /fill="#FFFFFF" fill-rule="evenodd"/);
+  assert.match(read("apps/driver/components/ui/TADLogo.tsx"), /export \{ TADLogo \} from ["']@tad\/ui\/components\/TADLogo["']/);
+  const advertiser = read("apps/advertiser/components/landing/LandingPage.tsx");
+  assert.match(advertiser, /^"use client";/);
+  assert.equal((advertiser.match(/<TADLogo\s+variant="dark"/g) || []).length, 2);
+  assert.match(read("apps/driver/components/register/DriverRegistrationWizard.tsx"), /^"use client";/);
+});

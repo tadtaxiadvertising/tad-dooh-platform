@@ -1,3 +1,4 @@
+import { TADLogo } from "@tad/ui/components/TADLogo";
 import { writeAccessTokenCookie } from "@tad/services/session-cookies";
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/router";
@@ -138,11 +139,7 @@ export default function AdvertiserLoginPage() {
       <main className="relative z-10 flex flex-col items-center justify-center min-h-screen px-4 py-10 sm:px-8 sm:py-16">
         <div className="w-full max-w-md lg:w-[40%] lg:max-w-[480px] flex flex-col items-center">
           <div className="flex flex-col items-center text-center mb-8 sm:mb-10">
-            <div className="w-14 h-14 sm:w-[72px] sm:h-[72px] bg-[#FDCB01] rounded-xl grid place-items-center shadow-[0_0_50px_rgba(253,203,1,0.25)] mb-5">
-              <span className="text-black font-black tracking-tighter text-xl sm:text-2xl">
-                TAD
-              </span>
-            </div>
+            <TADLogo variant="dark" className="h-10 sm:h-12 mb-5" />
             <p className="text-[10px] sm:text-xs font-bold uppercase tracking-[0.35em] text-[#AAAAAA] mb-2">
               Portal de Anunciantes
             </p>

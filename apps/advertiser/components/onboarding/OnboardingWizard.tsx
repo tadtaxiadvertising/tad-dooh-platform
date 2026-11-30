@@ -1,5 +1,7 @@
 "use client";
 
+import { TADLogo } from "@tad/ui/components/TADLogo";
+
 import { useEffect, useRef } from "react";
 import { useReducedMotion } from "framer-motion";
 import { ChevronLeft } from "lucide-react";
@@ -80,7 +82,8 @@ export function OnboardingWizard<T extends number>({
         >
           <ChevronLeft className="w-5 h-5" aria-hidden="true" />
         </button>
-        <div className="flex-1">
+        <div className="flex-1 min-w-0">
+          <TADLogo variant="dark" className="h-6 mb-1" />
           <p className="text-xs font-bold uppercase tracking-wider text-[#FDCB01]">
             TAD Anunciantes
           </p>

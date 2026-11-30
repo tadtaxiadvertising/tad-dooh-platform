@@ -229,7 +229,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         )}>
           <div className="flex items-center group cursor-pointer" onClick={() => setIsCollapsed(!isCollapsed)}>
             <div className={clsx("transition-all duration-500", isCollapsed ? "flex justify-center w-full" : "ml-2")}>
-              <TADLogo className={clsx("transition-all duration-500", isCollapsed ? "h-10" : "h-14")} showText={!isCollapsed} />
+              <TADLogo className={clsx("transition-all duration-500", isCollapsed ? "h-7" : "h-9")} showText={!isCollapsed} />
             </div>
           </div>
 

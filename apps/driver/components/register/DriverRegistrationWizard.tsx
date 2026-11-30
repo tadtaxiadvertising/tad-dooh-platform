@@ -1,5 +1,7 @@
 "use client";
 
+import { TADLogo } from "@tad/ui/components/TADLogo";
+
 import React, { FormEvent, useEffect, useRef, useState } from "react";
 import axios from "axios";
 import Link from "next/link";
@@ -192,6 +194,7 @@ export function DriverRegistrationWizard() {
   return (
     <TadCard variant="elevated" padding="lg" className="w-full max-w-lg">
       <div className="mb-6">
+        <TADLogo variant="dark" className="h-9 mb-4" />
         <p className="text-xs font-black uppercase tracking-[0.2em] text-[#FFD400]">
           Registro de conductor
         </p>

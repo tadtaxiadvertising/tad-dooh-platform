@@ -34,8 +34,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Install Android SDK platform
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Set up Android SDK and command-line tools
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - name: Verify SDK manager is available
+        run: sdkmanager --version
       - name: Compile debug APK and run unit tests
         run: bash ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest
 
@@ -54,6 +58,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Set up Android SDK and command-line tools
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: 'platform-tools platforms;android-35 platforms;android-36 build-tools;35.0.0 ndk;27.0.12077973'
       - name: Install pinned Flutter SDK
         run: |
           set -euo pipefail
@@ -64,7 +72,7 @@ jobs:
         run: |
           flutter --version
           flutter config --no-analytics
-          sdkmanager "platforms;android-35" "platforms;android-36" "build-tools;35.0.0" "ndk;27.0.12077973"
+          sdkmanager --version
           flutter precache --android
       - name: Resolve locked dependencies
         run: flutter pub get --enforce-lockfile

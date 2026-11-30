@@ -1,3 +1,4 @@
+import { TADLogo } from "@tad/ui/components/TADLogo";
 import React from "react";
 import { usePerformanceFallback } from "@tad/ui";
 import { motion, AnimatePresence } from "framer-motion";
@@ -32,6 +33,7 @@ export const DriverOnboardingLayout = ({
         }`}
       >
         <div className="p-8 md:p-12">
+          <TADLogo variant="dark" className="h-8 mb-6" />
           {/* Progress Bar */}
           <div className="mb-8 relative w-full h-2 bg-white/10 rounded-full overflow-hidden">
             <motion.div

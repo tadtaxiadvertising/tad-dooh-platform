@@ -34,6 +34,7 @@ const allowedSources = new Set([
   'apps/advertiser/components/onboarding/CommitmentStep.tsx',
   'apps/advertiser/components/advertiser/simulatorPricing.ts',
   'packages/impact-calculator/index.ts',
+  'packages/ui/components/TADLogo.tsx',
   'packages/impact-calculator/sources.ts',
 ].map(name => path.join(ROOT, name)));
 const modules = new Map();
@@ -59,6 +60,7 @@ function loadSource(filename) {
   };
   const requireSafe = name => {
     if (Object.hasOwn(imports, name)) return imports[name];
+    if (name === '@tad/ui/components/TADLogo') return loadSource(path.join(ROOT, 'packages/ui/components/TADLogo.tsx'));
     if (name === '@tad/impact-calculator') return loadSource(path.join(ROOT, 'packages/impact-calculator/index.ts'));
     if (name.startsWith('.')) {
       const base = path.resolve(path.dirname(filename), name);

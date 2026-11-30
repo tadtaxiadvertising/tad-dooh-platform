@@ -581,9 +581,19 @@ export default function DriverLandingPage() {
         <footer className={styles.footer}>
           <div className={`${styles.container} ${styles.footerInner}`}>
             <div>
-              <strong>
-                TAD<span> PARA TAXISTAS</span>
-              </strong>
+              <a
+                href="/"
+                aria-label="TAD para taxistas, inicio"
+                className={styles.brand}
+              >
+                <Image
+                  src="/tad-logo-dark-mode.svg"
+                  alt="TAD"
+                  width={126}
+                  height={28}
+                />
+                <span>PARA TAXISTAS</span>
+              </a>
               <p>Publicidad digital. Conexiones en movimiento.</p>
             </div>
             <nav aria-label="Enlaces legales">

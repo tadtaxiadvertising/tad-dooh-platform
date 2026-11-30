@@ -19,7 +19,7 @@
 .landing :global(.landing-skip:not(:focus)) { clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
 .landing :global(.landing-skip:focus) { transform: translateY(0); }
 .landing :global(.landing-header) { height: 104px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #ffffff19; gap: 20px; }
-.landing :global(.landing-brand) { display: inline-flex; align-items: baseline; font-size: 36px; font-weight: 900; letter-spacing: -2.5px; color: white; }
+.landing :global(.landing-brand) { display: inline-flex; align-items: center; font-size: 36px; font-weight: 900; letter-spacing: -2.5px; color: white; }
 .landing :global(.landing-brand > span) { color: var(--yellow); }
 .landing :global(.landing-brand small) { margin-left: 18px; font-size: 9px; letter-spacing: 2px; font-weight: 500; }
 .landing :global(.landing-nav) { display: flex; gap: 32px; font-size: 12px; color: #c8c8c2; }

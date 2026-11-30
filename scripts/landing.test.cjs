@@ -597,6 +597,7 @@ function landingComponentHarness({ signupEnabled = false } = {}) {
       'framer-motion': { motion: new Proxy({}, { get: (_, name) => name }), useReducedMotion: () => true },
       'lucide-react': new Proxy({}, { get: (_, name) => name }),
       '@tad/ui/components/CookieBanner': { default: 'CookieBanner' },
+      '@tad/ui/components/TADLogo': { TADLogo: 'TADLogo' },
       '@tad/services/cookie-consent': analytics.consent,
       '../../lib/landing/model': loadTs(modelPath, { env: { NEXT_PUBLIC_LANDING_SIGNUP_ENABLED: String(signupEnabled) } }),
       '../../lib/landing/content': loadTs('apps/advertiser/lib/landing/content.ts'),
@@ -1369,6 +1370,7 @@ test('legacy advertiser recovery view never promises email, submits credentials 
       '../../components/advertiser/CityMapBackdrop': { default: 'Backdrop' },
       '../../components/advertiser/referral': { captureReferralCode() {}, clearReferralCode() {} },
       '@tad/ui': { GoogleSignInButton: 'GoogleSignInButton' },
+      '@tad/ui/components/TADLogo': { TADLogo: 'TADLogo' },
       '@tad/services': { PORTAL_CONFIGS: { ADVERTISER: {} } },
     },
   }).default;

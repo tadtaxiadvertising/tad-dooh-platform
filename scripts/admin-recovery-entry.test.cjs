@@ -22,7 +22,8 @@ function load(relative, extra = {}) {
     'lucide-react': new Proxy({}, {get:()=>()=>React.createElement('svg')}),
     clsx: (...args)=>args.filter(x=>typeof x==='string').join(' '), sonner:{toast:{}},
     '@tad/services':services, '@tad/services/cookie-consent':{}, '@tad/services/session-cookies':{},
-    './GoogleSignInButton':{GoogleSignInButton:()=>null}, ...extra,
+    './GoogleSignInButton':{GoogleSignInButton:()=>null},
+    '@tad/ui/components/TADLogo': { TADLogo: props => React.createElement('svg', { role: 'img', 'aria-label': 'TAD', className: props.className }) }, ...extra,
   };
   vm.runInNewContext(code,{exports,require:name=>name in stubs?stubs[name]:require(name),console,process,URL},{filename:relative});
   return exports;

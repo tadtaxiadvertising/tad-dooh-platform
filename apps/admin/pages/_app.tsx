@@ -1,5 +1,6 @@
 import "../styles/globals.css";
 import type { AppProps } from "next/app";
+import Head from "next/head";
 import dynamic from "next/dynamic";
 import { AuthProvider } from "@tad/ui";
 import { Layout } from "@tad/ui";
@@ -71,6 +72,9 @@ export default function App(props: AppProps) {
 
   return (
     <QueryClientProvider client={queryClient}>
+      <Head>
+        <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+      </Head>
       <AntigravitySync />
       <AppWrapper {...props} queryClient={queryClient} />
       <Toaster richColors position="top-right" theme="dark" />

@@ -1,3 +1,4 @@
+import { TADLogo } from "@tad/ui/components/TADLogo";
 import { getErrorResponse } from "@/lib/error-response";
 import { writeAccessTokenCookie } from "@tad/services/session-cookies";
 import React, { useState, FormEvent, useEffect } from "react";
@@ -120,12 +121,8 @@ export default function DriverLoginPage() {
         </Head>
 
         <div className="flex flex-col items-center mb-8">
-          <div className="text-yellow-400 font-black text-5xl tracking-tighter select-none mb-1">
-            TAD
-            <span className="text-white text-xs tracking-widest block text-center font-normal mt-1 opacity-60">
-              DOOH PLATFORM
-            </span>
-          </div>
+          <TADLogo variant="dark" className="h-12 mb-2" />
+          <span className="text-white text-xs tracking-widest block text-center font-normal mt-1 opacity-60">DOOH PLATFORM</span>
           <p className="text-xs font-bold text-zinc-400 uppercase tracking-widest mt-2">
             Portal del Conductor
           </p>

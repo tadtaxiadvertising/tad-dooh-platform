@@ -1,3 +1,4 @@
+import { TADLogo } from "@tad/ui/components/TADLogo";
 "use client";
 
 import { useEffect, useRef, useState } from "react";
@@ -181,7 +182,7 @@ export default function LandingPage() {
           className="landing-brand"
           aria-label="TAD Taxi Advertising, Anunciantes, inicio"
         >
-          TAD<span>.</span>
+          <TADLogo variant="dark" className="" style={{ width: "clamp(112px, 16vw, 152px)", height: "auto" }} />
           <small>TAXI ADVERTISING</small>
         </a>
         <nav aria-label="Navegación principal" className="landing-nav">
@@ -744,7 +745,7 @@ export default function LandingPage() {
       </main>
       <footer className="landing-footer landing-wrap">
         <a href="/" className="landing-brand" aria-label="TAD, inicio">
-          TAD<span>.</span>
+          <TADLogo variant="dark" className="" style={{ width: "clamp(112px, 16vw, 152px)", height: "auto" }} />
         </a>
         <p>
           Publicidad que acompaña

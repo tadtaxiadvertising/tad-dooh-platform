@@ -2,6 +2,7 @@
 import React from 'react';
 import Head from 'next/head';
 import Link from 'next/link';
+import { TADLogo } from './TADLogo';
 import { ArrowLeft, Shield, FileText, Cookie, Scale } from 'lucide-react';
 
 export interface LegalLayoutProps {
@@ -79,9 +80,7 @@ export function LegalLayout({
               <ArrowLeft className="h-3.5 w-3.5 transition-transform group-hover:-translate-x-0.5" />
               Volver
             </Link>
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#FDCB01] text-black font-black tracking-tighter text-sm">
-              TAD
-            </div>
+            <TADLogo variant="dark" className="h-7" />
           </div>
 
           {/* Document header */}

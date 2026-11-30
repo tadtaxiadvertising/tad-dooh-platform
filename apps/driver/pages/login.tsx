@@ -1,3 +1,4 @@
+import { TADLogo } from "@tad/ui/components/TADLogo";
 import { useEffect } from "react";
 import { useRouter } from "next/router";
 import Head from "next/head";
@@ -34,7 +35,8 @@ export default function LoginGateway() {
       <div className="z-10 w-full max-w-4xl">
         <div className="text-center mb-16">
           <h1 className="text-5xl font-black text-white tracking-widest uppercase mb-4">
-            TAD <span className="text-tad-yellow">PLATFORM</span>
+            <TADLogo variant="dark" className="mx-auto h-12 mb-3" />
+            <span className="text-tad-yellow text-lg">PLATFORM</span>
           </h1>
           <p className="text-gray-500 font-bold uppercase tracking-[0.5em] text-xs">
             Access Management Gateway

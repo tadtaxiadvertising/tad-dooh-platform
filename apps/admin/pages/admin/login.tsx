@@ -5,6 +5,7 @@ import Head from "next/head";
 import { useRouter } from "next/router";
 import { Shield, Mail, Lock, EyeOff, Eye } from "lucide-react";
 import { GoogleSignInButton } from "@tad/ui";
+import { TADLogo } from "@tad/ui/components/TADLogo";
 import { PORTAL_CONFIGS } from "@tad/services";
 
 type LoginResponse = {
@@ -229,11 +230,7 @@ export default function AdminLoginPage() {
       <main className="relative z-10 flex min-h-screen items-center justify-center px-4">
         <div className="w-full max-w-md rounded-[24px] bg-black/40 backdrop-blur-xl border border-[#fad400]/40 shadow-[0_0_40px_rgba(250,212,0,0.06)]">
           <div className="px-8 py-10">
-            <div className="mx-auto mb-6 flex h-20 w-20 items-center justify-center rounded-full border border-white/10 bg-black shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_0_40px_rgba(250,212,0,0.12)]">
-              <span className="text-3xl font-black tracking-tight text-[#fad400] drop-shadow-[0_0_12px_rgba(250,212,0,0.35)]">
-                T
-              </span>
-            </div>
+            <TADLogo variant="dark" className="mx-auto mb-6 h-11" />
 
             <div className="text-center mb-8">
               <h1 className="text-2xl font-bold text-white uppercase tracking-wider">

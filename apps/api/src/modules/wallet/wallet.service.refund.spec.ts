@@ -3,7 +3,14 @@ import { WalletService } from "./wallet.service";
 
 describe("WalletService - idempotencia de reembolso de retiro (F3)", () => {
   let service: WalletService;
-  let currentTransactions: any[];
+  let currentTransactions: {
+    financialTransaction: {
+      findUnique: jest.Mock;
+      updateMany: jest.Mock;
+      update: jest.Mock;
+    };
+    $executeRaw: jest.Mock;
+  }[];
 
   beforeEach(() => {
     currentTransactions = [];
@@ -32,13 +39,14 @@ describe("WalletService - idempotencia de reembolso de retiro (F3)", () => {
   beforeEach(async () => {
     currentTransactions = [];
     const prismaService = createPrismaService();
-    service = new WalletService(prismaService as any);
+    service = new WalletService(prismaService);
   });
 
   it("solo reembolsa una sola vez sobre dos solicitudes concurrentes", async () => {
-    const pending: any = {
+    const pending = {
       id: "tx-1",
       type: "WITHDRAWAL",
+      category: "DRIVER_PAYOUT",
       amount: 5000,
       entityId: "driver-1",
       status: "PENDING",
@@ -51,21 +59,34 @@ describe("WalletService - idempotencia de reembolso de retiro (F3)", () => {
     // primera y devuelve count=0 a la segunda (idempotente).
     tx.financialTransaction.findUnique
       .mockResolvedValueOnce(pending)
-      .mockResolvedValueOnce(pending);
+      .mockResolvedValueOnce(pending)
+      .mockResolvedValueOnce({ ...pending, status: "FAILED" });
     tx.financialTransaction.updateMany
       .mockResolvedValueOnce({ count: 1 })
       .mockResolvedValueOnce({ count: 0 });
 
-    await Promise.all([
+    const results = await Promise.all([
       service.refundFailedWithdrawal("tx-1", "fallo bancario"),
       service.refundFailedWithdrawal("tx-1", "fallo bancario"),
     ]);
 
     // Solo la primera petición abona el balance; la segunda es idempotente.
+    expect(results.map((result) => result.idempotent).sort()).toEqual([
+      false,
+      true,
+    ]);
+    expect(tx.financialTransaction.findUnique).toHaveBeenCalledTimes(3);
     expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
     expect(tx.financialTransaction.updateMany).toHaveBeenCalledTimes(2);
     expect(tx.financialTransaction.updateMany).toHaveBeenCalledWith({
-      where: { id: "tx-1", type: "WITHDRAWAL", status: "PENDING" },
+      where: {
+        id: "tx-1",
+        type: "WITHDRAWAL",
+        status: "PENDING",
+        category: "DRIVER_PAYOUT",
+        entityId: "driver-1",
+        amount: 5000,
+      },
       data: { status: "FAILED", note: expect.stringContaining("fallo") },
     });
   });

@@ -314,60 +314,12 @@ export class WalletService {
         const { row, idempotent } = await this.claimWithdrawalDecision(
           tx,
           transactionId,
-        );
-
-      if (txRow.status !== "PENDING") {
-        throw new BadRequestException(
-          `Withdrawal ${transactionId} cannot be failed from status '${txRow.status}'`,
-        );
-      }
-      if (!txRow.entityId) {
-        throw new BadRequestException(
-          `Withdrawal ${transactionId} has no entityId to refund`,
-        );
-      }
-
-      // ── IDEMPOTENCIA ATÓMICA: solo reembolsar si la transacción sigue en
-      // PENDING (mismo patrón que withdraw). Dos solicitudes concurrentes no
-      // reembolsan dos veces: la segunda ve count=0 y retorna inmediatamente.
-      const transitioned = await tx.financialTransaction.updateMany({
-        where: {
-          id: transactionId,
-          type: "WITHDRAWAL",
-          status: "PENDING",
-        },
-        data: {
-          status: "FAILED",
-          note: reason
+          "FAILED",
+          reason
             ? `Rejected: ${reason}`
             : `Rejected by bank webhook at ${new Date().toISOString()}`,
-        },
-      });
-      if (transitioned.count === 0) {
-        return {
-          success: true,
-          idempotent: true,
-          status: "FAILED",
-          transactionId,
-        };
-      }
+        );
 
-      // REEMBOLSO ATÓMICO (dentro de la misma transacción que el candado)
-      await tx.$executeRaw`
-        UPDATE wallets
-        SET available_balance = available_balance + ${txRow.amount}
-        WHERE driver_id_text_217 = ${txRow.entityId}
-      `;
-
-      await tx.financialTransaction.update({
-        where: { id: transactionId },
-        data: {
-          status: "FAILED",
-          note: reason
-            ? `Rejected: ${reason}`
-            : `Rejected by bank webhook at ${new Date().toISOString()}`,
-        },
-      });
         if (idempotent) {
           return {
             success: true,

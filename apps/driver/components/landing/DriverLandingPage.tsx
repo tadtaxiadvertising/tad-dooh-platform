@@ -160,7 +160,9 @@ function DriverHeroVisual() {
           sizes="(max-width: 580px) calc(100vw - 36px), (max-width: 800px) 600px, (max-width: 1100px) 45vw, 600px"
         />
       </div>
-      <figcaption>PUBLICIDAD DIGITAL A BORDO · TAD</figcaption>
+      <figcaption>
+        Pantalla detrás del reposacabezas del copiloto, frente al pasajero.
+      </figcaption>
     </figure>
   );
 }
@@ -173,9 +175,7 @@ export default function DriverLandingPage() {
   return (
     <>
       <Head>
-        <title>
-          TAD Driver | Convierte tus viajes en oportunidades de ingresos
-        </title>
+        <title>TAD Driver | Tus viajes, nuevas oportunidades de ingresos</title>
         <meta
           name="description"
           content="Conoce TAD Driver: publicidad en una pantalla detrás del reposacabezas del copiloto y oportunidades por campañas elegibles, ventas aprobadas y referidos activados. Participación sujeta a aprobación y condiciones."
@@ -265,16 +265,14 @@ export default function DriverLandingPage() {
                 <span aria-hidden="true" /> TAD · PUBLICIDAD EN MOVIMIENTO
               </p>
               <h1 id="hero-title">
-                Convierte tus viajes
+                Tus viajes pueden generar
                 <br />
-                <span>en oportunidades de ingresos con TAD.</span>
+                <span>ingresos adicionales.</span>
               </h1>
               <p className={styles.heroDescription}>
-                La pantalla TAD se instala detrás del reposacabezas del
-                copiloto, frente a los pasajeros. Explora tres formas de obtener
-                compensaciones: campañas elegibles, ventas publicitarias
-                aprobadas y conductores referidos activados. Aplican condiciones
-                y revisión.
+                Incorpora publicidad digital a tus recorridos habituales con
+                TAD. Explora las compensaciones por campañas elegibles, ventas
+                publicitarias aprobadas y conductores referidos activados.
               </p>
               <div className={styles.actions}>
                 <a className={styles.primaryButton} href="#calculadora">
@@ -283,12 +281,14 @@ export default function DriverLandingPage() {
                 </a>
                 <a
                   className={styles.textLink}
-                  href={signupEnabled ? "#como-participar" : "#condiciones"}
+                  href={signupEnabled ? "/register" : "#condiciones"}
                 >
-                  {signupEnabled
-                    ? "Conoce cómo participar"
-                    : "Ver las condiciones"}{" "}
-                  <ArrowDown size={15} aria-hidden="true" />
+                  {signupEnabled ? "Solicitar registro" : "Ver las condiciones"}{" "}
+                  {signupEnabled ? (
+                    <ArrowRight size={15} aria-hidden="true" />
+                  ) : (
+                    <ArrowDown size={15} aria-hidden="true" />
+                  )}
                 </a>
               </div>
               <p className={styles.heroNote}>
@@ -299,6 +299,12 @@ export default function DriverLandingPage() {
             </div>
             <DriverHeroVisual />
             <div className={styles.heroExperience}>
+              <h2 className={styles.channelHeading}>
+                Tres formas de participar
+              </h2>
+              <p className={styles.channelIntro}>
+                Elige una oportunidad y conoce cómo funciona.
+              </p>
               <ul
                 className={styles.heroChannels}
                 aria-label="Explora las tres oportunidades para conductores"

@@ -70,8 +70,16 @@ test("both public landings retain mobile navigation with working anchor destinat
   assert.match(advertiser, /<details className="landing-mobile-menu">/);
   assert.match(advertiser, /aria-label="Secciones de anunciantes en móvil"/);
   assert.match(driver, /<details className=\{styles\.mobileMenu\}>/);
-  for (const id of ["#como-funciona", "#experiencia", "#preguntas"]) {
+  const mobileNav = advertiser.match(/<details className="landing-mobile-menu">[\s\S]*?<\/details>/)?.[0];
+  assert.ok(mobileNav, "Advertiser mobile navigation absent");
+  for (const id of ["#como-funciona", "#interaccion-qr", "#experiencia", "#preguntas"]) {
     assert.ok(advertiser.includes(`href="${id}"`), "Advertiser anchor absent: " + id);
+    assert.ok(mobileNav.includes(`href="${id}"`), "Advertiser mobile anchor absent: " + id);
+  }
+  const heroActions = advertiser.match(/<div className="landing-hero-actions">[\s\S]*?<\/div>/)?.[0];
+  assert.ok(heroActions, "Advertiser hero actions absent");
+  for (const id of ["#experiencia", "#interaccion-qr", "#motion-story"]) {
+    assert.ok(heroActions.includes(`href="${id}"`), "Advertiser hero anchor absent: " + id);
   }
   for (const id of ["#calculadora", "#como-participar", "#preguntas"]) {
     assert.ok(driver.includes(`href="${id}"`), "Driver anchor absent: " + id);

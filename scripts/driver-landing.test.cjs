@@ -227,7 +227,14 @@ test('driver hero renders the local approved PNG through next/image with intrins
     node.type === 'ul' &&
     node.props['aria-label'] === 'Explora las tres oportunidades para conductores'),
     'Three opportunities remain directly interactive and visible after the taxi.');
-  const images = nodes(visual.type(visual.props)).filter(node => node.type === Image);
+  const title = nodes(intro).find(node => node.type === 'h1');
+  assert.equal(title.props.children[0], 'Tus viajes pueden generar');
+  assert.equal(nodes(title).find(node => node.type === 'span').props.children, 'ingresos adicionales.');
+  assert.ok(nodes(opportunityChoices).some(node =>
+    node.type === 'h2' && node.props.children === 'Tres formas de participar'));
+  const visualTree = nodes(visual.type(visual.props));
+  assert.match(visualTree.find(node => node.type === 'figcaption').props.children, /detrás del reposacabezas del copiloto/);
+  const images = visualTree.filter(node => node.type === Image);
   assert.equal(images.length, 1, 'Use one taxi image; the asset already includes its screen callout.');
   const image = images[0].props;
   assert.ok(image.src === taxiImage, 'Preserve the static import so Next emits a public media file.');
@@ -249,14 +256,18 @@ test('driver hero renders the local approved PNG through next/image with intrins
     'The checked-in PNG must include its final chunk.');
 });
 
-test('driver landing forwards the signup feature flag and preserves its corresponding participation destination', () => {
+test('driver landing gates canonical registration links and preserves disabled-mode destinations', () => {
   for (const [value, enabled] of [[undefined, false], ['false', false], ['true', true]]) {
     const { tree, EarningsLab } = landingHarness({ NEXT_PUBLIC_LANDING_SIGNUP_ENABLED: value });
     assert.equal(tree.find(node => node.type === EarningsLab).props.signupEnabled, enabled);
     const hero = tree.find(node => node.type === 'section' && node.props['aria-labelledby'] === 'hero-title');
     const links = nodes(hero).filter(node => node.type === 'a');
     assert.equal(links[0].props.href, '#calculadora');
-    assert.equal(links[1].props.href, enabled ? '#como-participar' : '#condiciones');
+    assert.equal(links[1].props.href, enabled ? '/register' : '#condiciones');
+    const closing = tree.find(node => node.type === 'section' && node.props['aria-labelledby'] === 'closing-title');
+    const closingLinks = nodes(closing).filter(node => node.type === 'a');
+    assert.equal(closingLinks[0].props.href, enabled ? '/register' : '#como-participar');
+    assert.equal(closingLinks[1].props.href, '/driver/login');
   }
 });
 

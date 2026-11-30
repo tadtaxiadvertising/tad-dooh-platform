@@ -31,6 +31,7 @@ const allowedSources = new Set([
   'apps/advertiser/components/onboarding/SimulatorStep.tsx',
   'apps/advertiser/components/onboarding/OnboardingWizard.tsx',
   'apps/advertiser/components/onboarding/SuccessStep.tsx',
+  'apps/advertiser/components/onboarding/CommitmentStep.tsx',
   'apps/advertiser/components/advertiser/simulatorPricing.ts',
   'packages/impact-calculator/index.ts',
   'packages/impact-calculator/sources.ts',
@@ -76,6 +77,7 @@ const simulator = loadSource(path.join(ROOT, 'apps/advertiser/components/onboard
 const wizard = loadSource(path.join(ROOT, 'apps/advertiser/components/onboarding/OnboardingWizard.tsx')).OnboardingWizard;
 const pricing = loadSource(path.join(ROOT, 'apps/advertiser/components/advertiser/simulatorPricing.ts'));
 const success = loadSource(path.join(ROOT, 'apps/advertiser/components/onboarding/SuccessStep.tsx')).default;
+const commitment = loadSource(path.join(ROOT, 'apps/advertiser/components/onboarding/CommitmentStep.tsx')).default;
 
 function text(node) {
   if (node == null || typeof node === 'boolean') return '';
@@ -311,6 +313,43 @@ test('wizard disables back navigation while submitting or after successful regis
 });
 
 
+test('wizard shows visible stage names and hides progress for uncertain outcomes', () => {
+  const props = { step: 3, totalSteps: 4, stepLabels: ['Beneficios', 'Simulación', 'Datos y acuerdos', 'Solicitud recibida'],
+    onNext() {}, onPrev() {}, onClose() {}, children: React.createElement('p', null, 'Fixture') };
+  const active = render(wizard, props);
+  const current = active.find('li', node => node['aria-current'] === 'step');
+  assert.equal(text(current.children), '3. Datos y acuerdos');
+  assert.ok(!active.html.includes('sr-only'), 'Step labels should be visible');
+  assert.ok(active.html.includes('Paso 3 de 3'));
+  assert.equal(active.find('div', node => node.role === 'region').tabIndex, -1);
+  const uncertain = render(wizard, { ...props, outcomeUncertain: true, navigationLocked: true });
+  assert.ok(!uncertain.html.includes('Progreso de incorporación'));
+  assert.ok(uncertain.html.includes('Verificación del registro'));
+  assert.equal(uncertain.find('button', node => node['aria-label'] === 'Volver al paso anterior').disabled, true);
+});
+
+test('receipt is immediately readable in both motion modes and keeps the login action', () => {
+  for (const reduced of [false, true]) {
+    let next = 0;
+    const page = render(success, { onContinue() { next++; }, campaignData: {
+      companyName: 'Fixture', screens: 12, months: 4, budget: 120000, impressions: 123,
+    } }, reduced);
+    assert.ok(!page.html.includes('opacity:0'));
+    assert.ok(!page.html.includes('visibility:hidden'));
+    assert.ok(page.html.includes('Impactos estimados'));
+    assert.ok(page.html.includes('Pendiente de revisión y pago'));
+    const button = page.find('button', node => text(node.children) === 'Ir a iniciar sesión');
+    assert.equal(button.type, 'button');
+    button.onClick();
+    assert.equal(next, 1);
+    assert.equal(page.find('ol', node => React.Children.count(node.children) === 4) != null, true);
+    for (const node of page.elements) assert.equal(node.props.transition?.repeat, undefined);
+  }
+  const missing = render(success, { onContinue() {} });
+  assert.ok(!missing.html.includes('0 pantallas'));
+  assert.ok(!missing.html.includes('Impactos estimados'));
+});
+
 test('registration receipt distinguishes recorded pre-tax subtotal from pending confirmation', () => {
   const props = { companyName: 'Fixture', screens: 12, months: 4, impressions: 123 };
   const verified = render(success, { onContinue() {}, campaignData: { ...props, budget: 120000 } });
@@ -324,4 +363,52 @@ test('registration receipt distinguishes recorded pre-tax subtotal from pending 
     assert.doesNotMatch(pending.html, /RD\$\s*0/);
     assert.ok(pending.html.includes('Ir a iniciar sesión'));
   }
+});
+
+
+test('business registration is visible, keyboard accessible and requires explicit document acceptance', () => {
+  let submissions = 0;
+  let agreements = { representative: false, terms: false, content_policy: false, data_processing: false };
+  const props = () => ({
+    form: { rnc: '', repName: '', companyName: '', email: '', phone: '', password: '' },
+    agreements, onFormChange() {}, onAgreementsChange(patch) { agreements = { ...agreements, ...patch }; },
+    campaignSummary: { screens: 3, months: 2, budget: 15000, city: 'Santiago' },
+    onSubmit() { submissions++; }, onPrev() {}, isLoading: false, error: '',
+    fieldErrors: { email: 'Ingresa un correo corporativo válido.' },
+  });
+  const page = render(commitment, props(), true);
+  assert.ok(!page.html.includes('opacity:0'));
+  assert.ok(page.html.includes('0 de 4 aceptados'));
+  const password = page.find('input', node => node.id === 'ob-pass');
+  assert.equal(password.minLength, 8);
+  assert.equal(password.type, 'password');
+  assert.equal(password.required, true);
+  const toggle = page.find('button', node => node['aria-label'] === 'Mostrar contraseña');
+  assert.notEqual(toggle.tabIndex, -1);
+  assert.equal(toggle['aria-pressed'], false);
+  const email = page.find('input', node => node.id === 'ob-email');
+  assert.equal(email['aria-invalid'], true);
+  assert.equal(email['aria-describedby'], 'ob-email-error');
+  assert.equal(page.elements.filter(node => node.type === 'details').length, 4);
+  const checks = page.elements.filter(node => node.type === 'input' && node.props.type === 'checkbox');
+  assert.equal(checks.length, 4);
+  assert.ok(!page.html.includes('He leído y comprendo este documento'));
+  assert.equal(page.find('button', node => node.type === 'submit').disabled, true);
+  page.find('form', () => true).onSubmit({ preventDefault() {} });
+  assert.equal(submissions, 0);
+  for (const check of checks) {
+    assert.equal(check.props.required, true);
+    assert.ok(check.props['aria-describedby']);
+    check.props.onChange({ target: { checked: true } });
+  }
+  const accepted = render(commitment, props());
+  assert.ok(accepted.html.includes('4 de 4 aceptados'));
+  assert.equal(accepted.find('button', node => node.type === 'submit').disabled, false);
+  accepted.find('form', () => true).onSubmit({ preventDefault() {} });
+  assert.equal(submissions, 1);
+  const loading = render(commitment, { ...props(), isLoading: true });
+  assert.equal(loading.find('button', node => node.type === 'submit').disabled, true);
+  assert.equal(loading.elements.filter(node => node.type === 'fieldset' && node.props.disabled).length, 2);
+  loading.find('form', () => true).onSubmit({ preventDefault() {} });
+  assert.equal(submissions, 1);
 });

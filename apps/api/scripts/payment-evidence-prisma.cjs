@@ -1,0 +1,710 @@
+"use strict";
+
+// Real PaymentEvidenceService with two Prisma clients in a disposable database.
+// Never connect to an ambient DATABASE_URL or an external database.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { randomUUID } = require("node:crypto");
+const { execFile } = require("node:child_process");
+const { promisify } = require("node:util");
+const { setTimeout: delay } = require("node:timers/promises");
+const exec = promisify(execFile);
+const api = path.resolve(__dirname, "..");
+const schema = path.join(api, "prisma/schema.prisma");
+const db = "tad_payment_prisma_fixture";
+const name = "tad-payment-prisma-" + randomUUID();
+
+function docker(args, timeout = 20000) {
+  return exec("docker", ["--host", "unix:///var/run/docker.sock", ...args],
+    { timeout, maxBuffer: 4 * 1024 * 1024 });
+}
+
+async function sql(statement) {
+  const result = await docker(["exec", name, "psql", "-X", "-qAt",
+    "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", db, "-c", statement]);
+  return result.stdout.trim();
+}
+
+async function waitReady() {
+  const deadline = Date.now() + 60000;
+  do {
+    try {
+      if (await sql("SELECT current_database() || ':' || current_setting('listen_addresses')") === db + ":*") return;
+    } catch { /* Initialization may still be running. */ }
+    await delay(250);
+  } while (Date.now() < deadline);
+  throw new Error("Fixture PostgreSQL did not become ready");
+}
+
+function selectFixtureDDL(full) {
+  const statements = full.split(";").map(part =>
+    part.split("\n").filter(line => !line.trim().startsWith("--")).join("\n").trim()
+  ).filter(Boolean);
+  const tables = ["drivers", "advertisers", "leads", "payment_intents", "payment_evidence",
+    "payment_verifications", "referral_attributions", "commissions", "human_review_tasks"];
+  const selected = [];
+  const enumDDL = statements.filter(s => s.startsWith('CREATE TYPE "SystemStatus" AS ENUM'));
+  assert.equal(enumDDL.length, 1, "Missing generated SystemStatus");
+  selected.push(enumDDL[0]);
+  for (const table of tables) {
+    const matches = statements.filter(s => s.startsWith('CREATE TABLE "' + table + '" ('));
+    assert.equal(matches.length, 1, "Missing generated table " + table);
+    selected.push(matches[0]);
+  }
+  for (const statement of statements) {
+    const index = statement.match(/^CREATE (?:UNIQUE )?INDEX "[^"]+" ON "([^"]+)"/);
+    if (index && tables.includes(index[1])) selected.push(statement);
+    const fk = statement.match(/^ALTER TABLE "([^"]+)" ADD CONSTRAINT .* REFERENCES "([^"]+)"/);
+    if (fk && tables.includes(fk[1]) && tables.includes(fk[2])) selected.push(statement);
+  }
+  for (const [table, column] of [["payment_evidence", "payment_intent_id"],
+    ["payment_verifications", "payment_intent_id"], ["referral_attributions", "lead_id"],
+    ["commissions", "reference"]]) {
+    assert.ok(selected.some(s => s.startsWith("CREATE UNIQUE INDEX") &&
+      s.includes(' ON "' + table + '"("' + column + '")')),
+    "Missing generated unique constraint: " + table + "." + column);
+  }
+  return selected.join(";\n") + ";";
+}
+
+// Gate the initial read on both clients. All reads/writes and transactions
+// still go through generated Prisma; only their starting order is controlled.
+function pairedServices(Service, first, second) {
+  let arrived = 0;
+  let release;
+  const barrier = new Promise(resolve => { release = resolve; });
+  return [first, second].map(client => new Service({
+    paymentEvidence: {
+      async findUnique(args) {
+        const row = await client.paymentEvidence.findUnique(args);
+        if (++arrived === 2) release();
+        await barrier;
+        return row;
+      },
+    },
+    $transaction: client.$transaction.bind(client),
+  }, {}));
+}
+
+async function verify() {
+  // Parent directory remains private to runner; Docker only mounts its socket child.
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "tad-payment-"));
+  const socket = path.join(directory, "sock");
+  fs.mkdirSync(socket);
+  let clients = [];
+  try {
+    await docker(["run", "--rm", "--detach", "--network", "none", "--name", name,
+      "--mount", "type=bind,source=" + socket + ",target=/var/run/postgresql",
+      "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "-e", "POSTGRES_DB=" + db,
+      "postgres:16"], 180000);
+    await waitReady();
+
+    const url = new URL("postgresql://postgres@localhost/" + db);
+    url.searchParams.set("host", socket);
+    url.searchParams.set("connection_limit", "2");
+    url.searchParams.set("sslmode", "disable");
+    // Prisma 5 supports unix socket directories via the host query parameter.
+    // Explicit datasource overrides prevent accidentally reading an external URL.
+    process.env.DATABASE_URL = url.href;
+    const { PrismaClient } = require("@prisma/client");
+    clients = [new PrismaClient({ datasources: { db: { url: url.href } } }),
+      new PrismaClient({ datasources: { db: { url: url.href } } })];
+    const [first, second] = clients;
+    const identity = await first.$queryRawUnsafe("SELECT current_database() AS db, inet_server_addr() IS NULL AS socket");
+    assert.deepEqual(identity, [{ db, socket: true }], "Refusing non-fixture or TCP connection");
+
+    const prismaCli = require.resolve("prisma/build/index.js");
+    const diff = await exec(process.execPath, [prismaCli, "migrate", "diff",
+      "--from-empty", "--to-schema-datamodel", schema, "--script"],
+      { cwd: api, env: { ...process.env, DATABASE_URL: url.href }, timeout: 60000,
+        maxBuffer: 4 * 1024 * 1024 });
+    await sql(selectFixtureDDL(diff.stdout));
+    // Prove the current runtime can use the 52-model schema without ownership.
+    assert.equal(await sql("SELECT to_regclass('public.payment_intent_owners') IS NULL"), "t");
+    assert.equal(first.paymentIntentOwner, undefined);
+    require("ts-node").register({ transpileOnly: true, project: path.join(api, "tsconfig.json") });
+    const { PaymentEvidenceService } = require("../src/modules/payments/services/payment-evidence.service.ts");
+    const service = new PaymentEvidenceService(first, {});
+    const driver = await first.driver.create({ data: {
+      fullName: "Synthetic Referrer", phone: "8095550101",
+    } });
+    async function lead(type = "ADVERTISER") {
+      return first.lead.create({ data: {
+        type, referrerId: driver.id, referrerCode: "FIXTURE",
+      } });
+    }
+    async function payment(leadRow, type = "ADVERTISER_CAMPAIGN") {
+      const intent = await first.paymentIntent.create({ data: {
+        type, amount: 1000, reference: randomUUID(),
+        idempotencyKey: randomUUID(), status: "PENDING", leadId: leadRow.id,
+      } });
+      const evidence = await service.submitEvidence({
+        paymentIntentId: intent.id, fileUrl: "https://fixture.invalid/receipt",
+        submittedBy: "fixture-submitter",
+      });
+      return { intent, evidence };
+    }
+    const decision = (payment, status, reviewer) => ({
+      evidenceId: payment.evidence.id, expectedSubmittedAt: payment.evidence.submittedAt, status, reviewedBy: reviewer,
+    });
+    async function verifyPayment(payment, status) {
+      const row = await first.paymentIntent.findUniqueOrThrow({
+        where: { id: payment.intent.id }, include: {
+          paymentEvidence: true, paymentVerification: true,
+        },
+      });
+      const confirmed = status === "PAYMENT_CONFIRMED";
+      assert.equal(row.status, confirmed ? "PAID" : "REJECTED");
+      assert.equal(row.paymentEvidence.reviewStatus, status);
+      assert.equal(Boolean(row.paymentVerification), confirmed);
+      const tasks = await first.humanReviewTask.findMany({
+        where: { entityId: payment.evidence.id, entityType: "PaymentEvidence" },
+      });
+      assert.equal(tasks.length, 1);
+      assert.equal(tasks[0].status, confirmed ? "APPROVED" : "REJECTED");
+    assert.equal(tasks[0].payload.fileUrl, row.paymentEvidence.fileUrl);
+    assert.equal(tasks[0].payload.submittedAt, row.paymentEvidence.submittedAt.toISOString());
+    }
+    async function verifyCommission(leadRow, expected, sourceType = "ADVERTISER_SALE") {
+      const rows = await first.commission.findMany({
+        where: { driverId: driver.id, metadata: { path: ["leadId"], equals: leadRow.id } },
+      });
+      assert.equal(rows.length, expected);
+      const attribution = await first.referralAttribution.findUnique({ where: { leadId: leadRow.id } });
+      if (expected) {
+        assert.equal(rows[0].amount, 500);
+        assert.equal(rows[0].status, "PENDING");
+        assert.equal(rows[0].sourceType, sourceType);
+        assert.equal(attribution.commissionCreated, true);
+        assert.equal(attribution.commissionId, rows[0].reference);
+      } else {
+        assert.equal(attribution, null);
+      }
+    }
+
+    const sameLead = await lead();
+    const same = await payment(sameLead);
+    let [a, b] = pairedServices(PaymentEvidenceService, first, second);
+    const identical = await Promise.all([
+      a.reviewEvidence(decision(same, "PAYMENT_CONFIRMED", "fixture-a")),
+      b.reviewEvidence(decision(same, "PAYMENT_CONFIRMED", "fixture-b")),
+    ]);
+    assert.ok(identical.every(row => row.reviewStatus === "PAYMENT_CONFIRMED"));
+    assert.equal(identical[0].reviewedBy, identical[1].reviewedBy);
+    await verifyPayment(same, "PAYMENT_CONFIRMED");
+    await verifyCommission(sameLead, 1);
+    console.log("PASS same decision concurrently replays one committed result");
+
+    const opposingLead = await lead();
+    const opposing = await payment(opposingLead);
+    [a, b] = pairedServices(PaymentEvidenceService, first, second);
+    const conflicting = await Promise.allSettled([
+      a.reviewEvidence(decision(opposing, "PAYMENT_CONFIRMED", "fixture-a")),
+      b.reviewEvidence(decision(opposing, "REJECTED", "fixture-b")),
+    ]);
+    const winner = conflicting.filter(row => row.status === "fulfilled");
+    const loser = conflicting.filter(row => row.status === "rejected");
+    assert.equal(winner.length, 1);
+    assert.equal(loser.length, 1);
+    assert.equal(loser[0].reason.getStatus(), 409);
+    const finalStatus = winner[0].value.reviewStatus;
+    await verifyPayment(opposing, finalStatus);
+    await verifyCommission(opposingLead, finalStatus === "PAYMENT_CONFIRMED" ? 1 : 0);
+    console.log("PASS opposing decisions leave one coherent terminal state");
+
+    for (const preexisting of [false, true]) {
+      const shared = await lead("DRIVER");
+      if (preexisting) {
+        await first.referralAttribution.create({ data: {
+          leadId: shared.id, referrerId: driver.id, referrerCode: "FIXTURE",
+        } });
+      }
+      const [one, two] = await Promise.all([
+        payment(shared, "DRIVER_SUBSCRIPTION"), payment(shared, "DRIVER_SUBSCRIPTION"),
+      ]);
+      [a, b] = pairedServices(PaymentEvidenceService, first, second);
+      await Promise.all([
+        a.reviewEvidence(decision(one, "PAYMENT_CONFIRMED", "fixture-a")),
+        b.reviewEvidence(decision(two, "PAYMENT_CONFIRMED", "fixture-b")),
+      ]);
+      await verifyPayment(one, "PAYMENT_CONFIRMED");
+      await verifyPayment(two, "PAYMENT_CONFIRMED");
+      await verifyCommission(shared, 1, "DRIVER_REFERRAL");
+    }
+    console.log("PASS distinct intents on one lead create one commission, with or without prior attribution");
+
+    // Pause after the actual database read, before allowing its writer to proceed.
+    function readGate() {
+      let entered, release;
+      const arrived = new Promise(resolve => { entered = resolve; });
+      const resume = new Promise(resolve => { release = resolve; });
+      return { arrived, release, async pause(row) { entered(); await resume; return row; } };
+    }
+    const resubmit = payment => ({
+      paymentIntentId: payment.intent.id,
+      fileUrl: "https://fixture.invalid/replacement",
+      submittedBy: "fixture-submitter",
+    });
+
+    const descriptorLead = await lead();
+    const descriptorPayment = await payment(descriptorLead);
+    const described = await service.submitEvidence({
+      ...resubmit(descriptorPayment),
+      fileHash: "a".repeat(64),
+      fileSize: 123,
+      mimeType: "application/pdf",
+      metadata: { source: "synthetic-previous-file" },
+    });
+    assert.equal(described.fileSize, 123n);
+    assert.equal(described.fileHash, "a".repeat(64));
+    const cleared = await service.submitEvidence({
+      ...resubmit(descriptorPayment),
+      fileUrl: "https://fixture.invalid/without-descriptors",
+    });
+    const persisted = await second.paymentEvidence.findUniqueOrThrow({
+      where: { id: descriptorPayment.evidence.id },
+    });
+    assert.equal(persisted.fileUrl, cleared.fileUrl);
+    assert.equal(persisted.fileHash, null);
+    assert.equal(persisted.fileSize, null);
+    assert.equal(persisted.mimeType, null);
+    assert.equal(persisted.metadata, null);
+    const descriptorTask = await second.humanReviewTask.findFirstOrThrow({
+      where: { entityId: descriptorPayment.evidence.id, entityType: "PaymentEvidence" },
+    });
+    assert.equal(descriptorTask.payload.fileUrl, persisted.fileUrl);
+    assert.equal(descriptorTask.payload.submittedAt, persisted.submittedAt.toISOString());
+    console.log("PASS replacement clears previous file descriptors and preserves matching review snapshot");
+
+    const staleLead = await lead();
+    const stale = await payment(staleLead);
+    const future = new Date(Date.now() + 60000);
+    await first.paymentEvidence.update({
+      where: { id: stale.evidence.id }, data: { submittedAt: future },
+    });
+    stale.evidence.submittedAt = future;
+    const reviewGate = readGate();
+    const pausedReviewer = new PaymentEvidenceService({
+      paymentEvidence: {
+        async findUnique(args) {
+          return reviewGate.pause(await second.paymentEvidence.findUnique(args));
+        },
+      },
+      $transaction: second.$transaction.bind(second),
+    }, {});
+    const oldReview = pausedReviewer.reviewEvidence(decision(stale, "PAYMENT_CONFIRMED", "fixture-a"));
+    const rejectedOldReview = assert.rejects(oldReview, error => error.getStatus() === 409);
+    await reviewGate.arrived;
+    try {
+      const replacement = await service.submitEvidence(resubmit(stale));
+      assert.equal(replacement.submittedAt.getTime(), future.getTime() + 1);
+      assert.equal(replacement.fileUrl, resubmit(stale).fileUrl);
+      const snapshot = await second.humanReviewTask.findFirstOrThrow({
+        where: { entityId: stale.evidence.id, entityType: "PaymentEvidence" },
+      });
+      assert.equal(snapshot.payload.fileUrl, replacement.fileUrl);
+      assert.equal(snapshot.payload.submittedAt, replacement.submittedAt.toISOString());
+      // A different reviewer can confirm the replacement before the old
+      // transaction resumes; identical status alone is not an idempotent replay.
+      // Simulate an old browser submitting after the replacement committed.
+      await assert.rejects(
+        service.reviewEvidence(decision(stale, "PAYMENT_CONFIRMED", "fixture-old-browser")),
+        error => error.getStatus() === 409 &&
+          error.getResponse().code === "PAYMENT_EVIDENCE_VERSION_CONFLICT",
+      );
+      const fresh = { ...stale, evidence: replacement };
+      await service.reviewEvidence(decision(fresh, "PAYMENT_CONFIRMED", "fixture-b"));
+      await assert.rejects(
+        service.reviewEvidence(decision(stale, "PAYMENT_CONFIRMED", "fixture-old-browser")),
+        error => error.getStatus() === 409,
+      );
+    } finally {
+      reviewGate.release();
+    }
+    await rejectedOldReview;
+    await verifyPayment(stale, "PAYMENT_CONFIRMED");
+    await verifyCommission(staleLead, 1);
+    console.log("PASS replacement advances version; stale review cannot replay a newer decision");
+
+    const winningLead = await lead();
+    const winning = await payment(winningLead);
+    const submitGate = readGate();
+    const pausedSubmitter = new PaymentEvidenceService({
+      $transaction(callback) {
+        return second.$transaction(tx => callback({
+          paymentIntent: tx.paymentIntent,
+          paymentEvidence: {
+            async findFirst(args) {
+              return submitGate.pause(await tx.paymentEvidence.findFirst(args));
+            },
+            updateMany: tx.paymentEvidence.updateMany.bind(tx.paymentEvidence),
+            findUniqueOrThrow: tx.paymentEvidence.findUniqueOrThrow.bind(tx.paymentEvidence),
+          },
+        }));
+      },
+    }, {});
+    const oldSubmit = pausedSubmitter.submitEvidence(resubmit(winning));
+    const rejectedOldSubmit = assert.rejects(oldSubmit, error => error.getStatus() === 409);
+    await submitGate.arrived;
+    try {
+      await service.reviewEvidence(decision(winning, "PAYMENT_CONFIRMED", "fixture-a"));
+    } finally {
+      submitGate.release();
+    }
+    await rejectedOldSubmit;
+    await verifyPayment(winning, "PAYMENT_CONFIRMED");
+    await verifyCommission(winningLead, 1);
+    const finalEvidence = await first.paymentEvidence.findUniqueOrThrow({
+      where: { id: winning.evidence.id },
+    });
+    assert.equal(finalEvidence.fileUrl, winning.evidence.fileUrl);
+    console.log("PASS stale resubmission cannot reopen confirmed evidence");
+
+    const missingTaskLead = await lead();
+    const missingTask = await payment(missingTaskLead);
+    await first.humanReviewTask.deleteMany({
+      where: { entityId: missingTask.evidence.id, entityType: "PaymentEvidence" },
+    });
+    await assert.rejects(service.submitEvidence(resubmit(missingTask)), error => error.getStatus() === 409);
+    const preserved = await second.paymentEvidence.findUniqueOrThrow({
+      where: { id: missingTask.evidence.id },
+    });
+    assert.equal(preserved.fileUrl, missingTask.evidence.fileUrl);
+    assert.equal(preserved.submittedAt.getTime(), missingTask.evidence.submittedAt.getTime());
+    await assert.rejects(service.reviewEvidence(decision(missingTask, "PAYMENT_CONFIRMED", "fixture-a")), error => error.getStatus() === 409);
+    const pending = await first.paymentEvidence.findUniqueOrThrow({
+      where: { id: missingTask.evidence.id },
+    });
+    assert.equal(pending.reviewStatus, "SUBMITTED");
+    await verifyCommission(missingTaskLead, 0);
+    console.log("PASS missing task rolls back replacement and review");
+
+    const { SocialAgentController } = require("../src/modules/social-agent/social-agent.controller.ts");
+    const social = new SocialAgentController({}, {}, first);
+    const socialPayment = await payment(await lead());
+    const paymentTask = await first.humanReviewTask.findFirstOrThrow({
+      where: { entityId: socialPayment.evidence.id, entityType: "PaymentEvidence" },
+    });
+    const admin = { user: { id: "fixture-admin", role: "ADMIN" } };
+    for (const method of ["approveReview", "rejectReview"]) {
+      await assert.rejects(social[method](paymentTask.id, {}, admin), error => error.getStatus() === 409);
+    }
+    assert.equal((await second.humanReviewTask.findUniqueOrThrow({
+      where: { id: paymentTask.id },
+    })).status, "PENDING");
+    console.log("PASS social review routes cannot decide payment tasks");
+
+    for (const mismatch of ["fileUrl", "submittedAt", "amount", "duplicate"]) {
+      const snapshotLead = await lead();
+      const snapshotPayment = await payment(snapshotLead);
+      const snapshotTask = await first.humanReviewTask.findFirstOrThrow({
+        where: { entityId: snapshotPayment.evidence.id },
+      });
+      if (mismatch === "amount") {
+        await second.paymentIntent.update({
+          where: { id: snapshotPayment.intent.id }, data: { amount: 1001 },
+        });
+      } else if (mismatch === "duplicate") {
+        await second.humanReviewTask.create({ data: {
+          type: snapshotTask.type, entityId: snapshotTask.entityId,
+          entityType: snapshotTask.entityType, status: "PENDING",
+          payload: { ...snapshotTask.payload, fileUrl: "https://fixture.invalid/duplicate" },
+        } });
+      } else {
+        await second.humanReviewTask.update({
+          where: { id: snapshotTask.id },
+          data: { payload: { ...snapshotTask.payload, [mismatch]: "stale" } },
+        });
+      }
+      for (const status of ["PAYMENT_CONFIRMED", "REJECTED"]) {
+        await assert.rejects(
+          service.reviewEvidence(decision(snapshotPayment, status, "fixture-a")),
+          error => error.getStatus() === 409,
+        );
+        const untouched = await second.paymentIntent.findUniqueOrThrow({
+          where: { id: snapshotPayment.intent.id },
+          include: { paymentEvidence: true, paymentVerification: true },
+        });
+        assert.equal(untouched.status, "UNDER_REVIEW");
+        assert.equal(untouched.paymentEvidence.reviewStatus, "SUBMITTED");
+        assert.equal(untouched.paymentVerification, null);
+        assert.equal(await second.humanReviewTask.count({
+          where: { entityId: snapshotPayment.evidence.id, status: "PENDING" },
+        }), mismatch === "duplicate" ? 2 : 1);
+        await verifyCommission(snapshotLead, 0);
+      }
+    }
+    console.log("PASS stale financial snapshots and duplicate pending tasks roll back decisions");
+
+    const amountLead = await lead();
+    const amountPayment = await payment(amountLead);
+    for (const amountConfirmed of [999, 1001, 0, 1000.5]) {
+      await assert.rejects(service.reviewEvidence({
+        ...decision(amountPayment, "PAYMENT_CONFIRMED", "fixture-a"), amountConfirmed,
+      }), error => error.getStatus() === 409);
+    }
+    const amountPending = await second.paymentIntent.findUniqueOrThrow({
+      where: { id: amountPayment.intent.id },
+      include: { paymentEvidence: true, paymentVerification: true },
+    });
+    assert.equal(amountPending.status, "UNDER_REVIEW");
+    assert.equal(amountPending.paymentEvidence.reviewStatus, "SUBMITTED");
+    assert.equal(amountPending.paymentVerification, null);
+    assert.equal((await second.humanReviewTask.findFirstOrThrow({
+      where: { entityId: amountPayment.evidence.id },
+    })).status, "PENDING");
+    await verifyCommission(amountLead, 0);
+    await service.reviewEvidence({
+      ...decision(amountPayment, "PAYMENT_CONFIRMED", "fixture-b"), amountConfirmed: 1000,
+    });
+    await verifyPayment(amountPayment, "PAYMENT_CONFIRMED");
+    await verifyCommission(amountLead, 1);
+    console.log("PASS inconsistent full payment amounts roll back before confirmation");
+
+    for (const terminal of ["PAID", "REFUNDED", "FAILED", "EXPIRED", "REJECTED"]) {
+      for (const status of ["PAYMENT_CONFIRMED", "REJECTED"]) {
+        const terminalLead = await lead();
+        const terminalPayment = await payment(terminalLead);
+        await second.paymentIntent.update({
+          where: { id: terminalPayment.intent.id }, data: { status: terminal },
+        });
+        await assert.rejects(
+          service.reviewEvidence(decision(terminalPayment, status, "fixture-a")),
+          error => error.getStatus() === 409,
+        );
+        const untouched = await first.paymentIntent.findUniqueOrThrow({
+          where: { id: terminalPayment.intent.id },
+          include: { paymentEvidence: true, paymentVerification: true },
+        });
+        assert.equal(untouched.status, terminal);
+        assert.equal(untouched.paymentEvidence.reviewStatus, "SUBMITTED");
+        assert.equal(untouched.paymentVerification, null);
+        assert.equal((await first.humanReviewTask.findFirstOrThrow({
+          where: { entityId: terminalPayment.evidence.id },
+        })).status, "PENDING");
+        await verifyCommission(terminalLead, 0);
+      }
+    }
+    console.log("PASS fresh evidence decisions cannot overwrite terminal payment intents");
+
+    // Two controllers with independent real clients observe the same missing
+    // reference. The only provider here is a side-effect-free local fixture.
+    const { PaymentIntentController } = require("../src/modules/payments/payment-intent.controller.ts");
+    async function raceCreation(changes) {
+      let arrived = 0, release;
+      const barrier = new Promise(resolve => { release = resolve; });
+      const keys = [];
+      const provider = {
+        providerType: "MANUAL_TRANSFER",
+        async createPaymentIntent(input) {
+          keys.push(input.idempotencyKey);
+          return { id: input.reference, status: "CREATED", paymentInstructions: "fixture only",
+            expiresAt: new Date("2027-01-01T00:00:00Z") };
+        },
+      };
+      const controllers = [first, second].map(client => new PaymentIntentController({
+        paymentIntent: {
+          async findUnique(args) {
+            const row = await client.paymentIntent.findUnique(args);
+            if (++arrived <= 2) {
+              if (arrived === 2) release();
+              await barrier;
+            }
+            return row;
+          },
+          create: client.paymentIntent.create.bind(client.paymentIntent),
+        },
+        lead: client.lead,
+      }, service, () => provider, provider));
+      const reference = "REF-" + randomUUID();
+      const payload = { reference, type: "ADVERTISER_CAMPAIGN", amount: 1000 };
+      const results = await Promise.allSettled(controllers.map((controller, i) =>
+        controller.createIntent({ user: { id: "fixture-admin-" + i, role: "ADMIN" } },
+          { ...payload, ...changes[i] })));
+      assert.deepEqual(keys, ["payment-intent:" + reference, "payment-intent:" + reference]);
+      assert.equal(await first.paymentIntent.count({ where: { reference } }), 1);
+      return results;
+    }
+    const sameCreation = await raceCreation([{}, {}]);
+    assert.ok(sameCreation.every(result => result.status === "fulfilled"));
+    assert.equal(sameCreation[0].value.id, sameCreation[1].value.id);
+    assert.equal(sameCreation.filter(result => result.value.idempotencyReplay === true).length, 1);
+    const differentCreation = await raceCreation([{}, { amount: 1001 }]);
+    assert.equal(differentCreation.filter(result => result.status === "fulfilled").length, 1);
+    assert.equal(differentCreation.find(result => result.status === "rejected").reason.getStatus(), 409);
+    console.log("PASS same-reference intent races preserve one committed financial tuple");
+
+    for (const status of ["CANCELLED", "REDIRECTED", "UNKNOWN"]) {
+      const blocked = await first.paymentIntent.create({ data: {
+        type: "ADVERTISER_CAMPAIGN", amount: 1000,
+        reference: randomUUID(), idempotencyKey: randomUUID(), status,
+      } });
+      await assert.rejects(service.submitEvidence({
+        paymentIntentId: blocked.id, fileUrl: "https://fixture.invalid/blocked",
+        submittedBy: "fixture-submitter",
+      }), error => error.getStatus() === 409);
+      assert.equal(await second.paymentEvidence.count({
+        where: { paymentIntentId: blocked.id },
+      }), 0);
+      assert.equal((await second.paymentIntent.findUniqueOrThrow({
+        where: { id: blocked.id },
+      })).status, status);
+    }
+
+    const cancelled = await payment(await lead());
+    const cancelGate = readGate();
+    const pausedReplacement = new PaymentEvidenceService({
+      $transaction(callback) {
+        return first.$transaction(tx => callback({
+          paymentIntent: tx.paymentIntent,
+          paymentEvidence: {
+            async findFirst(args) {
+              return cancelGate.pause(await tx.paymentEvidence.findFirst(args));
+            },
+            updateMany: tx.paymentEvidence.updateMany.bind(tx.paymentEvidence),
+            findUniqueOrThrow: tx.paymentEvidence.findUniqueOrThrow.bind(tx.paymentEvidence),
+          },
+          humanReviewTask: tx.humanReviewTask,
+        }));
+      },
+    }, {});
+    const originalTask = await second.humanReviewTask.findFirstOrThrow({
+      where: { entityId: cancelled.evidence.id },
+    });
+    const pendingReplacement = pausedReplacement.submitEvidence(resubmit(cancelled));
+    const rejectedReplacement = assert.rejects(pendingReplacement, error => error.getStatus() === 409);
+    await cancelGate.arrived;
+    try {
+      await second.paymentIntent.update({
+        where: { id: cancelled.intent.id }, data: { status: "CANCELLED" },
+      });
+    } finally {
+      cancelGate.release();
+    }
+    await rejectedReplacement;
+    const preservedEvidence = await second.paymentEvidence.findUniqueOrThrow({
+      where: { id: cancelled.evidence.id },
+    });
+    assert.equal(preservedEvidence.fileUrl, cancelled.evidence.fileUrl);
+    assert.equal(preservedEvidence.submittedAt.getTime(), cancelled.evidence.submittedAt.getTime());
+    assert.deepEqual((await second.humanReviewTask.findUniqueOrThrow({
+      where: { id: originalTask.id },
+    })).payload, originalTask.payload);
+    assert.equal((await second.paymentIntent.findUniqueOrThrow({
+      where: { id: cancelled.intent.id },
+    })).status, "CANCELLED");
+    console.log("PASS unsupported intake states and concurrent cancellation preserve evidence and review task");
+
+    const rollbackLead = await lead();
+    const rollbackPayment = await payment(rollbackLead);
+    // A real SQL constraint fails AFTER the payment, verification, commission
+    // and attribution writes, when the final lead conversion is attempted.
+    assert.match(rollbackLead.id, /^[a-f0-9-]{36}$/);
+    await sql("ALTER TABLE leads ADD CONSTRAINT fixture_reject_conversion CHECK (id <> '" +
+      rollbackLead.id + "' OR status <> 'CONVERTED')");
+    await assert.rejects(
+      service.reviewEvidence(decision(rollbackPayment, "PAYMENT_CONFIRMED", "fixture-a")),
+      error => error.code === "P2004" || /fixture_reject_conversion/.test(error.message),
+    );
+    const rolled = await first.paymentIntent.findUniqueOrThrow({
+      where: { id: rollbackPayment.intent.id },
+      include: { paymentEvidence: true, paymentVerification: true },
+    });
+    assert.equal(rolled.status, "UNDER_REVIEW");
+    assert.equal(rolled.paymentEvidence.reviewStatus, "SUBMITTED");
+    assert.equal(rolled.paymentVerification, null);
+    assert.equal((await first.humanReviewTask.findFirstOrThrow({
+      where: { entityId: rollbackPayment.evidence.id },
+    })).status, "PENDING");
+    await verifyCommission(rollbackLead, 0);
+    assert.equal((await first.lead.findUniqueOrThrow({ where: { id: rollbackLead.id } })).status, "NEW");
+    await sql("ALTER TABLE leads DROP CONSTRAINT fixture_reject_conversion");
+    await service.reviewEvidence(decision(rollbackPayment, "PAYMENT_CONFIRMED", "fixture-b"));
+    await verifyPayment(rollbackPayment, "PAYMENT_CONFIRMED");
+    await verifyCommission(rollbackLead, 1);
+    console.log("PASS database failure rolls back all effects and a retry succeeds");
+
+    // Keep every payment regression above on the actual pre-EXPAND runtime.
+    assert.equal(await sql("SELECT to_regclass('public.payment_intent_owners') IS NULL"), "t");
+    console.log("PASS payment runtime without ownership registry");
+    // The pending migration remains immutable. Verify its physical contract
+    // independently of the generated client, only in this disposable fixture.
+    await sql("CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN;");
+    await sql(fs.readFileSync(path.join(api,
+      "prisma/migrations/20261128_payment_intent_ownership_expand/migration.sql"), "utf8"));
+    const ownerPayment = await payment(await lead("DRIVER"), "DRIVER_SUBSCRIPTION");
+    const advertiser = await first.advertiser.create({ data: {
+      companyName: "Synthetic Owner", contactName: "Fixture",
+      email: "owner@example.invalid",
+    } });
+    const ownerId = ownerPayment.intent.id;
+    const insertOwner = (intentId, driverId, advertiserId, actor) =>
+      first.$executeRawUnsafe(
+        "INSERT INTO payment_intent_owners (payment_intent_id, driver_id, advertiser_id, assigned_by) VALUES ($1, $2, $3::uuid, $4)",
+        intentId, driverId, advertiserId, actor,
+      );
+    const pgError = code => error => error.code === "P2010" && error.meta?.code === code;
+    const ownerCount = async () => (await second.$queryRawUnsafe(
+      "SELECT count(*)::int AS count FROM payment_intent_owners"
+    ))[0].count;
+    assert.equal(await ownerCount(), 0);
+    await assert.rejects(insertOwner(ownerId, null, null, "fixture-operator"), pgError("23514"));
+    await assert.rejects(insertOwner(ownerId, driver.id, advertiser.id, "fixture-operator"), pgError("23514"));
+    await assert.rejects(insertOwner(ownerId, randomUUID(), null, "fixture-operator"), pgError("23503"));
+    await assert.rejects(insertOwner(ownerId, driver.id, null, " "), pgError("23514"));
+    await assert.rejects(insertOwner(randomUUID(), driver.id, null, "fixture-operator"), pgError("23503"));
+    await assert.rejects(insertOwner(ownerId, null, randomUUID(), "fixture-operator"), pgError("23503"));
+    await insertOwner(ownerId, driver.id, null, "fixture-operator");
+    await assert.rejects(insertOwner(ownerId, null, advertiser.id, "fixture-operator"), pgError("23505"));
+    assert.equal(await ownerCount(), 1);
+    const [storedOwner] = await second.$queryRawUnsafe(
+      "SELECT driver_id, advertiser_id FROM payment_intent_owners WHERE payment_intent_id = $1", ownerId
+    );
+    assert.equal(storedOwner.driver_id, driver.id);
+    assert.equal(storedOwner.advertiser_id, null);
+    const advertiserPayment = await payment(await lead());
+    await insertOwner(advertiserPayment.intent.id, null, advertiser.id, "fixture-operator");
+    assert.equal(await ownerCount(), 2);
+    assert.equal(await sql("SELECT relrowsecurity FROM pg_class WHERE oid = 'payment_intent_owners'::regclass"), "t");
+    assert.equal(await sql("SELECT has_table_privilege('anon', 'payment_intent_owners', 'SELECT')"), "f");
+    assert.equal(await sql("SELECT has_table_privilege('authenticated', 'payment_intent_owners', 'INSERT')"), "f");
+    await verifyPayment(rollbackPayment, "PAYMENT_CONFIRMED");
+    console.log("PASS additive ownership registry: one explicit owner, foreign keys, actor and RLS");
+
+  } finally {
+    const disconnected = await Promise.allSettled(clients.map(client => client.$disconnect()));
+    // PostgreSQL must shut down cleanly to unlink its own Unix socket and lock
+    // file. SIGKILL (docker rm -f) can leave those entries in the bind mount,
+    // whose permissions are managed by the postgres container user.
+    try {
+      await docker(["stop", "--time", "10", name], 20000);
+    } catch (error) {
+      if (!error.stderr?.includes("No such container")) {
+        // Contain a failed shutdown, but do not report a passing test.
+        await docker(["rm", "-f", name]);
+        throw error;
+      }
+    }
+    // An empty mounted directory can be removed through its writable parent
+    // regardless of container UID. Do not recursively traverse a Unix socket.
+    fs.rmdirSync(socket);
+    fs.rmdirSync(directory);
+    for (const result of disconnected) {
+      if (result.status === "rejected") throw result.reason;
+    }
+  }
+  // Success includes cleanup, not just the database assertions.
+  console.log("TAD_PAYMENT_PRISMA_INTEGRATION_PASS");
+}
+
+if (process.platform !== "linux" || process.argv.length !== 3 || process.argv[2] !== "--isolated-docker") {
+  console.error("Refused: use --isolated-docker on Linux with a fresh fixture");
+  process.exitCode = 2;
+} else {
+  verify().catch(error => {
+    console.error("TAD_PAYMENT_PRISMA_INTEGRATION_FAIL:", error.message);
+    process.exitCode = 1;
+  });
+}

@@ -171,6 +171,9 @@ async function assertAdvertiserLinks(page) {
     'Advertiser public landing must not contain other portals.');
   assert.equal(links.some(link => /\/advertiser\/onboarding/.test(link)), false,
     'Signup should remain gated by default in the isolated smoke environment.');
+  const intro = page.locator('#campaign-intro-next');
+  assert.equal(await intro.count(), 1);
+  assert.equal(new URL(await intro.getAttribute('href'), page.url()).pathname, '/advertiser/login');
 }
 
 async function main() {
@@ -335,6 +338,8 @@ async function main() {
       const commerce = controls.getByRole('button', { name: 'Comercio' });
       const event = controls.getByRole('button', { name: 'Evento' });
       assert.equal(await story.count(), 1);
+      const heroQr = page.locator('section[aria-labelledby="hero-title"]').getByRole('link', { name: 'Ver la interacción QR' });
+      assert.equal(await heroQr.getAttribute('href'), '#interaccion-qr');
       assert.equal(await controls.getByRole('button').count(), 6);
       assert.equal(await restaurant.getAttribute('aria-pressed'), 'true');
       assert.equal(await story.locator('[data-promotion]').getAttribute('data-promotion'), 'restaurante');
@@ -392,6 +397,20 @@ async function main() {
       assert.equal(await visual.getAttribute('data-scanned'), 'false');
       assert.match(await destination.innerText(), /Tu oferta, a un escaneo/);
       assert.ok((await scan.boundingBox()).height >= 44);
+      const originalViewport = page.viewportSize();
+      assert.ok(originalViewport);
+      try {
+        for (const width of [320, 390, 800]) {
+          await page.setViewportSize({ width, height: 844 });
+          const action = await scan.boundingBox();
+          const offer = await destination.boundingBox();
+          assert.ok(action && offer, 'QR action and offer must be rendered');
+          assert.ok(action.y + action.height <= offer.y + 1,
+            `QR action must precede mobile destination at ${width}px`);
+        }
+      } finally {
+        await page.setViewportSize(originalViewport);
+      }
       await scan.focus();
       await scan.press('Enter');
       assert.equal(await visual.getAttribute('data-scanned'), 'true');

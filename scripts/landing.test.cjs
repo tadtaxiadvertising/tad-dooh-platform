@@ -729,6 +729,39 @@ test('budget continuation respects signup gate and attributes clicks without per
   }
 });
 
+test('simulator introduction offers the same gated campaign handoff as the result', () => {
+  for (const signupEnabled of [false, true]) {
+    const harness = landingComponentHarness({ signupEnabled });
+    harness.window.location.search = '?ref=DRIVER_1&private=fixture';
+    harness.render();
+    harness.render();
+    harness.control('campaign-city').onChange({ target: { value: 'stgo' } });
+    harness.control('campaign-screens').onChange({ target: { value: '12' } });
+    harness.control('campaign-months').onChange({ target: { value: '4' } });
+    harness.control('campaign-production').onChange({ target: { checked: true } });
+    harness.render();
+    const intro = harness.control('campaign-intro-next');
+    assert.equal(intro.href, harness.control('campaign-next').href);
+    const url = new URL(intro.href, 'https://fixture.invalid');
+    assert.equal(url.pathname, signupEnabled ? '/advertiser/onboarding' : '/advertiser/login');
+    assert.equal(url.searchParams.get('ref'), 'DRIVER_1');
+    assert.equal(url.searchParams.has('private'), false);
+    assert.equal(url.searchParams.has('includeProduction'), false);
+    assert.equal(url.searchParams.has('budget'), false);
+    if (signupEnabled) {
+      assert.deepEqual(model.campaignDraftFromSearch(url.search), { screens: 12, months: 4, city: 'stgo' });
+    }
+    intro.onClick();
+    assert.equal(harness.events.length, 0);
+    harness.consent.saveCookieConsent({ essential: true, functional: false, analytics: true, advertisement: false });
+    intro.onClick();
+    assert.deepEqual(harness.events, [{
+      url: '/', referrer: '', title: '', name: 'cta_clicked',
+      data: { role: 'advertiser', destination: signupEnabled ? 'advertiser_signup' : 'advertiser_login', placement: 'simulator_intro' },
+    }]);
+  }
+});
+
 const defaultPreview = { city: 'sd', objective: 'awareness', screens: 3, months: 2, includeProduction: false };
 
 for (const scenario of [
@@ -1044,6 +1077,37 @@ function readyOnboarding(options) {
   harness.render();
   return harness;
 }
+
+test('onboarding exposes and clears field errors without provisioning invalid accounts', async () => {
+  const harness = readyOnboarding();
+  harness.props('Commitment').onFormChange({ rnc: ' ', email: 'invalid', password: '1234567' });
+  harness.render();
+  await harness.props('Commitment').onSubmit();
+  harness.render();
+  let form = harness.props('Commitment');
+  assert.equal(form.error, 'Todos los campos son obligatorios');
+  assert.equal(form.fieldErrors.rnc, 'Completa este campo.');
+  assert.match(form.fieldErrors.email, /correo corporativo/);
+  assert.match(form.fieldErrors.password, /8 caracteres/);
+  assert.equal(harness.requests.length, 0);
+  form.onFormChange({ rnc: 'fixture-rnc', email: 'fixture@example.invalid' });
+  harness.render();
+  form = harness.props('Commitment');
+  assert.equal(form.fieldErrors.rnc, undefined);
+  assert.equal(form.fieldErrors.email, undefined);
+  assert.match(form.error, /8 caracteres/);
+  form.onFormChange({ password: '12345678' });
+  harness.render();
+  form = harness.props('Commitment');
+  assert.equal(form.error, '');
+  assert.equal(Object.keys(form.fieldErrors).length, 0);
+  form.onAgreementsChange({ terms: false });
+  harness.render();
+  await harness.props('Commitment').onSubmit();
+  harness.render();
+  assert.match(harness.props('Commitment').error, /casillas/);
+  assert.equal(harness.requests.length, 0);
+});
 
 test('onboarding prevents concurrent and post-success submissions and preserves campaign handoff', async () => {
   const harness = readyOnboarding();

@@ -58,3 +58,12 @@ pnpm --filter api exec jest --runInBand \
   src/modules/onboarding/onboarding.service.spec.ts \
   src/modules/onboarding/onboarding.controller.spec.ts \
   src/modules/onboarding/dto/onboard-advertiser.dto.spec.ts
+
+echo "[4/5] Build API and run scoped advertiser strict TypeScript validation"
+pnpm --filter api run build
+pnpm exec tsc --noEmit --project apps/advertiser/tsconfig.landing.json
+
+echo "[5/5] Build the advertiser portal with fixture-only URLs"
+pnpm --filter @tad/advertiser run build
+
+echo "Advertiser offer local gate PASS — no GitHub Actions, no live DB, no production changes"

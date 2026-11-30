@@ -3,11 +3,13 @@ import {
   Body,
   Controller,
   Get,
+  ForbiddenException,
   Param,
   Post,
   Req,
   UseGuards,
 } from "@nestjs/common";
+import { isUUID } from "class-validator";
 import { FleetService } from "./fleet.service";
 import { Public } from "../auth/decorators/public.decorator";
 import { DeviceTokenGuard } from "../device/guards/device-token.guard";
@@ -20,6 +22,19 @@ import { TrackBatchDto } from "./dto/track-batch.dto";
 @Roles(UserRole.ADMIN)
 export class FleetController {
   constructor(private readonly fleetService: FleetService) {}
+
+  private getAdvertiserScope(req: AuthenticatedRequest): string | undefined {
+    const user = req.user;
+    if (user?.role === UserRole.ADMIN) return undefined;
+    if (
+      user?.role === UserRole.ADVERTISER &&
+      user.entityId &&
+      isUUID(user.entityId)
+    ) {
+      return user.entityId;
+    }
+    throw new ForbiddenException("ADVERTISER_SCOPE_REQUIRED");
+  }
 
   @Get("devices")
   async getFleetDevices() {
@@ -45,18 +60,14 @@ export class FleetController {
   @Get("map")
   @Roles(UserRole.ADMIN, UserRole.ADVERTISER)
   async getFleetMap(@Req() req: AuthenticatedRequest) {
-    const user = req.user;
-    const advertiserId =
-      user.role === UserRole.ADVERTISER ? user.entityId : undefined;
+    const advertiserId = this.getAdvertiserScope(req);
     return this.fleetService.getFleetMap(advertiserId);
   }
 
   @Get("tracking/baseline")
   @Roles(UserRole.ADMIN, UserRole.ADVERTISER)
   async getTrackingBaseline(@Req() req: AuthenticatedRequest) {
-    const user = req.user;
-    const advertiserId =
-      user.role === UserRole.ADVERTISER ? user.entityId : undefined;
+    const advertiserId = this.getAdvertiserScope(req);
     return this.fleetService.getFleetMap(advertiserId);
   }
 
@@ -113,9 +124,7 @@ export class FleetController {
   @Get("tracking/summary")
   @Roles(UserRole.ADMIN, UserRole.ADVERTISER)
   async getTrackingSummary(@Req() req: AuthenticatedRequest) {
-    const user = req.user;
-    const advertiserId =
-      user.role === UserRole.ADVERTISER ? user.entityId : undefined;
+    const advertiserId = this.getAdvertiserScope(req);
     return this.fleetService.getTrackingSummary(advertiserId);
   }
 

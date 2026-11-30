@@ -72,7 +72,9 @@ export default function App(props: AppProps) {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <Head><link rel="icon" type="image/svg+xml" href="/favicon.svg" /></Head>
+      <Head>
+        <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+      </Head>
       <AntigravitySync />
       <AppWrapper {...props} queryClient={queryClient} />
       <Toaster richColors position="top-right" theme="dark" />

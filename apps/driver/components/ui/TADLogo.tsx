@@ -1,1 +1,1 @@
-export { TADLogo } from '@tad/ui/components/TADLogo';
+export { TADLogo } from "@tad/ui/components/TADLogo";

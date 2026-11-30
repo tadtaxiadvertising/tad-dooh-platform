@@ -122,7 +122,9 @@ export default function DriverLoginPage() {
 
         <div className="flex flex-col items-center mb-8">
           <TADLogo variant="dark" className="h-12 mb-2" />
-          <span className="text-white text-xs tracking-widest block text-center font-normal mt-1 opacity-60">DOOH PLATFORM</span>
+          <span className="text-white text-xs tracking-widest block text-center font-normal mt-1 opacity-60">
+            DOOH PLATFORM
+          </span>
           <p className="text-xs font-bold text-zinc-400 uppercase tracking-widest mt-2">
             Portal del Conductor
           </p>

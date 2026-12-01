@@ -20,10 +20,12 @@ export default function AvisoLegal() {
         <LegalList
           items={[
             <>
-              <LegalHighlight>Denominación social:</LegalHighlight> IBUSINESS, S.R.L.
+              <LegalHighlight>Denominación social:</LegalHighlight>{" "}
+              IBUSINESS, S.R.L.
             </>,
             <>
-              <LegalHighlight>Nombre comercial:</LegalHighlight> TAD Taxi Advertising
+              <LegalHighlight>Nombre comercial:</LegalHighlight>{" "}
+              TAD Taxi Advertising
             </>,
             <>
               <LegalHighlight>Forma jurídica:</LegalHighlight> Sociedad de
@@ -55,10 +57,9 @@ export default function AvisoLegal() {
       <LegalSection id="actividad" title="2. Actividad y objeto social">
         <p>
           IBUSINESS, S.R.L., bajo el nombre comercial TAD Taxi Advertising, es una
-          empresa dedicada a la operación de una red de publicidad digital
-          out-of-home (DOOH) mediante pantallas
-          digitales instaladas en vehículos de transporte público y comercial en
-          República Dominicana.
+          empresa dedicada a operar una red de publicidad digital out-of-home
+          (DOOH) mediante pantallas digitales instaladas en vehículos de
+          transporte público y comercial en República Dominicana.
         </p>
         <p>Sus servicios principales incluyen:</p>
         <LegalList
@@ -88,7 +89,7 @@ export default function AvisoLegal() {
               <LegalHighlight>Registro Mercantil:</LegalHighlight>{" "}
               Inscrita en la Cámara de Comercio y Producción de Santiago.
             </>,
-            
+
           ]}
         />
       </LegalSection>
@@ -146,9 +147,9 @@ export default function AvisoLegal() {
       >
         <h3>5.1. Marcas registradas</h3>
         <p>
-          Los siguientes signos distintivos son propiedad de IBUSINESS, S.R.L., que
-          opera comercialmente como TAD Taxi Advertising y están protegidos por las leyes de propiedad
-          industrial de República Dominicana y tratados internacionales:
+          IBUSINESS, S.R.L. es titular de los siguientes signos distintivos, que
+          están protegidos por las leyes de propiedad industrial de República
+          Dominicana y los tratados internacionales aplicables:
         </p>
         <LegalList
           items={[
@@ -173,8 +174,10 @@ export default function AvisoLegal() {
       </LegalSection>
 
       <LegalSection id="publicidad" title="6. Normativa publicitaria">
-        <p>La publicidad difundida a través de la red TAD Taxi Advertising cumple
-          con:</p>
+        <p>
+          La publicidad difundida a través de la red TAD Taxi Advertising cumple
+          con:
+        </p>
         <LegalList
           items={[
             <>
@@ -190,7 +193,7 @@ export default function AvisoLegal() {
               tabaco, alcohol, armas de fuego, productos farmacéuticos que
               requieren receta, servicios financieros no regulados, entre otros.
             </>,
-            
+
           ]}
         />
       </LegalSection>

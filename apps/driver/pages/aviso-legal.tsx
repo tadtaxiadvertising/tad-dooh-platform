@@ -20,12 +20,10 @@ export default function AvisoLegal() {
         <LegalList
           items={[
             <>
-              <LegalHighlight>Denominación social:</LegalHighlight> TAD Taxi
-              Advertising S.R.L.
+              <LegalHighlight>Denominación social:</LegalHighlight> IBUSINESS, S.R.L.
             </>,
             <>
               <LegalHighlight>Nombre comercial:</LegalHighlight> TAD Taxi Advertising
-              Platform
             </>,
             <>
               <LegalHighlight>Forma jurídica:</LegalHighlight> Sociedad de
@@ -54,7 +52,7 @@ export default function AvisoLegal() {
 
       <LegalSection id="actividad" title="2. Actividad y objeto social">
         <p>
-          IBUSINESS, S.R.L. es una empresa dedicada a la operación de
+          IBUSINESS, S.R.L., bajo el nombre comercial TAD Taxi Advertising, es una empresa dedicada a la operación de
           una red de publicidad digital out-of-home (DOOH) mediante pantallas
           digitales instaladas en vehículos de transporte público y comercial en
           República Dominicana.
@@ -79,7 +77,7 @@ export default function AvisoLegal() {
 
       <LegalSection id="registro" title="3. Registro y autorizaciones">
         <p>
-          La empresa cuenta con las siguientes inscripciones y autorizaciones:
+          La sociedad se encuentra inscrita en el siguiente registro mercantil:
         </p>
         <LegalList
           items={[
@@ -144,8 +142,7 @@ export default function AvisoLegal() {
       >
         <h3>5.1. Marcas registradas</h3>
         <p>
-          Los siguientes signos distintivos son propiedad de TAD Taxi
-          Advertising S.R.L. y están protegidos por las leyes de propiedad
+          Los siguientes signos distintivos son propiedad de IBUSINESS, S.R.L., que opera comercialmente como TAD Taxi Advertising y están protegidos por las leyes de propiedad
           industrial de República Dominicana y tratados internacionales:
         </p>
         <LegalList
@@ -187,12 +184,7 @@ export default function AvisoLegal() {
               tabaco, alcohol, armas de fuego, productos farmacéuticos que
               requieren receta, servicios financieros no regulados, entre otros.
             </>,
-            <>
-              <LegalHighlight>
-                Normas de la Cámara de Comercio y Producción de Santiago
-              </LegalHighlight>{" "}
-              sobre prácticas publicitarias éticas.
-            </>,
+            
           ]}
         />
       </LegalSection>
@@ -253,13 +245,7 @@ export default function AvisoLegal() {
               </a>{" "}
               — Tel: 809-472-2731.
             </>,
-            <>
-              <LegalHighlight>
-                Centro de Mediación y Arbitraje de la Cámara de Comercio y
-                Producción de Santiago:
-              </LegalHighlight>{" "}
-              para disputas comerciales.
-            </>,
+            
             <>
               <LegalHighlight>
                 Dirección de Protección de Datos Personales (DPD):

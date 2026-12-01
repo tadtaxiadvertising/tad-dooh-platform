@@ -635,6 +635,17 @@
   -webkit-backdrop-filter: blur(14px);
   border-color: #e5e4df;
 }
+/* The V6 white canvas needs dark keyboard focus; the closing panel is dark. */
+.landing :global(.landing-skip:focus-visible),
+.landing :global(.landing-header :focus-visible),
+.landing :global(.landing-hero-actions :focus-visible),
+.landing :global(.landing-faq :focus-visible),
+.landing :global(.landing-footer :focus-visible) {
+  outline-color: #171717;
+}
+.landing :global(.landing-final :focus-visible) {
+  outline-color: var(--yellow);
+}
 .landing :global(.landing-brand) { color: #161616; }
 .landing :global(.landing-brand > span) { color: #c59b00; }
 .landing :global(.landing-nav) { color: #4e4e4b; font-size: 13px; font-weight: 650; }

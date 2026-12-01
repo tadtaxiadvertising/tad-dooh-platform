@@ -333,12 +333,10 @@ describe("monthly payroll excludes one-time driver referral commissions", () => 
           penaltyPercentage: 0,
         },
       ]);
-    const applyPenaltyLogic = jest.fn(
-      async (_id: string, amount: number) => ({
-        amount,
-        penaltyApplied: false,
-      }),
-    );
+    const applyPenaltyLogic = jest.fn(async (_id: string, amount: number) => ({
+      amount,
+      penaltyApplied: false,
+    }));
     const method = loadMethod(
       path.join(__dirname, "finance.service.ts"),
       "FinanceService",
@@ -361,11 +359,16 @@ describe("monthly payroll excludes one-time driver referral commissions", () => 
         playbackEvent: {
           findMany: jest.fn(async () => [
             { deviceId: "device-fixture", videoId: "media-fixture" },
+            { deviceId: "device-fixture", videoId: "media-second" },
+            { deviceId: "unknown-device", videoId: "media-other" },
+            { deviceId: "device-fixture", videoId: "unknown-media" },
           ]),
         },
         media: {
           findMany: jest.fn(async () => [
             { id: "media-fixture", campaign_id: "campaign-fixture" },
+            { id: "media-second", campaign_id: "campaign-fixture" },
+            { id: "media-other", campaign_id: "campaign-other" },
           ]),
         },
         payrollPayment: { findMany: findPayroll },

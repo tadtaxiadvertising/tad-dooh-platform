@@ -279,10 +279,12 @@ export class FinanceService {
       const driverId = deviceToDriverMap.get(evt.deviceId);
       const campaignId = mediaToCampaignMap.get(evt.videoId);
       if (driverId && campaignId) {
-        const driverPoP = driverPoPMap.get(driverId);
-        if (driverPoP) {
-          driverPoP.add(campaignId);
+        let driverPoP = driverPoPMap.get(driverId);
+        if (!driverPoP) {
+          driverPoP = new Set<string>();
+          driverPoPMap.set(driverId, driverPoP);
         }
+        driverPoP.add(campaignId);
       }
     });
 

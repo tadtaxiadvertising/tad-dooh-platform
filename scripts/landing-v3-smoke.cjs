@@ -279,6 +279,36 @@ async function main() {
       await rejectCookies(page);
     });
 
+    await check('Keyboard focus contrasts with white editorial surfaces and dark closing panel', async () => {
+      // Establish keyboard modality without activating a link or submitting data.
+      await page.keyboard.press('Tab');
+      for (const [selector, expectedColor] of [
+        ['header a.landing-brand', 'rgb(23, 23, 23)'],
+        ['header a.landing-access', 'rgb(23, 23, 23)'],
+        ['.landing-hero-actions a.landing-button-primary', 'rgb(23, 23, 23)'],
+        ['#preguntas summary', 'rgb(23, 23, 23)'],
+        ['footer a.landing-brand', 'rgb(23, 23, 23)'],
+        ['.landing-final a.landing-button-primary', 'rgb(253, 203, 1)'],
+      ]) {
+        const control = page.locator(selector).first();
+        await control.focus();
+        const focus = await control.evaluate(element => {
+          const style = getComputedStyle(element);
+          return {
+            visible: element.matches(':focus-visible'),
+            color: style.outlineColor,
+            style: style.outlineStyle,
+            width: Number.parseFloat(style.outlineWidth),
+          };
+        });
+        assert.equal(focus.visible, true, selector);
+        assert.equal(focus.color, expectedColor, selector);
+        assert.equal(focus.style, 'solid', selector);
+        assert.ok(focus.width >= 3, selector);
+      }
+      await page.locator('header a.landing-brand').focus();
+    });
+
     await check('Advertiser-only landing has no role selector or driver simulator', async () => {
       assert.equal(await page.getByRole('heading', { level: 1 }).count(), 1);
       assert.equal(await page.getByText('Simular mi campaña').count(), 1);

@@ -298,3 +298,32 @@ test('public driver calculator and onboarding reuse the same earnings helper', (
   assert.match(step, /Conductores referidos activados/);
   assert.doesNotMatch(step, /ROI estimado|Total Mensual Estimado/);
 });
+
+test('legacy driver onboarding does not collect financial details or claim referral attribution', () => {
+  const jsx = (type, props) => ({ type, props: props || {} });
+  const Head = () => null;
+  const importLog = [];
+  const Page = loadTs('apps/driver/pages/onboarding/index.tsx', {
+    importLog,
+    imports: {
+      'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: Symbol('Fragment') },
+      'next/head': { __esModule: true, default: Head },
+    },
+  }).default;
+  const rendered = Page();
+  const tree = nodes(rendered);
+  assert.equal(tree.filter(node => ['form', 'input', 'select', 'textarea', 'button'].includes(node.type)).length, 0);
+  assert.deepEqual(tree.filter(node => node.type === 'a').map(node => node.props.href), ['/', '/driver/login']);
+  assert.match(JSON.stringify(rendered), /no registra ni valida el referido/);
+  assert.equal(importLog.some(name => /WalletSetup|HardwarePairing|FleetProfile|dynamic/.test(name)), false);
+  const source = fs.readFileSync(path.resolve(__dirname, '..', 'apps/driver/pages/onboarding/index.tsx'), 'utf8');
+  assert.doesNotMatch(source, /console\.|accountNumber|WalletSetupData|fetch\(|axios/);
+});
+
+test('legacy driver onboarding remains protected from guest access', async () => {
+  const harness = middlewareHarness();
+  assert.deepEqual(await harness.run('/onboarding?ref=fixture-referral'), {
+    kind: 'redirect', destination: 'http://127.0.0.1:3004/driver/login',
+  });
+  assert.equal(harness.calls(), 0);
+});

@@ -89,7 +89,6 @@ export default function AvisoLegal() {
               <LegalHighlight>Registro Mercantil:</LegalHighlight>{" "}
               Inscrita en la Cámara de Comercio y Producción de Santiago.
             </>,
-
           ]}
         />
       </LegalSection>
@@ -193,7 +192,6 @@ export default function AvisoLegal() {
               tabaco, alcohol, armas de fuego, productos farmacéuticos que
               requieren receta, servicios financieros no regulados, entre otros.
             </>,
-
           ]}
         />
       </LegalSection>

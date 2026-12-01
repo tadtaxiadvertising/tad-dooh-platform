@@ -42,6 +42,13 @@ jobs:
         run: sdkmanager --version
       - name: Compile debug APK and run unit tests
         run: bash ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest
+      - name: Retain Android debug APK for device QA
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tad-driver-android-debug-${{ github.sha }}
+          path: apps/driver-android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
 
   flutter:
     name: Flutter locked dependencies, branding tests and debug APK
@@ -80,5 +87,18 @@ jobs:
         run: flutter test --no-pub test/brand_logo_test.dart test/widget_test.dart
       - name: Build debug APK without signing or deploying a release
         run: flutter build apk --debug --no-pub
+      - name: Retain Flutter debug APK for device QA
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tad-driver-flutter-debug-${{ github.sha }}
+          path: apps/driver-flutter/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+      - name: Compile Flutter web without production deployment
+        run: |
+          flutter precache --web
+          flutter build web --no-pub
+          test -s build/web/tad-logo-dark.svg
+          test -s build/web/favicon.png
       - name: Verify lockfile unchanged
         run: git diff --exit-code -- pubspec.lock

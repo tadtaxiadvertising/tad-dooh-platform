@@ -184,7 +184,7 @@ export default function LandingPage() {
           aria-label="TAD Taxi Advertising, Anunciantes, inicio"
         >
           <TADLogo
-            variant="dark"
+            variant="light"
             className=""
             style={{ width: "clamp(112px, 16vw, 152px)", height: "auto" }}
           />
@@ -751,7 +751,7 @@ export default function LandingPage() {
       <footer className="landing-footer landing-wrap">
         <a href="/" className="landing-brand" aria-label="TAD, inicio">
           <TADLogo
-            variant="dark"
+            variant="light"
             className=""
             style={{ width: "clamp(112px, 16vw, 152px)", height: "auto" }}
           />

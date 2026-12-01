@@ -162,6 +162,22 @@ async function assertNoSideEffects(context, evidence) {
   assert.deepEqual(failures, [], 'Blocked requests or browser errors were observed.');
 }
 
+// Both public brand marks sit on the white editorial canvas. Check actual SVG
+// paint, not only the prop or CSS text color (which cannot override explicit fill).
+async function assertAdvertiserBrand(page) {
+  for (const region of ['header', 'footer']) {
+    const logo = page.locator(`${region} a.landing-brand svg[role="img"][aria-label="TAD"]`);
+    assert.equal(await logo.count(), 1, `${region}: one accessible brand mark`);
+    assert.equal(await logo.isVisible(), true, `${region}: visible brand mark`);
+    const fills = await logo.locator('path').evaluateAll(paths =>
+      paths.map(path => getComputedStyle(path).fill));
+    assert.deepEqual(fills, ['rgb(255, 196, 0)', 'rgb(16, 16, 16)', 'rgb(16, 16, 16)'],
+      `${region}: yellow symbol and dark play mark and wordmark on white`);
+    const box = await logo.boundingBox();
+    assert.ok(box && box.width > 0 && box.height > 0, `${region}: nonzero logo size`);
+  }
+}
+
 async function assertAdvertiserLinks(page) {
   const links = await page.locator('a[href]').evaluateAll(nodes =>
     nodes.map(node => node.getAttribute('href')));
@@ -693,6 +709,7 @@ async function main() {
       for (const width of VIEWPORT_WIDTHS) {
         await page.setViewportSize({ width, height: width >= 1440 ? 1000 : 844 });
         await assertNoHorizontalOverflow(page, `Advertiser ${width}px`);
+        await assertAdvertiserBrand(page);
         if (screenshots) {
           await page.screenshot({ path: path.join(screenshots, `landing-v5-${width}-advertiser.png`), fullPage: true });
         }
@@ -857,6 +874,7 @@ async function main() {
             await assertOpaque(staticPage.locator(selector), `Advertiser no-JS ${width}px ${selector}`);
           }
           await assertAdvertiserLinks(staticPage);
+          await assertAdvertiserBrand(staticPage);
           const chapters = staticPage.locator('#motion-story article');
           const art = chapters.locator('[data-static-art] svg');
           assert.equal(await art.count(), 3, 'Each static chapter must retain its editorial illustration');

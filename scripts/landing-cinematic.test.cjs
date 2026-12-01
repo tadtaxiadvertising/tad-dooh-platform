@@ -216,6 +216,8 @@ test("Motion Play branding uses identical vector geometry on every web surface",
   assert.match(read("apps/driver/components/ui/TADLogo.tsx"), /export \{ TADLogo \} from ["']@tad\/ui\/components\/TADLogo["']/);
   const advertiser = read("apps/advertiser/components/landing/LandingPage.tsx");
   assert.match(advertiser, /^"use client";/);
-  assert.equal((advertiser.match(/<TADLogo\s+variant="dark"/g) || []).length, 2);
+  assert.equal((advertiser.match(/<TADLogo\s+variant="light"/g) || []).length, 2);
+  assert.doesNotMatch(advertiser, /<TADLogo\s+variant="dark"/);
+  assert.match(component, /variant === 'light' \? '#101010'/);
   assert.match(read("apps/driver/components/register/DriverRegistrationWizard.tsx"), /^"use client";/);
 });

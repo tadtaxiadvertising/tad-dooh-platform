@@ -218,7 +218,6 @@ export class FinanceService {
             },
           },
         },
-        referrals: { select: { id: true } },
       },
     });
 
@@ -305,10 +304,10 @@ export class FinanceService {
           const activeAdsCount = isSubPaid ? playedCampaigns.size : 0;
           const baseCommission = 0;
 
-          // Calculate referral commissions
-          const referrals = driver.referrals ? driver.referrals.length : 0;
-          const driverReferralBonus =
-            referrals * BUSINESS_RULES.DRIVER_REFERRAL_BONUS_RD;
+          // Driver referral bonuses are one-time activation commissions.
+          // ReferralService writes the commission, ledger and wallet credit.
+          // Never add the relationship count to recurring payroll.
+          const driverReferralBonus = 0;
 
           // --- FIX V12: Removed recursive blind advertiser referral payments ---
           // Los bonos de anunciantes ahora se abonan directo a la Wallet en el Referral Loop (CampaignService)

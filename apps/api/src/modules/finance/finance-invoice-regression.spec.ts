@@ -306,3 +306,90 @@ describe("legacy advertiser reset containment contract", () => {
     },
   );
 });
+
+describe("monthly payroll excludes one-time driver referral commissions", () => {
+  it("does not accrue referral bonuses in later periods and preserves paid totals", async () => {
+    const driver = {
+      id: "driver-fixture",
+      fullName: "Fixture driver",
+      subscriptionPaid: true,
+      subscriptionEnd: null,
+      devices: [{ deviceId: "device-fixture" }],
+      referrals: [{ id: "pending-referral" }, { id: "activated-referral" }],
+    };
+    const findDrivers = jest.fn(async () => [driver]);
+    const findPayroll = jest
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        {
+          driverId: driver.id,
+          status: "PAID",
+          amount: 1500,
+          activeAds: 1,
+          gpsPoints: 10,
+          penaltyApplied: false,
+          penaltyPercentage: 0,
+        },
+      ]);
+    const applyPenaltyLogic = jest.fn(
+      async (_id: string, amount: number) => ({
+        amount,
+        penaltyApplied: false,
+      }),
+    );
+    const method = loadMethod(
+      path.join(__dirname, "finance.service.ts"),
+      "FinanceService",
+      "calculateMonthlyPayroll",
+      {
+        throttledMap: async (
+          items: unknown[],
+          callback: (item: unknown) => Promise<unknown>,
+        ) => Promise.all(items.map(callback)),
+      },
+    );
+    const context = {
+      PAY_PER_AD: BUSINESS_RULES.DRIVER_RATE_PER_CAMPAIGN_RD,
+      logger: { log: jest.fn(), error: jest.fn() },
+      payrollAudit: { applyPenaltyLogic },
+      prisma: {
+        campaign: { findMany: jest.fn(async () => []) },
+        driver: { findMany: findDrivers },
+        driverLocation: { groupBy: jest.fn(async () => []) },
+        playbackEvent: {
+          findMany: jest.fn(async () => [
+            { deviceId: "device-fixture", videoId: "media-fixture" },
+          ]),
+        },
+        media: {
+          findMany: jest.fn(async () => [
+            { id: "media-fixture", campaign_id: "campaign-fixture" },
+          ]),
+        },
+        payrollPayment: { findMany: findPayroll },
+      },
+    };
+    for (const month of [10, 11]) {
+      await expect(method.call(context, month, 2026)).resolves.toMatchObject([
+        {
+          activeAds: 1,
+          referralBonus: 0,
+          advertiserReferralBonus: 0,
+          totalAmount: 500,
+          status: "PENDING",
+        },
+      ]);
+    }
+    await expect(method.call(context, 9, 2026)).resolves.toMatchObject([
+      { totalAmount: 1500, status: "PAID", referralBonus: 0 },
+    ]);
+    expect(applyPenaltyLogic).toHaveBeenCalledTimes(3);
+    expect(applyPenaltyLogic).toHaveBeenCalledWith(driver.id, 500);
+    expect(findDrivers).toHaveBeenCalledWith({
+      select: expect.not.objectContaining({ referrals: expect.anything() }),
+    });
+    expect(context.logger.error).not.toHaveBeenCalled();
+  });
+});

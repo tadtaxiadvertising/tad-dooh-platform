@@ -56,10 +56,10 @@ export default function AvisoLegal() {
 
       <LegalSection id="actividad" title="2. Actividad y objeto social">
         <p>
-          IBUSINESS, S.R.L., bajo el nombre comercial TAD Taxi Advertising, es una
-          empresa dedicada a operar una red de publicidad digital out-of-home
-          (DOOH) mediante pantallas digitales instaladas en vehículos de
-          transporte público y comercial en República Dominicana.
+          IBUSINESS, S.R.L., bajo el nombre comercial TAD Taxi Advertising,
+          es una empresa dedicada a operar una red de publicidad digital
+          out-of-home (DOOH) mediante pantallas digitales instaladas en
+          vehículos de transporte público y comercial en República Dominicana.
         </p>
         <p>Sus servicios principales incluyen:</p>
         <LegalList
@@ -276,8 +276,8 @@ export default function AvisoLegal() {
         />
         <p>
           Los anunciantes son los únicos responsables del contenido que publican
-          en la red TAD Taxi Advertising, incluyendo su conformidad con las leyes
-          publicitarias aplicables.
+          en la red TAD Taxi Advertising, incluyendo su conformidad con las
+          leyes publicitarias aplicables.
         </p>
       </LegalSection>
 

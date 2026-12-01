@@ -84,22 +84,9 @@ export default function AvisoLegal() {
         <LegalList
           items={[
             <>
-              <LegalHighlight>
-                Registro Nacional de Contribuyentes (RNC):
-              </LegalHighlight>{" "}
-              [Tu-RNC].
-            </>,
-            <>
               <LegalHighlight>Registro Mercantil:</LegalHighlight> Inscrita en la Cámara de Comercio y Producción de Santiago.
             </>,
             
-            <>
-              <LegalHighlight>
-                Inscripción de publicidad exterior:
-              </LegalHighlight>{" "}
-              ante las autoridades competentes (DIGESETT, ayuntamientos) para la
-              operación de pantallas en vehículos.
-            </>,
           ]}
         />
       </LegalSection>
@@ -268,8 +255,8 @@ export default function AvisoLegal() {
             </>,
             <>
               <LegalHighlight>
-                Centro de Mediación y Arbitraje de la Cámara de Comercio de
-                Santo Domingo:
+                Centro de Mediación y Arbitraje de la Cámara de Comercio y
+                Producción de Santiago:
               </LegalHighlight>{" "}
               para disputas comerciales.
             </>,

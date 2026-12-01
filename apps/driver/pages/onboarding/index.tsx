@@ -28,10 +28,16 @@ export default function DriverOnboarding() {
           referido.
         </p>
         <div className="mt-6 flex flex-wrap gap-4">
-          <a className="rounded-lg bg-[#FFC400] px-5 py-3 font-semibold text-[#101010]" href="/">
+          <a
+            className="rounded-lg bg-[#FFC400] px-5 py-3 font-semibold text-[#101010]"
+            href="/"
+          >
             Conocer el programa
           </a>
-          <a className="rounded-lg border border-white/30 px-5 py-3 font-semibold" href="/driver/login">
+          <a
+            className="rounded-lg border border-white/30 px-5 py-3 font-semibold"
+            href="/driver/login"
+          >
             Acceder a mi cuenta
           </a>
         </div>

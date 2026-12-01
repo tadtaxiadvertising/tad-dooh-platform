@@ -30,16 +30,18 @@ export default function AvisoLegal() {
               Responsabilidad Limitada (S.R.L.)
             </>,
             <>
-              <LegalHighlight>Registro mercantil:</LegalHighlight> Inscrita en la Cámara de Comercio y Producción de Santiago, República Dominicana.
+              <LegalHighlight>Registro mercantil:</LegalHighlight>{" "}
+              Inscrita en la Cámara de Comercio y Producción de Santiago,
+              República Dominicana.
             </>,
             <>
-              <LegalHighlight>Ubicación registral:</LegalHighlight> Santiago de los Caballeros, República Dominicana.
+              <LegalHighlight>Ubicación registral:</LegalHighlight>{" "}
+              Santiago de los Caballeros, República Dominicana.
             </>,
             <>
               <LegalHighlight>Dirección de correo electrónico:</LegalHighlight>{" "}
               <a href="mailto:legal@tad.do">legal@tad.do</a>
             </>,
-            
             <>
               <LegalHighlight>Sitio web:</LegalHighlight>{" "}
               <a href="https://tad.driver.ibusiness.com.do">
@@ -52,8 +54,9 @@ export default function AvisoLegal() {
 
       <LegalSection id="actividad" title="2. Actividad y objeto social">
         <p>
-          IBUSINESS, S.R.L., bajo el nombre comercial TAD Taxi Advertising, es una empresa dedicada a la operación de
-          una red de publicidad digital out-of-home (DOOH) mediante pantallas
+          IBUSINESS, S.R.L., bajo el nombre comercial TAD Taxi Advertising, es una
+          empresa dedicada a la operación de una red de publicidad digital
+          out-of-home (DOOH) mediante pantallas
           digitales instaladas en vehículos de transporte público y comercial en
           República Dominicana.
         </p>
@@ -82,7 +85,8 @@ export default function AvisoLegal() {
         <LegalList
           items={[
             <>
-              <LegalHighlight>Registro Mercantil:</LegalHighlight> Inscrita en la Cámara de Comercio y Producción de Santiago.
+              <LegalHighlight>Registro Mercantil:</LegalHighlight>{" "}
+              Inscrita en la Cámara de Comercio y Producción de Santiago.
             </>,
             
           ]}
@@ -142,7 +146,8 @@ export default function AvisoLegal() {
       >
         <h3>5.1. Marcas registradas</h3>
         <p>
-          Los siguientes signos distintivos son propiedad de IBUSINESS, S.R.L., que opera comercialmente como TAD Taxi Advertising y están protegidos por las leyes de propiedad
+          Los siguientes signos distintivos son propiedad de IBUSINESS, S.R.L., que
+          opera comercialmente como TAD Taxi Advertising y están protegidos por las leyes de propiedad
           industrial de República Dominicana y tratados internacionales:
         </p>
         <LegalList
@@ -168,7 +173,8 @@ export default function AvisoLegal() {
       </LegalSection>
 
       <LegalSection id="publicidad" title="6. Normativa publicitaria">
-        <p>La publicidad difundida a través de la red TAD Taxi Advertising cumple con:</p>
+        <p>La publicidad difundida a través de la red TAD Taxi Advertising cumple
+          con:</p>
         <LegalList
           items={[
             <>
@@ -245,7 +251,6 @@ export default function AvisoLegal() {
               </a>{" "}
               — Tel: 809-472-2731.
             </>,
-            
             <>
               <LegalHighlight>
                 Dirección de Protección de Datos Personales (DPD):
@@ -313,9 +318,9 @@ export default function AvisoLegal() {
               <a href="mailto:notificaciones@tad.do">notificaciones@tad.do</a>
             </>,
             <>
-              <LegalHighlight>Ubicación registral:</LegalHighlight> Santiago de los Caballeros, República Dominicana.
+              <LegalHighlight>Ubicación registral:</LegalHighlight>{" "}
+              Santiago de los Caballeros, República Dominicana.
             </>,
-            
             <>
               <LegalHighlight>Horario de atención legal:</LegalHighlight> Lunes
               a Viernes, 9:00 - 17:00 (AST, UTC-4).

@@ -117,7 +117,7 @@ export default function AdvertiserLoginPage() {
   };
 
   const inputClass =
-    "w-full min-h-[48px] bg-black/60 border border-white/10 rounded-xl pl-11 pr-4 text-sm font-bold text-white placeholder:text-white/25 focus:outline-none focus:border-[#FDCB01]/70 transition-colors";
+    "w-full min-h-[48px] bg-black/60 border border-white/10 rounded-xl pl-11 pr-4 text-sm font-bold text-white placeholder:text-white/25 focus:outline-none focus:border-yellow-400 focus:ring-2 focus:ring-yellow-400/10 transition-colors";
 
   return (
     <div className="relative min-h-screen bg-black overflow-x-hidden font-sans selection:bg-[#FDCB01] selection:text-black">
@@ -144,7 +144,7 @@ export default function AdvertiserLoginPage() {
               Portal de Anunciantes
             </p>
             <h1 className="text-[8.5vw] sm:text-5xl leading-[1.02] font-black uppercase tracking-tight text-white">
-              Potencia tu <span className="text-[#FDCB01]">marca</span>
+              Potencia tu <span className="text-yellow-400">marca</span>
             </h1>
           </div>
 
@@ -205,7 +205,7 @@ export default function AdvertiserLoginPage() {
                     type="button"
                     tabIndex={-1}
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute inset-y-0 right-3.5 flex items-center text-white/30 hover:text-[#FDCB01] transition-colors"
+                    className="absolute inset-y-0 right-3.5 flex items-center text-white/30 hover:text-yellow-400 transition-colors"
                     aria-label={
                       showPassword ? "Ocultar contraseña" : "Mostrar contraseña"
                     }
@@ -221,7 +221,7 @@ export default function AdvertiserLoginPage() {
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full min-h-[52px] bg-[#FDCB01] hover:bg-white disabled:opacity-60 text-black font-black uppercase tracking-[0.12em] text-sm py-4 rounded-xl transition-all active:scale-[0.98] shadow-[0_0_44px_rgba(253,203,1,0.28)] flex items-center justify-center gap-2.5"
+                  className="w-full min-h-[52px] bg-yellow-400 hover:bg-yellow-500 disabled:opacity-60 text-black font-black uppercase tracking-[0.12em] text-sm py-4 rounded-xl transition-all active:scale-[0.98] shadow-lg shadow-yellow-400/10 flex items-center justify-center gap-2.5"
                 >
                   {loading ? (
                     <Loader2 className="w-5 h-5 animate-spin" />
@@ -261,7 +261,7 @@ export default function AdvertiserLoginPage() {
                     setView("forgot");
                     setError("");
                   }}
-                  className="block mx-auto mt-4 py-2 text-[11px] font-bold uppercase tracking-wider text-white/40 hover:text-[#FDCB01] transition-colors"
+                  className="block mx-auto mt-4 py-2 text-[11px] font-bold uppercase tracking-wider text-white/40 hover:text-yellow-400 transition-colors"
                 >
                   ¿Olvidaste tu contraseña?
                 </button>
@@ -269,10 +269,10 @@ export default function AdvertiserLoginPage() {
             </div>
           ) : (
             <div className="w-[95%] sm:w-full mx-auto bg-[#121212]/90 border border-white/10 rounded-xl p-8 sm:p-10 backdrop-blur-xl shadow-[0_24px_80px_rgba(0,0,0,0.65)] text-center">
-              <div className="w-16 h-16 mx-auto mb-5 rounded-full bg-[#FDCB01]/10 border border-[#FDCB01]/25 grid place-items-center">
+              <div className="w-16 h-16 mx-auto mb-5 rounded-full bg-yellow-400/10 border border-yellow-400/25 grid place-items-center">
                 <AlertCircle
                   aria-hidden="true"
-                  className="w-7 h-7 text-[#FDCB01]"
+                  className="w-7 h-7 text-yellow-400"
                 />
               </div>
               <h2 className="text-xl font-black uppercase tracking-tight text-white mb-2">
@@ -294,7 +294,7 @@ export default function AdvertiserLoginPage() {
                   setView("login");
                   setError("");
                 }}
-                className="w-full min-h-[48px] bg-[#FDCB01] hover:bg-white text-black font-black uppercase tracking-[0.12em] text-sm py-4 rounded-xl transition-all active:scale-[0.98]"
+                className="w-full min-h-[48px] bg-yellow-400 hover:bg-yellow-500 text-black font-black uppercase tracking-[0.12em] text-sm py-4 rounded-xl transition-all active:scale-[0.98]"
               >
                 Volver al portal
               </button>
@@ -304,13 +304,13 @@ export default function AdvertiserLoginPage() {
           {view === "login" && (
             <a
               href="/advertiser/onboarding"
-              className="group mt-6 inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-white/[0.03] border border-white/10 hover:border-[#FDCB01]/40 transition-all"
+              className="group mt-6 inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-white/[0.03] border border-white/10 hover:border-yellow-400/40 transition-all"
             >
-              <TrendingUp className="w-4 h-4 text-[#FDCB01]" />
-              <span className="text-[11px] font-black uppercase tracking-widest text-white group-hover:text-[#FDCB01] transition-colors">
+              <TrendingUp className="w-4 h-4 text-yellow-400" />
+              <span className="text-[11px] font-black uppercase tracking-widest text-white group-hover:text-yellow-400 transition-colors">
                 Aún no tienes cuenta · Simula tu campaña gratis
               </span>
-              <ArrowRight className="w-4 h-4 text-[#FDCB01] transition-transform group-hover:translate-x-0.5" />
+              <ArrowRight className="w-4 h-4 text-yellow-400 transition-transform group-hover:translate-x-0.5" />
             </a>
           )}
         </div>
@@ -324,25 +324,25 @@ export default function AdvertiserLoginPage() {
             <span className="hidden sm:inline">·</span>
             <a
               href="/politica-de-privacidad"
-              className="hover:text-[#FDCB01] transition-colors"
+              className="hover:text-yellow-400 transition-colors"
             >
               Privacidad
             </a>
             <a
               href="/terminos-de-servicio"
-              className="hover:text-[#FDCB01] transition-colors"
+              className="hover:text-yellow-400 transition-colors"
             >
               Términos
             </a>
             <a
               href="/politica-de-cookies"
-              className="hover:text-[#FDCB01] transition-colors"
+              className="hover:text-yellow-400 transition-colors"
             >
               Cookies
             </a>
             <a
               href="/aviso-legal"
-              className="hover:text-[#FDCB01] transition-colors"
+              className="hover:text-yellow-400 transition-colors"
             >
               Aviso Legal
             </a>

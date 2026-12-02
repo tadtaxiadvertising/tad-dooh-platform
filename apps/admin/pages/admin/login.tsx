@@ -228,7 +228,7 @@ export default function AdminLoginPage() {
       </svg>
 
       <main className="relative z-10 flex min-h-screen items-center justify-center px-4">
-        <div className="w-full max-w-md rounded-[24px] bg-black/40 backdrop-blur-xl border border-[#fad400]/40 shadow-[0_0_40px_rgba(250,212,0,0.06)]">
+        <div className="w-full max-w-md rounded-2xl bg-zinc-950/70 backdrop-blur-xl border border-zinc-800 shadow-[0_0_50px_rgba(0,0,0,0.8)]">
           <div className="px-8 py-10">
             <TADLogo variant="dark" className="mx-auto mb-6 h-11" />
 
@@ -249,7 +249,7 @@ export default function AdminLoginPage() {
                 >
                   Correo
                 </label>
-                <div className="flex items-center rounded-lg border border-white/10 bg-white/[0.03] transition-colors focus-within:border-[#eab308] focus-within:shadow-[0_0_0_1px_rgba(234,179,8,0.35)]">
+                <div className="flex items-center rounded-xl border border-zinc-800 bg-zinc-900/90 transition-colors focus-within:border-yellow-400 focus-within:shadow-[0_0_0_1px_rgba(250,204,21,0.1)]">
                   <span className="pl-3 text-gray-500">
                     <Mail className="h-4 w-4" aria-hidden="true" />
                   </span>
@@ -272,7 +272,7 @@ export default function AdminLoginPage() {
                 >
                   Contraseña
                 </label>
-                <div className="flex items-center rounded-lg border border-white/10 bg-white/[0.03] transition-colors focus-within:border-[#eab308] focus-within:shadow-[0_0_0_1px_rgba(234,179,8,0.35)]">
+                <div className="flex items-center rounded-xl border border-zinc-800 bg-zinc-900/90 transition-colors focus-within:border-yellow-400 focus-within:shadow-[0_0_0_1px_rgba(250,204,21,0.1)]">
                   <span className="pl-3 text-gray-500">
                     <Lock className="h-4 w-4" aria-hidden="true" />
                   </span>
@@ -288,7 +288,7 @@ export default function AdminLoginPage() {
                   <button
                     type="button"
                     onClick={() => setShowPassword((s) => !s)}
-                    className="mr-3 text-[#eab308] transition-colors hover:text-[#fad400]"
+                    className="mr-3 text-yellow-400 transition-colors hover:text-yellow-500"
                     aria-label={
                       showPassword ? "Ocultar contraseña" : "Mostrar contraseña"
                     }
@@ -305,7 +305,7 @@ export default function AdminLoginPage() {
               <div className="text-right">
                 <a
                   href="/admin/forgot-password"
-                  className="text-xs font-medium text-white transition-colors hover:text-[#eab308]"
+                  className="text-xs font-medium text-white transition-colors hover:text-yellow-400"
                 >
                   ¿Olvidaste tu contraseña?
                 </a>
@@ -316,7 +316,7 @@ export default function AdminLoginPage() {
               <button
                 type="submit"
                 disabled={submitting}
-                className="flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-[#eab308] to-[#fad400] py-2.5 text-sm font-bold text-black shadow-[0_0_30px_rgba(234,179,8,0.25)] transition-transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-70"
+                className="flex w-full items-center justify-center gap-2 rounded-lg bg-yellow-400 hover:bg-yellow-500 py-3.5 px-4 text-sm font-bold text-black shadow-lg shadow-yellow-400/10 transition-all active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none"
               >
                 <Shield className="h-4 w-4" aria-hidden="true" />
                 {submitting ? "Verificando..." : "Iniciar sesión"}
@@ -351,25 +351,25 @@ export default function AdminLoginPage() {
           <span className="hidden sm:inline">·</span>
           <a
             href="/politica-de-privacidad"
-            className="hover:text-[#eab308] transition-colors"
+            className="hover:text-yellow-400 transition-colors"
           >
             Privacidad
           </a>
           <a
             href="/terminos-de-servicio"
-            className="hover:text-[#eab308] transition-colors"
+            className="hover:text-yellow-400 transition-colors"
           >
             Términos
           </a>
           <a
             href="/politica-de-cookies"
-            className="hover:text-[#eab308] transition-colors"
+            className="hover:text-yellow-400 transition-colors"
           >
             Cookies
           </a>
           <a
             href="/aviso-legal"
-            className="hover:text-[#eab308] transition-colors"
+            className="hover:text-yellow-400 transition-colors"
           >
             Aviso Legal
           </a>

@@ -117,7 +117,7 @@ export default function AdvertiserLoginPage() {
   };
 
   const inputClass =
-    "w-full min-h-[48px] bg-black/60 border border-white/10 rounded-xl pl-11 pr-4 text-sm font-bold text-white placeholder:text-white/25 focus:outline-none focus:border-yellow-400 focus:ring-2 focus:ring-yellow-400/10 transition-colors";
+    "w-full min-h-[48px] bg-zinc-900/90 border border-zinc-800 rounded-xl pl-11 pr-4 text-sm font-bold text-white placeholder:text-zinc-500 focus:outline-none focus:border-yellow-400 focus:ring-2 focus:ring-yellow-400/10 transition-all";
 
   return (
     <div className="relative min-h-screen bg-black overflow-x-hidden font-sans selection:bg-[#FDCB01] selection:text-black">
@@ -149,7 +149,7 @@ export default function AdvertiserLoginPage() {
           </div>
 
           {view === "login" ? (
-            <div className="w-[95%] sm:w-full mx-auto bg-[#121212]/90 border border-white/10 rounded-xl p-6 sm:p-8 backdrop-blur-xl shadow-[0_24px_80px_rgba(0,0,0,0.65)]">
+            <div className="w-[95%] sm:w-full mx-auto bg-zinc-950/70 border border-zinc-800 rounded-2xl p-6 sm:p-8 backdrop-blur-xl shadow-[0_0_50px_rgba(0,0,0,0.8)]">
               <form onSubmit={handleLogin} noValidate>
                 {error && (
                   <div
@@ -268,7 +268,7 @@ export default function AdvertiserLoginPage() {
               </form>
             </div>
           ) : (
-            <div className="w-[95%] sm:w-full mx-auto bg-[#121212]/90 border border-white/10 rounded-xl p-8 sm:p-10 backdrop-blur-xl shadow-[0_24px_80px_rgba(0,0,0,0.65)] text-center">
+            <div className="w-[95%] sm:w-full mx-auto bg-zinc-950/70 border border-zinc-800 rounded-2xl p-8 sm:p-10 backdrop-blur-xl shadow-[0_0_50px_rgba(0,0,0,0.8)] text-center">
               <div className="w-16 h-16 mx-auto mb-5 rounded-full bg-yellow-400/10 border border-yellow-400/25 grid place-items-center">
                 <AlertCircle
                   aria-hidden="true"

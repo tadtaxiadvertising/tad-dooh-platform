@@ -221,7 +221,7 @@ export default function AdvertiserLoginPage() {
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full min-h-[52px] bg-yellow-400 hover:bg-yellow-500 disabled:opacity-60 text-black font-black uppercase tracking-[0.12em] text-sm py-4 rounded-xl transition-all active:scale-[0.98] shadow-lg shadow-yellow-400/10 flex items-center justify-center gap-2.5"
+                  className="w-full bg-yellow-400 hover:bg-yellow-500 text-black font-bold py-3.5 px-4 rounded-xl transition-all shadow-lg shadow-yellow-400/10 active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none text-sm flex items-center justify-center gap-2 mt-2"
                 >
                   {loading ? (
                     <Loader2 className="w-5 h-5 animate-spin" />

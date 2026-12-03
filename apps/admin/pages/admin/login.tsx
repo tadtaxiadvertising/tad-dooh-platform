@@ -316,7 +316,7 @@ export default function AdminLoginPage() {
               <button
                 type="submit"
                 disabled={submitting}
-                className="flex w-full items-center justify-center gap-2 rounded-lg bg-yellow-400 hover:bg-yellow-500 py-3.5 px-4 text-sm font-bold text-black shadow-lg shadow-yellow-400/10 transition-all active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none"
+                className="w-full bg-yellow-400 hover:bg-yellow-500 text-black font-bold py-3.5 px-4 rounded-xl transition-all shadow-lg shadow-yellow-400/10 active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none text-sm flex items-center justify-center gap-2 mt-2"
               >
                 <Shield className="h-4 w-4" aria-hidden="true" />
                 {submitting ? "Verificando..." : "Iniciar sesión"}

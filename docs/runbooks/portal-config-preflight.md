@@ -1,0 +1,9 @@
+HOW TO USE — offline advisory validation only
+
+The initial allowlist reflects the canonical repository Dockerfile defaults, not a live EasyPanel configuration attestation. Verify them independently against the authoritative Supabase project, the actual portal deployment and the API routing configuration before relying on the preflight. If the runtime has a different legitimate internal host or URL, review that change explicitly; do not weaken the exact-match guard.
+
+In a trusted operator environment, supply TAD_PORTAL (driver, advertiser or admin), NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, NEXT_PUBLIC_API_URL and BACKEND_INTERNAL_URL as environment variables. Obtain the SHA-256 fingerprint of the reviewed public key separately from the authoritative Supabase dashboard and supply it as TAD_EXPECTED_PUBLIC_KEY_SHA256. Never generate the expected fingerprint from the untrusted candidate itself. Do not put values in command arguments, chat, committed files or build logs. Do not load a production secret bundle just to run this check. The optional INTERNAL_BACKEND_URL and BACKEND_URL aliases must not contradict the allowed internal target.
+
+Run `node scripts/portal-config-preflight.cjs`. Exit 0 means only offline checks passed. Exit 2 means blocked. Output contains fixed error codes, no input values or fingerprints. The legacy JWT is decoded, not cryptographically verified; the opaque publishable key is checked for format and independently supplied fingerprint, not live validity. No network request, registry write or deployment is performed.
+
+Before production publication, separately verify live target identity, runtime/build equivalence, actual public-key provenance and usability, internal routing, RLS and authentication in staging, registry access, runtime health and rollback. No image publication authorization is produced. Preserve API hold and never promote fixture images.

@@ -28,3 +28,14 @@ test('login submit buttons preserve Driver branding across portals', () => {
     assert.deepEqual(submitClasses(role), driver, role + ': primary button differs from Driver');
   }
 });
+
+test('Driver password visibility toggle has an accessible name and stays in keyboard order', () => {
+  const source = readFileSync(
+    path.join(__dirname, '..', 'apps', 'driver', 'pages', 'driver', 'login.tsx'),
+    'utf8',
+  );
+  const toggle = source.match(/<button\s+type="button"\s+onClick=\{\(\) => setShowPassword\(!showPassword\)\}([\s\S]*?)>/);
+  assert.ok(toggle, 'Driver password visibility toggle must exist');
+  assert.doesNotMatch(toggle[1], /tabIndex=\{-1\}/);
+  assert.match(toggle[1], /aria-label=\{\s*showPassword \? "Ocultar contraseña" : "Mostrar contraseña"\s*\}/);
+});

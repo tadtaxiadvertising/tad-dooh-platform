@@ -20,7 +20,7 @@ function decodeObject(segment) {
 }
 
 function keyKind(key, nowSeconds) {
-  if (typeof key !== 'string' || key.length > 4096) return null;
+  if (typeof key !== 'string' || key.length > 4096 || key.trim() !== key) return null;
   if (/^sb_publishable_[A-Za-z0-9_-]{16,256}$/.test(key)) return 'publishable';
   // Legacy keys are JWTs. Decoding is not signature verification.
   const parts = key.split('.');
@@ -57,7 +57,7 @@ function inspectConfig(env, nowSeconds = Math.floor(Date.now() / 1000)) {
   const kind = keyKind(key, nowSeconds);
   if (!kind) errors.push('PUBLIC_KEY_TYPE_OR_CLAIMS_INVALID');
   const expected = env.TAD_EXPECTED_PUBLIC_KEY_SHA256;
-  if (typeof expected !== 'string' || !/^[0-9a-f]{64}$/.test(expected)) {
+  if (typeof expected !== 'string' || expected.length !== 64 || !/^[0-9a-f]{64}$/.test(expected)) {
     errors.push('INDEPENDENT_KEY_FINGERPRINT_REQUIRED');
   } else if (kind) {
     const actual = createHash('sha256').update(key, 'utf8').digest();

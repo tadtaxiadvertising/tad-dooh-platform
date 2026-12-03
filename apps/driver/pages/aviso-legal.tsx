@@ -20,25 +20,25 @@ export default function AvisoLegal() {
         <LegalList
           items={[
             <>
-              <LegalHighlight>Denominación social:</LegalHighlight>{" "}
-              IBUSINESS, S.R.L.
+              <LegalHighlight>Denominación social:</LegalHighlight> IBUSINESS,
+              S.R.L.
             </>,
             <>
-              <LegalHighlight>Nombre comercial:</LegalHighlight>{" "}
-              TAD Taxi Advertising
+              <LegalHighlight>Nombre comercial:</LegalHighlight> TAD Taxi
+              Advertising
             </>,
             <>
               <LegalHighlight>Forma jurídica:</LegalHighlight> Sociedad de
               Responsabilidad Limitada (S.R.L.)
             </>,
             <>
-              <LegalHighlight>Registro mercantil:</LegalHighlight>{" "}
-              Inscrita en la Cámara de Comercio y Producción de Santiago,
-              República Dominicana.
+              <LegalHighlight>Registro mercantil:</LegalHighlight> Inscrita en
+              la Cámara de Comercio y Producción de Santiago, República
+              Dominicana.
             </>,
             <>
-              <LegalHighlight>Ubicación registral:</LegalHighlight>{" "}
-              Santiago de los Caballeros, República Dominicana.
+              <LegalHighlight>Ubicación registral:</LegalHighlight> Santiago de
+              los Caballeros, República Dominicana.
             </>,
             <>
               <LegalHighlight>Dirección de correo electrónico:</LegalHighlight>{" "}
@@ -56,10 +56,10 @@ export default function AvisoLegal() {
 
       <LegalSection id="actividad" title="2. Actividad y objeto social">
         <p>
-          IBUSINESS, S.R.L., bajo el nombre comercial TAD Taxi Advertising,
-          es una empresa dedicada a operar una red de publicidad digital
-          out-of-home (DOOH) mediante pantallas digitales instaladas en vehículos
-          de transporte público y comercial en República Dominicana.
+          IBUSINESS, S.R.L., bajo el nombre comercial TAD Taxi Advertising, es
+          una empresa dedicada a operar una red de publicidad digital
+          out-of-home (DOOH) mediante pantallas digitales instaladas en
+          vehículos de transporte público y comercial en República Dominicana.
         </p>
         <p>Sus servicios principales incluyen:</p>
         <LegalList
@@ -86,8 +86,8 @@ export default function AvisoLegal() {
         <LegalList
           items={[
             <>
-              <LegalHighlight>Registro Mercantil:</LegalHighlight>{" "}
-              Inscrita en la Cámara de Comercio y Producción de Santiago.
+              <LegalHighlight>Registro Mercantil:</LegalHighlight> Inscrita en
+              la Cámara de Comercio y Producción de Santiago.
             </>,
           ]}
         />
@@ -275,9 +275,9 @@ export default function AvisoLegal() {
           ]}
         />
         <p>
-          Los anunciantes son los únicos responsables del contenido que
-          publican en la red TAD Taxi Advertising, incluyendo su conformidad con
-          las leyes publicitarias aplicables.
+          Los anunciantes son los únicos responsables del contenido que publican
+          en la red TAD Taxi Advertising, incluyendo su conformidad con las
+          leyes publicitarias aplicables.
         </p>
       </LegalSection>
 
@@ -319,8 +319,8 @@ export default function AvisoLegal() {
               <a href="mailto:notificaciones@tad.do">notificaciones@tad.do</a>
             </>,
             <>
-              <LegalHighlight>Ubicación registral:</LegalHighlight>{" "}
-              Santiago de los Caballeros, República Dominicana.
+              <LegalHighlight>Ubicación registral:</LegalHighlight> Santiago de
+              los Caballeros, República Dominicana.
             </>,
             <>
               <LegalHighlight>Horario de atención legal:</LegalHighlight> Lunes

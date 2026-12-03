@@ -35,6 +35,8 @@ jobs:
         run: node --test scripts/login-branding.test.cjs
       - name: Advisory deployment impact regression
         run: node --test scripts/deployment-impact.test.cjs
+      - name: Portal fixture publisher regression
+        run: node --test scripts/portal-fixture-publisher.test.cjs
       - name: Release verification regression logic
         run: node --test scripts/advertiser-release-drift.test.cjs scripts/advertiser-release-gate.test.cjs scripts/advertiser-deployment-check.test.cjs
       - name: Performance measurement regression logic

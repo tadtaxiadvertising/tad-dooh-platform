@@ -1,0 +1,192 @@
+name: Publish TAD portal fixture candidate (GHCR)
+
+# Synthetic configuration only. Never deploy this image to production.
+on:
+  workflow_dispatch:
+    inputs:
+      portal:
+        description: Portal fixture to publish
+        type: choice
+        required: true
+        options:
+          - driver
+          - advertiser
+          - admin
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tad-portal-fixture-publisher
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish isolated portal fixture image
+    if: github.repository == 'tadtaxiadvertising/tad-dooh-platform' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    steps:
+      - name: Checkout exact main SHA without persistent credentials
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Resolve allowlisted portal
+        id: portal
+        env:
+          PORTAL: ${{ inputs.portal }}
+        run: |
+          set -euo pipefail
+          case "$PORTAL" in
+            driver|advertiser|admin) ;;
+            *) echo "::error::Unsupported portal"; exit 1 ;;
+          esac
+          printf 'name=%s\n' "$PORTAL" >> "$GITHUB_OUTPUT"
+      - name: Require same-SHA executed green CI and Docker checks
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const { owner, repo } = context.repo;
+            const sha = context.sha;
+            const current = await github.rest.repos.getBranch({ owner, repo, branch: 'main' });
+            if (current.data.commit.sha !== sha) {
+              throw new Error('REFUSED: main changed; rerun for the new SHA.');
+            }
+
+            // Green post-merge CI is not proof that branch rules were enforced.
+            // Refuse image publication while the public branch endpoint reports
+            // no effective required Summary check (#313). Only `everyone` is
+            // acceptable here: `on` is not a GitHub enum, and `non_admins`
+            // leaves administrative bypass possible. This public endpoint
+            // still cannot verify required reviews or an isolated restore.
+            if (current.data.protected !== true) {
+              throw new Error('REFUSED: main branch protection is not active (#313).');
+            }
+            const enforcedChecks = current.data.protection?.required_status_checks;
+            if (enforcedChecks?.enforcement_level !== 'everyone' ||
+                !Array.isArray(enforcedChecks.checks) ||
+                !enforcedChecks.checks.some(check => check.context === 'Summary' &&
+                  check.app_id === 15368)) {
+              throw new Error('REFUSED: app-pinned Summary is not enforced on main.');
+            }
+
+            const requiredWorkflows = {
+              'CI Quality Gates': {
+                'Format & Lint': ['Format check (prettier)', 'Lint (ESLint)'],
+                'TypeScript Check': ['TypeScript check (all workspaces)'],
+                'Tests': [
+                  'Run API tests',
+                  'Advertiser registration PostgreSQL isolation contract',
+                  'Advertiser onboarding Prisma integration',
+                  'Payment evidence PostgreSQL concurrency and rollback',
+                  'Driver offline queue retry safety (Node 22)',
+                  'Run safe cross-portal integration contracts',
+                ],
+                'Prisma Validation': ['Prisma validate schema', 'Prisma generate clients'],
+                'Security Audit': ['npm audit (high severity only)', 'TruffleHog secret scan'],
+                'Build Docker Image (api)': ['Build Docker image'],
+                'Build Docker Image (admin)': ['Build Docker image'],
+                'Build Docker Image (advertiser)': ['Build Docker image'],
+                'Build Docker Image (driver)': ['Build Docker image'],
+                'Build Docker Image (player)': ['Build Docker image'],
+                'Required landing gates / Landing logic and isolated type check': [
+                  'Login branding regression logic',
+                  'Advisory deployment impact regression',
+                ],
+                'Required landing gates / Public landing browser smoke (local only)': [
+                  'Smoke both production builds with local-only Chromium',
+                ],
+                'Summary': ['Report results'],
+              },
+              'Docker Image CI': {
+                'Build Docker Image (api)': ['Build canonical Docker image'],
+                'Build Docker Image (admin)': ['Build canonical Docker image'],
+                'Build Docker Image (driver)': ['Build canonical Docker image'],
+                'Build Docker Image (player)': ['Build canonical Docker image'],
+              },
+            };
+
+            // Refuse a different workflow merely impersonating a display name.
+            const trustedPaths = {
+              'CI Quality Gates': '.github/workflows/ci.yml',
+              'Docker Image CI': '.github/workflows/docker-image.yml',
+            };
+            const { data } = await github.rest.actions.listWorkflowRunsForRepo({
+              owner, repo, head_sha: sha, event: 'push', per_page: 100,
+            });
+            for (const [name, requiredJobs] of Object.entries(requiredWorkflows)) {
+              const matching = data.workflow_runs
+                .filter(run => run.name === name && run.path === trustedPaths[name] &&
+                  run.head_sha === sha && run.head_branch === 'main' &&
+                  run.event === 'push')
+                .sort((a, b) => new Date(b.updated_at) - new Date(a.updated_at));
+              const latest = matching[0];
+              if (!latest || latest.status !== 'completed' || latest.conclusion !== 'success') {
+                throw new Error('REFUSED: latest ' + name + ' did not pass for this exact main SHA.');
+              }
+
+              const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+                owner, repo, run_id: latest.id, per_page: 100,
+              });
+              for (const [jobName, requiredSteps] of Object.entries(requiredJobs)) {
+                const job = jobs.find(j => j.name === jobName);
+                if (!job || job.conclusion !== 'success' ||
+                    !Number.isInteger(job.runner_id) || job.runner_id <= 0 ||
+                    !Array.isArray(job.steps) || job.steps.length === 0) {
+                  throw new Error('REFUSED: ' + name + ' / ' + jobName +
+                    ' has no executed passing runner job.');
+                }
+                for (const stepName of requiredSteps) {
+                  const step = job.steps.find(s => s.name === stepName);
+                  if (!step || step.status !== 'completed' ||
+                      step.conclusion !== 'success' || !step.started_at) {
+                    throw new Error('REFUSED: ' + name + ' / ' + jobName +
+                      ' did not execute required step ' + stepName);
+                  }
+                }
+              }
+            }
+            core.info('All required executed checks passed for this exact main SHA.');
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Authenticate to GHCR (registry only)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and publish synthetic portal fixture
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile.${{ steps.portal.outputs.name }}
+          push: true
+          tags: ghcr.io/tadtaxiadvertising/tad-dooh-platform-${{ steps.portal.outputs.name }}-fixture:sha-${{ github.sha }}
+          build-args: |
+            NEXT_PUBLIC_SUPABASE_URL=https://fixture.supabase.invalid
+            NEXT_PUBLIC_SUPABASE_ANON_KEY=fixture-anon-key
+            NEXT_PUBLIC_API_URL=http://127.0.0.1:5999
+            BACKEND_INTERNAL_URL=http://127.0.0.1:5999
+          provenance: mode=min
+          sbom: true
+          labels: |
+            org.opencontainers.image.source=https://github.com/tadtaxiadvertising/tad-dooh-platform
+            org.opencontainers.image.revision=${{ github.sha }}
+            com.tad.release-purpose=synthetic-fixture-not-for-production
+      - name: Report immutable fixture digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          SHA: ${{ github.sha }}
+          PORTAL: ${{ steps.portal.outputs.name }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+          printf 'Synthetic fixture only: `ghcr.io/tadtaxiadvertising/tad-dooh-platform-%s-fixture@%s`\n' "$PORTAL" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Commit: `%s`\nNever promote this fixture to production. No deployment was executed.\n' "$SHA" >> "$GITHUB_STEP_SUMMARY"

@@ -4,9 +4,9 @@ export default function AvisoLegal() {
   return (
     <LegalLayout
       title="Aviso Legal"
-      subtitle="Información legal y corporativa de TAD Taxi Advertising S.R.L."
-      lastUpdated="2026-09-05"
-      lastUpdatedDisplay="5 de septiembre de 2026"
+      subtitle="Información legal y corporativa de IBUSINESS, S.R.L., nombre comercial TAD Taxi Advertising"
+      lastUpdated="2026-12-01"
+      lastUpdatedDisplay="1 de diciembre de 2026"
       basePath=""
     >
       <LegalSection id="identificacion" title="1. Identificación del titular">
@@ -20,39 +20,34 @@ export default function AvisoLegal() {
         <LegalList
           items={[
             <>
-              <LegalHighlight>Denominación social:</LegalHighlight> TAD Taxi
-              Advertising S.R.L.
+              <LegalHighlight>Denominación social:</LegalHighlight> IBUSINESS,
+              S.R.L.
             </>,
             <>
-              <LegalHighlight>Nombre comercial:</LegalHighlight> TAD DOOH
-              Platform
+              <LegalHighlight>Nombre comercial:</LegalHighlight> TAD Taxi
+              Advertising
             </>,
             <>
               <LegalHighlight>Forma jurídica:</LegalHighlight> Sociedad de
               Responsabilidad Limitada (S.R.L.)
             </>,
             <>
-              <LegalHighlight>Registro Mercantil (RNC):</LegalHighlight>{" "}
-              [Tu-RNC] — Registrada en la Cámara de Comercio y Producción de
-              Santo Domingo.
+              <LegalHighlight>Registro mercantil:</LegalHighlight> Inscrita en
+              la Cámara de Comercio y Producción de Santiago, República
+              Dominicana.
             </>,
             <>
-              <LegalHighlight>Domicilio social:</LegalHighlight> Av.
-              [Tu-Dirección], Santo Domingo, Distrito Nacional, República
-              Dominicana.
+              <LegalHighlight>Ubicación registral:</LegalHighlight> Santiago de
+              los Caballeros, República Dominicana.
             </>,
             <>
               <LegalHighlight>Dirección de correo electrónico:</LegalHighlight>{" "}
               <a href="mailto:legal@tad.do">legal@tad.do</a>
             </>,
             <>
-              <LegalHighlight>Teléfono de contacto:</LegalHighlight> +1 (809)
-              XXX-XXXX
-            </>,
-            <>
               <LegalHighlight>Sitio web:</LegalHighlight>{" "}
-              <a href="https://proyecto-ia-tad-advertiser.rewvid.easypanel.host">
-                proyecto-ia-tad-advertiser.rewvid.easypanel.host
+              <a href="https://tad.driver.ibusiness.com.do">
+                tad.driver.ibusiness.com.do
               </a>
             </>,
           ]}
@@ -61,10 +56,10 @@ export default function AvisoLegal() {
 
       <LegalSection id="actividad" title="2. Actividad y objeto social">
         <p>
-          TAD Taxi Advertising S.R.L. es una empresa dedicada a la operación de
-          una red de publicidad digital out-of-home (DOOH) mediante pantallas
-          digitales instaladas en vehículos de transporte público y comercial en
-          República Dominicana.
+          IBUSINESS, S.R.L., bajo el nombre comercial TAD Taxi Advertising, es
+          una empresa dedicada a operar una red de publicidad digital
+          out-of-home (DOOH) mediante pantallas digitales instaladas en
+          vehículos de transporte público y comercial en República Dominicana.
         </p>
         <p>Sus servicios principales incluyen:</p>
         <LegalList
@@ -74,7 +69,7 @@ export default function AvisoLegal() {
             "Reclutamiento y gestión de operadores (conductores) de vehículos.",
             "Producción de contenido publicitario (opcional, tercerizado).",
             "Analítica y reportes de impacto publicitario.",
-            "Desarrollo de tecnología publicitaria (plataforma TAD DOOH).",
+            "Desarrollo de tecnología publicitaria (plataforma TAD Taxi Advertising).",
           ]}
         />
         <p>
@@ -86,31 +81,13 @@ export default function AvisoLegal() {
 
       <LegalSection id="registro" title="3. Registro y autorizaciones">
         <p>
-          La empresa cuenta con las siguientes inscripciones y autorizaciones:
+          La sociedad se encuentra inscrita en el siguiente registro mercantil:
         </p>
         <LegalList
           items={[
             <>
-              <LegalHighlight>
-                Registro Nacional de Contribuyentes (RNC):
-              </LegalHighlight>{" "}
-              [Tu-RNC].
-            </>,
-            <>
-              <LegalHighlight>Registro Mercantil:</LegalHighlight>{" "}
-              [Tu-Número-Mercantil] en la Cámara de Comercio y Producción de
-              Santo Domingo.
-            </>,
-            <>
-              <LegalHighlight>Licencia de operación:</LegalHighlight> conforme a
-              las regulaciones municipales y nacionales aplicables.
-            </>,
-            <>
-              <LegalHighlight>
-                Inscripción de publicidad exterior:
-              </LegalHighlight>{" "}
-              ante las autoridades competentes (DIGESETT, ayuntamientos) para la
-              operación de pantallas en vehículos.
+              <LegalHighlight>Registro Mercantil:</LegalHighlight> Inscrita en
+              la Cámara de Comercio y Producción de Santiago.
             </>,
           ]}
         />
@@ -155,7 +132,7 @@ export default function AvisoLegal() {
             </>,
             <>
               <LegalHighlight>
-                Normativa municipal de Santo Domingo
+                Normativa municipal aplicable en los territorios donde opere TAD
               </LegalHighlight>{" "}
               sobre publicidad exterior y señalización.
             </>,
@@ -169,14 +146,14 @@ export default function AvisoLegal() {
       >
         <h3>5.1. Marcas registradas</h3>
         <p>
-          Los siguientes signos distintivos son propiedad de TAD Taxi
-          Advertising S.R.L. y están protegidos por las leyes de propiedad
-          industrial de República Dominicana y tratados internacionales:
+          IBUSINESS, S.R.L. es titular de los siguientes signos distintivos, que
+          están protegidos por las leyes de propiedad industrial de República
+          Dominicana y los tratados internacionales aplicables:
         </p>
         <LegalList
           items={[
             'La marca "TAD" y su logotipo.',
-            'La marca "TAD DOOH" y su logotipo.',
+            'La marca "TAD Taxi Advertising" y su logotipo.',
             'El eslogan "Potencia tu marca".',
             "Cualquier otra marca, nombre comercial o signo distintivo utilizado en la Plataforma.",
           ]}
@@ -196,7 +173,10 @@ export default function AvisoLegal() {
       </LegalSection>
 
       <LegalSection id="publicidad" title="6. Normativa publicitaria">
-        <p>La publicidad difundida a través de la red TAD DOOH cumple con:</p>
+        <p>
+          La publicidad difundida a través de la red TAD Taxi Advertising cumple
+          con:
+        </p>
         <LegalList
           items={[
             <>
@@ -211,12 +191,6 @@ export default function AvisoLegal() {
               <LegalHighlight>Restricciones a publicidad de:</LegalHighlight>{" "}
               tabaco, alcohol, armas de fuego, productos farmacéuticos que
               requieren receta, servicios financieros no regulados, entre otros.
-            </>,
-            <>
-              <LegalHighlight>
-                Normas de la Cámara de Comercio de Santo Domingo
-              </LegalHighlight>{" "}
-              sobre prácticas publicitarias éticas.
             </>,
           ]}
         />
@@ -280,13 +254,6 @@ export default function AvisoLegal() {
             </>,
             <>
               <LegalHighlight>
-                Centro de Mediación y Arbitraje de la Cámara de Comercio de
-                Santo Domingo:
-              </LegalHighlight>{" "}
-              para disputas comerciales.
-            </>,
-            <>
-              <LegalHighlight>
                 Dirección de Protección de Datos Personales (DPD):
               </LegalHighlight>{" "}
               para temas de privacidad.
@@ -309,8 +276,8 @@ export default function AvisoLegal() {
         />
         <p>
           Los anunciantes son los únicos responsables del contenido que publican
-          en la red TAD DOOH, incluyendo su conformidad con las leyes
-          publicitarias aplicables.
+          en la red TAD Taxi Advertising, incluyendo su conformidad con las
+          leyes publicitarias aplicables.
         </p>
       </LegalSection>
 
@@ -352,13 +319,8 @@ export default function AvisoLegal() {
               <a href="mailto:notificaciones@tad.do">notificaciones@tad.do</a>
             </>,
             <>
-              <LegalHighlight>Dirección postal:</LegalHighlight> TAD Taxi
-              Advertising S.R.L., Av. [Tu-Dirección], Santo Domingo, Distrito
-              Nacional, República Dominicana.
-            </>,
-            <>
-              <LegalHighlight>Teléfono:</LegalHighlight> +1 (809) XXX-XXXX,
-              extensión "Departamento Legal".
+              <LegalHighlight>Ubicación registral:</LegalHighlight> Santiago de
+              los Caballeros, República Dominicana.
             </>,
             <>
               <LegalHighlight>Horario de atención legal:</LegalHighlight> Lunes

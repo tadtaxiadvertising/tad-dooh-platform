@@ -1,0 +1,61 @@
+name: Validate published portal fixture runtime
+
+# Read-only registry validation on a disposable runner, not production staging.
+on:
+  workflow_dispatch:
+    inputs:
+      portal:
+        description: Published fixture portal
+        type: choice
+        required: true
+        options:
+          - driver
+          - advertiser
+          - admin
+      source_sha:
+        description: Full source commit SHA reported by publisher
+        type: string
+        required: true
+        default: '724d8f898aa40128e7f328e09b09e8782197d9ac'
+      digest:
+        description: Immutable fixture digest reported by publisher
+        type: string
+        required: true
+        default: 'sha256:f57b3995b0e87a4bc49bb84f7cd9a6f7f81391543ad9aef4e0586a2e739fb349'
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: tad-portal-fixture-runtime
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    if: github.repository == 'tadtaxiadvertising/tad-dooh-platform' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout validation script
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate inputs before registry access
+        env:
+          PORTAL: ${{ inputs.portal }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          DIGEST: ${{ inputs.digest }}
+        run: bash scripts/validate-portal-fixture.sh --check-input
+      - name: Authenticate to GHCR with read-only token
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Pull and smoke test isolated fixture
+        env:
+          PORTAL: ${{ inputs.portal }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          DIGEST: ${{ inputs.digest }}
+        run: bash scripts/validate-portal-fixture.sh --validate

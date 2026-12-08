@@ -334,6 +334,54 @@ async function assertCinematicNext(page, label) {
   assert.equal(await direct.isVisible(), true, label);
 }
 
+// Browser-only geometry: no text, brand, price, identity or analytics payloads.
+function readScrollGeometry() {
+  const selectors = {
+    hero: '.landing-hero',
+    cinematic: '#motion-story',
+    qr: '#interaccion-qr',
+    creative: 'section[aria-labelledby="creative-preview-title"]',
+    journey: '#como-funciona',
+    simulator: '#experiencia',
+    measurement: '#medicion',
+    faq: '#preguntas',
+    final: 'section[aria-labelledby="final-title"]',
+    footer: 'footer',
+  };
+  const rect = selector => {
+    const elements = document.querySelectorAll(selector);
+    if (elements.length !== 1) throw new Error('Expected exactly one scroll landmark: ' + selector);
+    const box = elements[0].getBoundingClientRect();
+    return { top: Math.round(box.top + scrollY), bottom: Math.round(box.bottom + scrollY), height: Math.round(box.height) };
+  };
+  const sections = Object.entries(selectors).map(([name, selector]) => ({ name, ...rect(selector) }));
+  const landmarks = {
+    simulatorStart: rect('#experiencia'),
+    firstControl: rect('#campaign-city'),
+    budget: rect('#budget-total'),
+    resultAction: rect('#campaign-next'),
+  };
+  return {
+    viewport: { width: innerWidth, height: innerHeight },
+    documentHeight: document.documentElement.scrollHeight,
+    reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
+    sections, landmarks,
+  };
+}
+
+async function collectScrollGeometry(page, mode) {
+  const geometry = await page.evaluate(readScrollGeometry);
+  assert.ok(geometry.documentHeight > 0, 'Scroll geometry requires a rendered document');
+  for (const section of geometry.sections) {
+    assert.ok(Number.isFinite(section.top) && section.height > 0,
+      'Scroll geometry requires a rendered landmark: ' + section.name);
+  }
+  const { simulatorStart, firstControl, budget, resultAction } = geometry.landmarks;
+  assert.ok(simulatorStart.top <= firstControl.top && firstControl.top < budget.top
+    && budget.top < resultAction.top, 'Simulator landmarks must follow the existing decision flow');
+  return { mode, ...geometry };
+}
+
 async function assertAdvertiserProductFirst(page, scenario) {
   const hero = page.locator('.landing-hero');
   const geometry = await hero.evaluate(element => {
@@ -442,6 +490,7 @@ async function main() {
   const screenshots = outsideDirectory(process.env.LANDING_SCREENSHOT_DIR, 'LANDING_SCREENSHOT_DIR');
   const browser = await loadChromium().launch({ headless: true });
   const results = [];
+  const scrollGeometry = [];
   const check = async (name, action) => {
     await action();
     results.push({ check: name, result: 'PASS' });
@@ -1134,6 +1183,7 @@ async function main() {
           await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
           await page.screenshot({ path: path.join(screenshots, `landing-v5-${width}-advertiser.png`), fullPage: true });
         }
+        scrollGeometry.push(await collectScrollGeometry(page, 'reduced-motion'));
       }
     });
 
@@ -1307,6 +1357,7 @@ async function main() {
         assert.ok(stickyTop >= 88 && stickyTop <= 92,
           'Pinned narrative must respect the 90px sticky navigation.');
 
+        scrollGeometry.push(await collectScrollGeometry(normalPage, 'animated-desktop'));
         await assertCinematicNext(normalPage, 'Animated desktop narrative');
         await assertNoSideEffects(normal, normalEvidence);
       } finally { await normal.close(); }
@@ -1366,6 +1417,7 @@ async function main() {
             await staticPage.screenshot({
               path: path.join(screenshots, `landing-v5-${width}-advertiser-no-js.png`), fullPage: true });
           }
+          scrollGeometry.push(await collectScrollGeometry(staticPage, 'no-js'));
         }
         await staticPage.evaluate(() => {
           document.documentElement.style.scrollBehavior = 'auto';
@@ -1534,6 +1586,16 @@ async function main() {
     await check('No private, remote or service worker side effects occurred', async () => {
       await assertNoSideEffects(context, evidence);
     });
+    const geometryReport = {
+      schemaVersion: 1, sha: gitSha(), utc: new Date().toISOString(),
+      dirtyWorkingTree: execFileSync('git', ['status', '--porcelain'],
+        { cwd: ROOT, encoding: 'utf8' }).trim().length > 0,
+      units: 'CSS pixels, document coordinates, zoom 100%',
+      cases: scrollGeometry,
+    };
+    assert.equal(scrollGeometry.length, 2 * VIEWPORT_WIDTHS.length + 1);
+    if (screenshots) fs.writeFileSync(path.join(screenshots, 'landing-scroll-geometry.json'),
+      JSON.stringify(geometryReport, null, 2) + '\n');
     process.stdout.write(JSON.stringify({ result: 'PASS', utc: new Date().toISOString(),
       sha: gitSha(), dirtyWorkingTree: execFileSync('git', ['status', '--porcelain'],
         { cwd: ROOT, encoding: 'utf8' }).trim().length > 0,
@@ -1541,6 +1603,7 @@ async function main() {
       developmentHmrAllowed: process.env.LANDING_ALLOW_DEV_HMR === 'true',
       allowedDevelopmentHmrConnections: evidence.devHmr.length,
       checksRun: results,
+      scrollGeometry: geometryReport,
       omitted: ['Authenticated portal sessions and RBAC backend execution', 'Real signup or payment',
         'Production and staging hosts', 'Full WCAG audit and assistive technology',
         'Native browser zoom certification', 'Lighthouse and field Core Web Vitals', 'Player offline licensing'] }, null, 2) + '\n');

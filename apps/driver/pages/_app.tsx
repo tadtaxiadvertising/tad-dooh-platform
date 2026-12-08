@@ -15,7 +15,7 @@ export default function App(props: AppProps) {
     return (
       <>
         <props.Component {...props.pageProps} />
-        <CookieBanner />
+        <CookieBanner settingsPlacement="inline" />
         <ConsentAnalytics />
       </>
     );

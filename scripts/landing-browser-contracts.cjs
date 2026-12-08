@@ -179,5 +179,49 @@ async function assertAmountFeedback(page, { outputSelector, inputSelector, nextV
   await assertOpaque(output, 'Completed amount feedback');
 }
 
-module.exports = { VIEWPORT_WIDTHS, assertOpaque, assertNoHorizontalOverflow, assertCssZoomReflow,
+// Public landings keep a discoverable privacy control in the document flow.
+// The initial consent panel still overlays intentionally until the visitor decides.
+async function assertInlineCookieSettings(page, label) {
+  const settings = page.getByRole('button', { name: 'Configuración de cookies', exact: true });
+  const original = page.viewportSize();
+  try {
+    for (const width of [320, 390, 768, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+      const layout = await settings.evaluate(element => {
+        const rect = element.getBoundingClientRect();
+        const footer = document.querySelector('footer').getBoundingClientRect();
+        return { position: getComputedStyle(element).position, top: rect.top,
+          left: rect.left, right: rect.right, height: rect.height,
+          footerBottom: footer.bottom, viewport: innerWidth, viewportHeight: innerHeight };
+      });
+      assert.equal(layout.position, 'static', label + ': settings must not float over content');
+      assert.ok(layout.top >= layout.footerBottom - 1 && layout.top >= layout.viewportHeight,
+        label + ': settings must follow the footer and not cover the hero');
+      assert.ok(layout.height >= 44 && layout.left >= -1 && layout.right <= layout.viewport + 1,
+        label + ': settings must fit the viewport and retain a usable target');
+      await assertNoHorizontalOverflow(page, label + ' cookie settings ' + width);
+    }
+    await settings.scrollIntoViewIfNeeded();
+    await settings.focus();
+    await settings.press('Enter');
+    await page.getByRole('button', { name: 'Guardar selección', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Cerrar sin guardar', exact: true }).click();
+    await page.getByRole('button', { name: 'Guardar selección', exact: true }).waitFor({ state: 'hidden' });
+    assert.equal(await settings.evaluate(element => document.activeElement === element), true,
+      label + ': closing settings must restore focus');
+    await settings.press('Enter');
+    await page.getByRole('button', { name: 'Rechazar opcionales', exact: true }).click();
+    await page.getByRole('button', { name: 'Rechazar opcionales', exact: true }).waitFor({ state: 'hidden' });
+    assert.equal(await settings.evaluate(element => document.activeElement === element), true,
+      label + ': saving settings must restore focus');
+    assert.equal(await page.getByRole('button', { name: 'Cerrar', exact: true }).count(), 0,
+      label + ': a successful choice must not produce a persistent floating notice');
+  } finally {
+    if (original) await page.setViewportSize(original);
+    await page.evaluate(() => { document.activeElement?.blur(); window.scrollTo({ top: 0, behavior: 'instant' }); });
+  }
+}
+
+module.exports = { assertInlineCookieSettings, VIEWPORT_WIDTHS, assertOpaque, assertNoHorizontalOverflow, assertCssZoomReflow,
   monetaryAmount, setRangeWithKeyboard, installAmountFeedbackProbe, assertAmountFeedback };

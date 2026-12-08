@@ -64,8 +64,43 @@ function interpolateScrollProgress(
   return values[values.length - 1];
 }
 
+/** A local, lazy photo is a progressive enhancement to the existing art. */
+function ExteriorPhoto() {
+  const imageRef = useRef<HTMLImageElement>(null);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    const image = imageRef.current;
+    if (image?.complete && image.naturalWidth > 0) setReady(true);
+  }, []);
+
+  return (
+    <picture
+      className={styles.exteriorPhoto}
+      data-exterior-ready={ready ? "true" : undefined}
+      aria-hidden="true"
+    >
+      <source
+        media="(max-width: 900px)"
+        srcSet="/tad-taxi-exterior-mobile-v1.webp"
+      />
+      <img
+        ref={imageRef}
+        src="/tad-taxi-exterior-desktop-v1.webp"
+        width={1200}
+        height={675}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        onLoad={(event) => setReady(event.currentTarget.naturalWidth > 0)}
+        onError={() => setReady(false)}
+      />
+    </picture>
+  );
+}
+
 /**
- * Scrubbed narrative built from CSS-only local art. This component never
+ * Scrubbed narrative built from local art and an optional photo. This component never
  * contacts the player, telemetry API or advertiser storage.
  * Without JavaScript, on mobile, and with reduced motion, the three chapters
  * remain readable as static editorial cards.
@@ -89,10 +124,10 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
     ),
   );
   const taxiX = useTransform(() =>
-    interpolateScrollProgress(scrollYProgress.get(), [0, 0.34], [0, 110]),
+    interpolateScrollProgress(scrollYProgress.get(), [0, 0.34], [0, 8]),
   );
   const taxiScale = useTransform(() =>
-    interpolateScrollProgress(scrollYProgress.get(), [0, 0.36], [1, 1.14]),
+    interpolateScrollProgress(scrollYProgress.get(), [0, 0.36], [1, 1.045]),
   );
   const tabletOpacity = useTransform(() =>
     interpolateScrollProgress(
@@ -219,6 +254,7 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
               <span className={styles.streetLabel}>
                 PUBLICIDAD EN MOVIMIENTO
               </span>
+              <ExteriorPhoto />
             </motion.div>
             <motion.div
               data-tad-stage="tablet"
@@ -292,7 +328,14 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
               {chapter.number} · {chapter.eyebrow}
             </span>
             <div className={styles.staticPicture} data-static-art={index}>
-              <StoryChapterArt chapter={index} />
+              <div
+                className={
+                  index === 0 ? styles.staticExterior : styles.staticArtFrame
+                }
+              >
+                <StoryChapterArt chapter={index} />
+                {index === 0 && <ExteriorPhoto />}
+              </div>
               <span>
                 {index === 0
                   ? "TAD · PUBLICIDAD EN MOVIMIENTO"

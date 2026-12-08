@@ -131,3 +131,20 @@ test("white editorial text tones meet WCAG AA contrast", () => {
   assert.match(storyCss, /\.sticky \{ top: 90px; height: calc\(100svh - 90px\); min-height: 0; \}/);
   assert.match(storyCss, /\.section \{ scroll-margin-top: 90px; \}/);
 });
+
+test("exterior photography keeps local lazy assets and original art fallback", () => {
+  const middleware = read("apps/advertiser/middleware.ts");
+  for (const name of ["tad-taxi-exterior-desktop-v1.webp", "tad-taxi-exterior-mobile-v1.webp"]) {
+    const bytes = fs.readFileSync(path.join(root, "apps/advertiser/public", name));
+    assert.ok(bytes.length <= 150 * 1024, name + " exceeds supporting art budget");
+    assert.equal(bytes.toString("ascii", 0, 4), "RIFF");
+    assert.equal(bytes.toString("ascii", 8, 12), "WEBP");
+    assert.ok(story.includes("/" + name));
+    assert.ok(middleware.includes('"/' + name + '"'));
+  }
+  assert.match(story, /loading="lazy"/);
+  assert.match(story, /onError=\{\(\) => setReady\(false\)\}/);
+  assert.match(story, /<StoryChapterArt chapter=\{index\} \/>/);
+  assert.match(storyCss, /\.exteriorPhoto\[data-exterior-ready="true"\] \{ visibility: visible; \}/);
+  assert.match(storyCss, /object-fit: contain/);
+});

@@ -629,11 +629,16 @@
   position: sticky;
   top: 0;
   z-index: 80;
-  height: 90px;
+  height: auto;
   background: #ffffffed;
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border-color: #e5e4df;
+}
+/* Wrapped header rows must remain in flow. On compact/short viewports, an
+   expanded sticky header could consume the entire screen at 200% zoom. */
+@media (max-width: 1050px), (max-height: 500px) {
+  .landing :global(.landing-header) { position: relative; }
 }
 /* The V6 white canvas needs dark keyboard focus; the closing panel is dark. */
 .landing :global(.landing-skip:focus-visible),
@@ -759,7 +764,7 @@
   to { transform: translate3d(0, 0, 0); }
 }
 @media (max-width: 760px) {
-  .landing :global(.landing-header) { height: 78px; }
+  .landing :global(.landing-header) { height: auto; }
   .landing :global(.landing-hero) { min-height: auto; padding-block: 32px 48px; }
   .landing :global(h1) { font-size: clamp(40px, 9.2vw, 64px); letter-spacing: -.062em; }
   .landing :global(.landing-hero-cities) { margin-top: 20px; }

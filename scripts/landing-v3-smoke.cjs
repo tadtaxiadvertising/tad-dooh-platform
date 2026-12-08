@@ -123,16 +123,16 @@ function recordErrors(page, evidence) {
 
 async function assertAdvertiserHeaderFlow(page, scenario) {
   const header = page.locator('.landing-header');
-  await header.evaluate(element => {
-    const disclosure = element.querySelector('.landing-mobile-menu');
-    if (disclosure?.open) disclosure.open = false;
-    window.scrollTo(0, 0);
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    window.scrollTo({ top: 0, behavior: 'instant' });
   });
   const geometry = await header.evaluate(element => {
     const box = element.getBoundingClientRect();
     const eyebrow = document.querySelector('.landing-hero-copy > .landing-eyebrow');
     const visibleChildren = Array.from(element.children)
-      .filter(child => getComputedStyle(child).display !== 'none')
+      .filter(child => getComputedStyle(child).display !== 'none'
+        && child.getBoundingClientRect().height > 0)
       .map(child => {
         const rect = child.getBoundingClientRect();
         return { name: child.className, top: rect.top, bottom: rect.bottom };
@@ -144,7 +144,7 @@ async function assertAdvertiserHeaderFlow(page, scenario) {
       compact: matchMedia('(max-width: 1050px), (max-height: 500px)').matches,
     };
   });
-  assert.ok(geometry.children.length >= 3, scenario + ': brand, navigation and login must remain visible.');
+  assert.equal(geometry.children.length, 3, scenario + ': brand, navigation and login must remain visible.');
   for (const child of geometry.children) {
     assert.ok(child.top >= geometry.top - 1 && child.bottom <= geometry.bottom + 1,
       scenario + ': header child ' + child.name + ' extends outside its header: ' + JSON.stringify(geometry));
@@ -749,6 +749,9 @@ async function main() {
       await summary.focus();
       await summary.press('Enter');
       assert.equal(await menu.evaluate(element => element.open), true);
+      await assertAdvertiserHeaderFlow(page, 'Advertiser mobile menu open');
+      assert.equal(await menu.evaluate(element => element.open), true,
+        'Header geometry check must preserve the open native disclosure.');
       const qrTarget = menu.locator('a[href="#interaccion-qr"]');
       assert.ok(await qrTarget.count(), 'Mobile navigation must expose the passenger QR section.');
       const qrHeight = await qrTarget.evaluate(element => element.getBoundingClientRect().height);

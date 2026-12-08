@@ -164,3 +164,52 @@
   background: #141819;
 }
 @media (max-width: 900px) { .staticExterior { aspect-ratio: 4 / 3; } }
+
+/* V3 geometry matches the hero's measured active screen. The whole plate
+   moves with the chapter, never the photograph and creative separately. */
+.storyCabin {
+  position: absolute; inset: 0; z-index: 3; display: grid; place-items: center;
+  box-sizing: border-box; container-type: size; visibility: hidden;
+  pointer-events: none; background: #f1f0eb;
+}
+.tabletScene > .storyCabin { padding: 48px 30px 56px; }
+.storyCabinPlate {
+  position: relative; width: min(100%, 150cqh); aspect-ratio: 3 / 2;
+  container-type: inline-size; overflow: hidden; background: #141819;
+  border-radius: 12px;
+}
+.storyCabinPlate img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.storyCabinAd {
+  position: absolute; left: 44.53665284%; top: 17.21991701%;
+  width: 29.66804979%; height: 27.07468880%; box-sizing: border-box;
+  display: flex; flex-direction: column; justify-content: center; align-items: flex-start;
+  gap: .6cqi; padding: 1cqi; background: #ffd400; color: #171717;
+  overflow: hidden; text-align: left; border-radius: 2px;
+}
+.storyCabinAd span { font-size: clamp(6px, 1.15cqi, 10px); line-height: 1.1; letter-spacing: 0; font-weight: 700; }
+.storyCabinAd strong {
+  display: block; max-width: 100%; font-size: clamp(7px, 1.65cqi, 17px);
+  font-weight: 850; line-height: 1.08; letter-spacing: 0; overflow-wrap: anywhere;
+}
+.tabletScene > .deviceCaption { z-index: 4; }
+.staticCabin {
+  position: relative; width: 100%; aspect-ratio: 3 / 2;
+  display: grid; align-items: center; overflow: hidden; background: #141819;
+}
+.staticCabin > .storyCabin { background: #141819; }
+@media (width > 960px) {
+  .storyCabin[data-story-cabin-ready="desktop"] { visibility: visible; }
+}
+@media (max-width: 960px) {
+  .staticCabin { aspect-ratio: 1; }
+  .storyCabinPlate { width: min(100%, 100cqh); aspect-ratio: 1; }
+  .storyCabin[data-story-cabin-ready="mobile"] { visibility: visible; }
+  .storyCabinAd { left: 20.44444444%; top: 18.44444444%; width: 47.66666667%; height: 29%; }
+  .storyCabinAd strong { font-size: clamp(8px, 2.5cqi, 24px); }
+  .storyCabinAd span { font-size: clamp(6px, 1.6cqi, 12px); }
+}
+/* Give short names a clear visual hierarchy without truncating long names. */
+.storyCabinAd:not([data-long-brand]) strong { font-size: clamp(9px, 3.5cqi, 26px); }
+@media (max-width: 960px) {
+  .storyCabinAd:not([data-long-brand]) strong { font-size: clamp(10px, 4.5cqi, 30px); }
+}

@@ -210,6 +210,36 @@ async function assertExteriorPhoto(scope, label, mobile) {
   assert.deepEqual([info.width, info.height], mobile ? [960, 720] : [1200, 675], label);
 }
 
+async function assertStoryCabin(scope, label, mobile, brand) {
+  const plate = scope.locator('[data-story-cabin-plate]');
+  assert.equal(await plate.count(), 1, label);
+  await plate.locator('img').evaluate(img => img.decode());
+  await plate.locator('img').waitFor({ state: 'visible' });
+  const info = await plate.evaluate(element => {
+    const photo = element.querySelector('img');
+    const ad = element.querySelector('[data-story-cabin-ad]');
+    const layer = element.parentElement;
+    const frame = element.getBoundingClientRect();
+    const box = ad.getBoundingClientRect();
+    return {
+      source: photo.currentSrc, ready: layer.dataset.storyCabinReady,
+      actual: [(box.left-frame.left)/frame.width, (box.top-frame.top)/frame.height,
+        box.width/frame.width, box.height/frame.height],
+      ratio: frame.width/frame.height,
+      fits: ad.scrollHeight <= ad.clientHeight + 1 && ad.scrollWidth <= ad.clientWidth + 1,
+      brand: ad.querySelector('strong').textContent,
+    };
+  });
+  assert.equal(info.ready, mobile ? 'mobile' : 'desktop', label);
+  assert.ok(info.source.endsWith(mobile ? '/tad-cabin-mobile-v3.webp' : '/tad-cabin-desktop-v3.webp'), label);
+  assert.ok(Math.abs(info.ratio - (mobile ? 1 : 1.5)) < .01, label);
+  const expected = mobile ? [.2044444444,.1844444444,.4766666667,.29]
+    : [.4453665284,.1721991701,.2966804979,.270746888];
+  for (let i=0;i<4;i++) assert.ok(Math.abs(info.actual[i]-expected[i]) < .005, label);
+  assert.ok(info.fits, label + ': creative fits the V3 screen');
+  assert.equal(info.brand, brand, label + ': same local brand');
+}
+
 async function assertAdvertiserProductFirst(page, scenario) {
   const hero = page.locator('.landing-hero');
   const geometry = await hero.evaluate(element => {
@@ -425,6 +455,25 @@ async function main() {
         }
       } finally {
         if (original) await page.setViewportSize(original);
+        await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+      }
+    });
+
+    await check('Static story cabin retains V3 geometry and local brand across renditions', async () => {
+      const original = page.viewportSize();
+      const brand = page.locator('#hero-brand-name');
+      try {
+        await brand.fill('W'.repeat(24));
+        for (const width of [390, 960, 961, 1440]) {
+          await page.setViewportSize({ width, height: 844 });
+          const scene = page.locator('#motion-story [data-static-art="1"]');
+          await scene.scrollIntoViewIfNeeded();
+          await assertStoryCabin(scene, 'Static cabin ' + width, width <= 960, 'W'.repeat(24));
+          await assertNoHorizontalOverflow(page, 'Static cabin ' + width);
+        }
+      } finally {
+        if (original) await page.setViewportSize(original);
+        await brand.fill('');
         await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
       }
     });
@@ -1066,7 +1115,7 @@ async function main() {
           return normalPage.locator('[data-tad-stage="' + stage + '"]').evaluate(
             element => Number.parseFloat(getComputedStyle(element).opacity));
         };
-        for (const [fraction, dominant] of [[0.07, 'taxi'], [0.52, 'tablet'], [0.92, 'report'], [0.07, 'taxi']]) {
+        for (const [fraction, dominant] of [[0.07, 'taxi'], [0.52, 'tablet'], [0.92, 'report'], [0.52, 'tablet'], [0.07, 'taxi']]) {
           const opacity = await motionOpacityAt(fraction, dominant);
           assert.ok(opacity >= 0.7, dominant + ' should be the visible stage at progress ' + fraction + ': ' + opacity);
           if (dominant === 'taxi') {
@@ -1074,6 +1123,9 @@ async function main() {
             await exterior.locator('img').evaluate(img => img.decode());
             await exterior.locator('img').waitFor({ state: 'visible' });
             assert.equal(await exterior.getAttribute('data-exterior-ready'), 'true');
+          } else if (dominant === 'tablet') {
+            await assertStoryCabin(normalPage.locator('[data-tad-stage="tablet"]'),
+              'Animated cabin ' + fraction, false, 'TU MARCA');
           }
         }
         const stickyTop = await normalPage.locator('#motion-story > div:first-child')
@@ -1112,6 +1164,9 @@ async function main() {
           const exterior = chapters.locator('[data-static-art="0"] picture');
           assert.equal(await exterior.getAttribute('data-exterior-ready'), null);
           assert.equal(await exterior.evaluate(el => getComputedStyle(el).visibility), 'hidden');
+          const cabin = chapters.locator('[data-static-art="1"] [data-story-cabin-plate]');
+          assert.equal(await cabin.count(), 1);
+          assert.equal(await cabin.evaluate(el => getComputedStyle(el).visibility), 'hidden');
           const art = chapters.locator('[data-static-art] svg');
           assert.equal(await art.count(), 3, 'Each static chapter must retain its editorial illustration');
           for (const illustration of await art.all()) {

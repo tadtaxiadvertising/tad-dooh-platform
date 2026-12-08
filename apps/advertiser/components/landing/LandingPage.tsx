@@ -768,7 +768,7 @@ export default function LandingPage() {
         </nav>
         <small>© {new Date().getFullYear()} TAD</small>
       </footer>
-      <CookieBanner />
+      <CookieBanner settingsPlacement="inline" />
       <LandingAnalytics />
     </div>
   );

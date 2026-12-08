@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { VIEWPORT_WIDTHS, assertOpaque, assertNoHorizontalOverflow,
+const { assertInlineCookieSettings, VIEWPORT_WIDTHS, assertOpaque, assertNoHorizontalOverflow,
   assertCssZoomReflow, setRangeWithKeyboard, installAmountFeedbackProbe, assertAmountFeedback } = require('./landing-browser-contracts.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -277,6 +277,13 @@ async function main() {
       assert.match(await policy.evaluate(element => getComputedStyle(element).textDecorationLine),
         /underline/, 'The cookie policy link must remain distinguishable without relying on color.');
       await rejectCookies(page);
+      assert.equal(await page.locator('main').evaluate(element => document.activeElement === element), true,
+        'First cookie decision must return focus to content without jumping to footer.');
+      assert.ok(await page.evaluate(() => scrollY < innerHeight), 'Initial decision must not jump to footer.');
+    });
+
+    await check('Public advertiser cookie settings stay in flow and remain keyboard accessible', async () => {
+      await assertInlineCookieSettings(page, 'Advertiser');
     });
 
     await check('Keyboard focus contrasts with white editorial surfaces and dark closing panel', async () => {

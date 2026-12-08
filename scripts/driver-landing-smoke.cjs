@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { VIEWPORT_WIDTHS, assertOpaque, assertNoHorizontalOverflow,
+const { assertInlineCookieSettings, VIEWPORT_WIDTHS, assertOpaque, assertNoHorizontalOverflow,
   assertCssZoomReflow, monetaryAmount, setRangeWithKeyboard, installAmountFeedbackProbe,
   assertAmountFeedback } = require('./landing-browser-contracts.cjs');
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
@@ -291,6 +291,13 @@ async function main() {
       await reject.waitFor({ state: 'hidden' });
       const close = page.getByRole('button', { name: 'Cerrar', exact: true });
       if (await close.isVisible()) await close.click();
+      assert.equal(await page.locator('main').evaluate(element => document.activeElement === element), true,
+        'First cookie decision must return focus to content without jumping to footer.');
+      assert.ok(await page.evaluate(() => scrollY < innerHeight), 'Initial decision must not jump to footer.');
+    });
+
+    await check('Public driver cookie settings stay in flow and remain keyboard accessible', async () => {
+      await assertInlineCookieSettings(page, 'Driver');
     });
 
     await check('Approved taxi image loads publicly, decodes and preserves its complete photograph', async () => {

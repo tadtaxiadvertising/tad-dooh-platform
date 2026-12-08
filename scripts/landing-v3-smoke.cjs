@@ -322,6 +322,31 @@ async function main() {
       await assertInlineCookieSettings(page, 'Advertiser');
     });
 
+    await check('Public shell uses readable TAD palette and preserves action contrast', async () => {
+      const ink = 'rgb(23, 23, 23)';
+      const yellow = 'rgb(255, 212, 0)';
+      for (const selector of ['#hero-title > span', '.landing-hero-steps li > span', '#budget-total']) {
+        assert.equal(await page.locator(selector).first().evaluate(el => getComputedStyle(el).color), ink, selector);
+      }
+      const selected = page.locator('.landing-hero-cities button[aria-pressed="true"]');
+      assert.deepEqual(await selected.evaluate(el => {
+        const style = getComputedStyle(el);
+        return [style.color, style.backgroundColor, style.borderTopColor];
+      }), [ink, yellow, ink]);
+      const login = page.locator('header a.landing-access');
+      await login.hover();
+      assert.deepEqual(await login.evaluate(el => {
+        const style = getComputedStyle(el);
+        return [style.color, style.backgroundColor];
+      }), [ink, yellow], 'Login hover must not show yellow text on yellow.');
+      await page.mouse.move(0, 0);
+      assert.equal(await page.locator('#motion-story-title-static em').evaluate(el => getComputedStyle(el).color), ink);
+      for (const label of await page.locator('#motion-story article > span').all()) {
+        assert.equal(await label.evaluate(el => getComputedStyle(el).color), 'rgb(82, 82, 82)');
+      }
+      assert.equal(await page.locator('.landing-final').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(20, 20, 20)');
+    });
+
     await check('Keyboard focus contrasts with white editorial surfaces and dark closing panel', async () => {
       // Establish keyboard modality without activating a link or submitting data.
       await page.keyboard.press('Tab');
@@ -331,7 +356,7 @@ async function main() {
         ['.landing-hero-actions a.landing-button-primary', 'rgb(23, 23, 23)'],
         ['#preguntas summary', 'rgb(23, 23, 23)'],
         ['footer a.landing-brand', 'rgb(23, 23, 23)'],
-        ['.landing-final a.landing-button-primary', 'rgb(253, 203, 1)'],
+        ['.landing-final a.landing-button-primary', 'rgb(255, 212, 0)'],
       ]) {
         const control = page.locator(selector).first();
         await control.focus();

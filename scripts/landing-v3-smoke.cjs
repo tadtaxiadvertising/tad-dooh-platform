@@ -240,6 +240,43 @@ async function assertStoryCabin(scope, label, mobile, brand) {
   assert.equal(info.brand, brand, label + ': same local brand');
 }
 
+async function assertQrEditorial(page, width, brand, action) {
+  const plate = page.locator('#interaccion-qr [data-qr-photo-plate]');
+  const layer = plate.locator('[data-qr-photo-ad]').locator('..');
+  await plate.scrollIntoViewIfNeeded();
+  await layer.locator('img').evaluateAll(images => Promise.all(images.map(img => img.decode())));
+  await layer.waitFor({ state: 'visible' });
+  const info = await plate.evaluate(element => {
+    const ad = element.querySelector('[data-qr-photo-ad]');
+    const phone = element.querySelector('[data-qr-photo-phone]');
+    const layer = ad.parentElement;
+    const photo = layer.querySelector('picture img');
+    const rect = element.getBoundingClientRect();
+    const a = ad.getBoundingClientRect();
+    const p = phone.getBoundingClientRect();
+    return {
+      rendition: layer.dataset.qrPhotoReady, handReady: layer.dataset.qrHandReady,
+      source: photo.currentSrc, ratio: rect.width / rect.height,
+      coordinates: [(a.left-rect.left)/rect.width, (a.top-rect.top)/rect.height,
+        a.width/rect.width, a.height/rect.height],
+      overlap: a.left<p.right && a.right>p.left && a.top<p.bottom && a.bottom>p.top,
+      fits: ad.scrollWidth<=ad.clientWidth+1 && ad.scrollHeight<=ad.clientHeight+1,
+      brand: ad.querySelector('strong').textContent, action: ad.querySelector('small:last-child').textContent,
+    };
+  });
+  const mobile = width <= 960;
+  const expected = mobile ? [.2044444444,.1844444444,.4766666667,.29]
+    : [.4453665284,.1721991701,.2966804979,.270746888];
+  assert.equal(info.rendition, mobile ? 'mobile' : 'desktop');
+  assert.equal(info.handReady, 'true');
+  assert.ok(info.source.endsWith(mobile ? '/tad-cabin-mobile-v3.webp' : '/tad-cabin-desktop-v3.webp'));
+  assert.ok(Math.abs(info.ratio-(mobile?1:1.5))<.01);
+  for (let i=0;i<4;i++) assert.ok(Math.abs(info.coordinates[i]-expected[i])<.005);
+  assert.ok(info.fits && !info.overlap, 'QR editorial ad and phone geometry: ' + JSON.stringify(info));
+  assert.equal(info.brand, brand);
+  assert.equal(info.action, action);
+}
+
 async function assertAdvertiserProductFirst(page, scenario) {
   const hero = page.locator('.landing-hero');
   const geometry = await hero.evaluate(element => {
@@ -636,6 +673,11 @@ async function main() {
         return image && image.complete && image.naturalWidth > 0;
       });
 
+      const handResponse = await page.request.get(new URL('/tad-phone-hand-v1.webp', base).href, { maxRedirects: 0 });
+      assert.equal(handResponse.status(), 200);
+      assert.equal((handResponse.headers()['content-type'] || '').split(';')[0].trim(), 'image/webp');
+      await assertQrEditorial(page, page.viewportSize().width, 'TU RESTAURANTE', 'VER EL MENÚ');
+
       // Measure rendered text against its actual solid background, not token names.
       const contrast = await story.evaluate(section => {
         const luminance = color => {
@@ -673,6 +715,7 @@ async function main() {
       const destination = story.locator('#qr-demo-destination');
       const scan = story.getByRole('button', { name: 'Simular escaneo del QR', exact: true });
       assert.equal(await visual.getAttribute('data-scanned'), 'false');
+      await assertQrEditorial(page, page.viewportSize().width, 'Café TAD', 'VER PRODUCTOS');
       assert.match(await destination.innerText(), /Tu oferta, a un escaneo/);
       assert.ok((await scan.boundingBox()).height >= 44);
       const originalViewport = page.viewportSize();
@@ -680,6 +723,7 @@ async function main() {
       try {
         for (const width of [320, 390, 800]) {
           await page.setViewportSize({ width, height: 844 });
+          await assertQrEditorial(page, width, 'Café TAD', 'VER PRODUCTOS');
           const action = await scan.boundingBox();
           const offer = await destination.boundingBox();
           assert.ok(action && offer, 'QR action and offer must be rendered');
@@ -721,6 +765,8 @@ async function main() {
         await scan.click();
         assert.match(await destination.innerText(), copy);
       }
+      await brand.fill('W'.repeat(24));
+      await assertQrEditorial(page, page.viewportSize().width, 'W'.repeat(24), 'VER SERVICIOS');
       assert.equal(await story.locator('a[href^="http"]').count(), 0,
         'The QR demo must not redirect to a fabricated advertiser URL.');
       assert.match(await story.innerText(), /no son escaneables/i);
@@ -1164,6 +1210,9 @@ async function main() {
           const exterior = chapters.locator('[data-static-art="0"] picture');
           assert.equal(await exterior.getAttribute('data-exterior-ready'), null);
           assert.equal(await exterior.evaluate(el => getComputedStyle(el).visibility), 'hidden');
+          const qrPlate = staticPage.locator('#interaccion-qr [data-qr-photo-plate]');
+          assert.equal(await qrPlate.locator('img[src="/qr-passenger-journey.svg"]').count(), 1);
+          assert.equal(await qrPlate.locator('[data-qr-photo-ad]').evaluate(el => getComputedStyle(el).visibility), 'hidden');
           const cabin = chapters.locator('[data-static-art="1"] [data-story-cabin-plate]');
           assert.equal(await cabin.count(), 1);
           assert.equal(await cabin.evaluate(el => getComputedStyle(el).visibility), 'hidden');

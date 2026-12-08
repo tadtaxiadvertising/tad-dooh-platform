@@ -21,6 +21,7 @@ const PUBLIC_PATHS = new Set([
   "/tad-cabin-mobile-v3.webp",
   "/tad-taxi-exterior-desktop-v1.webp",
   "/tad-taxi-exterior-mobile-v1.webp",
+  "/tad-phone-hand-v1.webp",
   "/robots.txt",
   "/sitemap.xml",
 ]);

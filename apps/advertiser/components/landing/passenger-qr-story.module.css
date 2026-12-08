@@ -408,3 +408,45 @@
 /* Longer sector copy may scroll inside the mock phone rather than clipping. */
 .destination { overflow-y: auto; }
 .destination strong, .destination p, .destination small, .offerLabel { flex-shrink: 0; }
+
+/* The existing SVG remains the fallback until both photo layers are ready. */
+.editorialPlate {
+  position: relative; aspect-ratio: 3 / 2; overflow: hidden;
+  isolation: isolate; border-radius: 18px; background: #171717;
+  container-type: inline-size;
+}
+.editorialPlate > img, .editorialPhoto picture, .editorialPhoto picture img {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  display: block; object-fit: contain; aspect-ratio: auto;
+  border: 0; border-radius: 0;
+}
+.editorialPhoto { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
+.editorialAd {
+  position: absolute; left: 44.53665284%; top: 17.21991701%;
+  width: 29.66804979%; height: 27.07468880%;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center; gap: 1cqi; padding: 1.2cqi; box-sizing: border-box;
+  overflow: hidden; background: #ffd400; color: #171717; line-height: 1.1;
+}
+.editorialAd small { display: block; font-size: clamp(6px, 1.15cqi, 11px); font-weight: 800; overflow-wrap: anywhere; }
+.editorialAd strong { display: block; font-size: clamp(7px, 1.65cqi, 18px); font-weight: 850; overflow-wrap: anywhere; margin: .7cqi 0; }
+.editorialAd > svg { width: 4.8cqi; height: 4.8cqi; }
+.editorialHand { position: absolute; left: 69%; top: 37%; width: 34%; aspect-ratio: 440 / 570; }
+.editorialHand img {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain;
+  aspect-ratio: auto; background: transparent; border: 0; border-radius: 0;
+}
+.editorialPhone { position: absolute; left: 19%; top: 10%; width: 38%; height: 55%; display: grid; place-items: center; color: #ffd400; }
+.editorialPhone svg { width: 55%; height: auto; aspect-ratio: 1; }
+@media (width > 960px) {
+  .editorialPhoto[data-qr-photo-ready="desktop"][data-qr-hand-ready="true"] { visibility: visible; }
+}
+@media (max-width: 960px) {
+  .editorialPlate { aspect-ratio: 1; }
+  .editorialPhoto[data-qr-photo-ready="mobile"][data-qr-hand-ready="true"] { visibility: visible; }
+  .editorialAd { left: 20.44444444%; top: 18.44444444%; width: 47.66666667%; height: 29%; padding: 1.6cqi; }
+  .editorialAd strong { font-size: clamp(9px, 2.5cqi, 25px); }
+  .editorialAd small { font-size: clamp(6px, 1.6cqi, 12px); }
+  .editorialAd > svg { width: 8cqi; height: 8cqi; }
+  .editorialHand { left: 62%; top: 49%; width: 40%; }
+}

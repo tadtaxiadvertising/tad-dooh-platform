@@ -1,0 +1,13 @@
+# ADV-V03 — Advertiser product-first responsive hero
+
+Date: 2026-12-07. Base main 1469b9a79c6ad4bccb56ccba199649f6f0560a9c. PR #697 palette merged with green CI (47966145169); main post-merge CI still running at preparation. Related CRO register #689 / VIS-ADV-03.
+
+## Evidence and decision
+
+At <=760px the hero is a single column. The previous DOM places city choices and three campaign steps inside the copy before the product scene. The scene is already a named role=img with the accurate headrest description; no new image or product claims needed. Move the existing scene ahead of optional controls, keep headline, lead, all CTA links and trust copy first, and group city/steps and creative editor in the next row. Desktop retains two columns (copy and scene, then context and editor); mobile naturally follows the DOM. A 20px row gap and zero extra city top margin avoid stacking excessive spacing. No CSS visual reorder, duplicate components, responsive JS, changes to props, event handlers, state, CTA destinations, copy, consent, pricing or signup. Keep city/steps before objective and brand fields in reading and keyboard order; preserve the explanatory privacy note after the editor.
+
+Tradeoff: CTA remains before the product to support ready-to-act visitors; desktop personalization moves to a second row below the scene, potentially adding some whitespace. This is a bounded hierarchy hypothesis, not a measured conversion improvement. Later experiments may test secondary CTA placement separately. No claim that the product is fully above the fold at every width.
+
+## Verification
+
+Isolated Chromium fixture (representative text/control sizes, two-column grid and single-column breakpoint, not a Next build) passed source/visual containment and no horizontal overflow at 320/390/760/768/1024/1440. Mobile scene top moved 584->444, 524->384 and 620->480 CSS px respectively in the fixture; these values are not production measurements. Source check: eight unique hero markers in required order and existing scene/context markup preserved. Extend existing node contract and Chromium normal/no-JS/zoom smoke to assert actual DOM order, nonzero geometry and scene-before-control flow. Keep existing city/brand synchronization, analytics, header, pricing and no-overflow checks. Full CI and exact-head screenshot review remain pending. Compare actual LCP/CLS and scene visibility against #697, including compact mobile and desktop; qualitative comprehension and conversion remain unmeasured. Rollback: revert this isolated commit; no deployment or data change. Independent Supabase audit gap remains.

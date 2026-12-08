@@ -155,6 +155,39 @@ async function assertAdvertiserHeaderFlow(page, scenario) {
     scenario + ': compact headers must scroll away; spacious headers retain sticky navigation.');
 }
 
+// Keep the product before optional controls in source and visual flow.
+async function assertAdvertiserProductFirst(page, scenario) {
+  const hero = page.locator('.landing-hero');
+  const geometry = await hero.evaluate(element => {
+    const selectors = ['#hero-title', '.landing-hero-actions', '.landing-hero-proof',
+      '.landing-hero-stage .landing-scene', '.landing-hero-cities', '.landing-hero-steps',
+      '#hero-campaign-objective', '#hero-brand-name'];
+    const nodes = selectors.map(selector => [...element.querySelectorAll(selector)]);
+    if (nodes.some(group => group.length !== 1)) return { counts: nodes.map(group => group.length) };
+    const items = nodes.map(group => group[0]);
+    const boxes = items.map(node => {
+      const rect = node.getBoundingClientRect();
+      return { top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height };
+    });
+    return {
+      counts: nodes.map(group => group.length), boxes,
+      ordered: items.slice(1).every((node, index) =>
+        Boolean(items[index].compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)),
+      narrow: matchMedia('(max-width: 760px)').matches,
+    };
+  });
+  assert.deepEqual(geometry.counts, Array(8).fill(1), scenario + ': one of each hero element');
+  assert.equal(geometry.ordered, true, scenario + ': product must precede optional controls in DOM order');
+  assert.ok(geometry.boxes.every(box => box.width > 0 && box.height > 0), scenario + ': all hero elements visible');
+  const scene = geometry.boxes[3];
+  for (const control of geometry.boxes.slice(4)) {
+    assert.ok(control.top >= scene.bottom - 1, scenario + ': personalization must follow the scene');
+  }
+  if (geometry.narrow) {
+    assert.ok(scene.top >= geometry.boxes[2].bottom - 1, scenario + ': mobile scene follows the trust copy and CTA');
+  }
+}
+
 async function selectRole(scope, name, keyboard = false) {
   const button = scope.getByRole('button', { name, exact: true });
   assert.equal(await button.count(), 1, `Expected exactly one ${name} selector in this section.`);
@@ -812,6 +845,7 @@ async function main() {
         await assertNoHorizontalOverflow(page, `Advertiser ${width}px`);
         await assertAdvertiserBrand(page);
         await assertAdvertiserHeaderFlow(page, `Advertiser ${width}px`);
+        await assertAdvertiserProductFirst(page, `Advertiser ${width}px`);
         if (screenshots) {
           await page.screenshot({ path: path.join(screenshots, `landing-v5-${width}-advertiser.png`), fullPage: true });
         }
@@ -827,6 +861,7 @@ async function main() {
           '#campaign-city', '#campaign-objective', '#campaign-screens', '#campaign-months', '#campaign-production'],
         exerciseControls: async scenario => {
           await assertAdvertiserHeaderFlow(page, scenario);
+          await assertAdvertiserProductFirst(page, scenario);
           const assertNarrowPreviewFlow = async () => {
             const summary = await page.locator('.landing-preview-summary').evaluate(element => {
               const entries = Array.from(element.children);
@@ -981,6 +1016,7 @@ async function main() {
           await assertAdvertiserLinks(staticPage);
           await assertAdvertiserBrand(staticPage);
           await assertAdvertiserHeaderFlow(staticPage, `Advertiser no-JS ${width}px`);
+          await assertAdvertiserProductFirst(staticPage, `Advertiser no-JS ${width}px`);
           const chapters = staticPage.locator('#motion-story article');
           const art = chapters.locator('[data-static-art] svg');
           assert.equal(await art.count(), 3, 'Each static chapter must retain its editorial illustration');

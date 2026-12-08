@@ -450,3 +450,15 @@
   .editorialAd > svg { width: 8cqi; height: 8cqi; }
   .editorialHand { left: 62%; top: 49%; width: 40%; }
 }
+
+/* Immediate, network-independent underlay. Do not let an unloaded SVG's
+   background obscure it; the decoded SVG/photo naturally paints above it. */
+.editorialPlaceholder {
+  position: absolute; inset: 0; display: grid; align-content: center;
+  justify-items: center; gap: 8px; padding: 16px; text-align: center;
+  background: #171717; color: #ffffff;
+  font-size: clamp(12px, 3cqi, 18px); font-weight: 750;
+  pointer-events: none;
+}
+.editorialPlaceholder svg { width: 36px; height: 36px; color: #ffd400; }
+.editorialPlate > img { background: transparent; color: transparent; }

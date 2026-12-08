@@ -1,0 +1,55 @@
+name: Isolated cross-spawn lockfile regeneration (issue 692)
+on:
+  push:
+    branches: [validation/cross-spawn-lock-692]
+permissions:
+  contents: read
+jobs:
+  regenerate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.9
+          run_install: false
+      - name: Verify registry package metadata and update only cross-spawn
+        run: |
+          set -euo pipefail
+          npm view cross-spawn@7.1.1 version dist.integrity dependencies --json --registry=https://registry.npmjs.org
+          node <<'NODE'
+          const fs = require('node:fs');
+          const assert = require('node:assert/strict');
+          for (const [file, count] of [['pnpm-workspace.yaml', 1], ['scripts/pnpm-overrides-contract.test.cjs', 3]]) {
+            const source = fs.readFileSync(file, 'utf8');
+            assert.equal(source.split('7.1.0').length - 1, count);
+            fs.writeFileSync(file, source.replaceAll('7.1.0', '7.1.1'));
+          }
+          NODE
+          pnpm install --lockfile-only --ignore-scripts --registry=https://registry.npmjs.org
+          node --test scripts/pnpm-overrides-contract.test.cjs scripts/check-pnpm-lockfile-unique.test.cjs scripts/check-pnpm-lockfile-snapshots.test.cjs
+          node scripts/check-pnpm-lockfile-unique.cjs
+          node scripts/check-pnpm-lockfile-snapshots.cjs
+          git diff --stat
+          git diff --check
+          mkdir -p /tmp/tad-lock-692
+          git diff -- pnpm-workspace.yaml pnpm-lock.yaml scripts/pnpm-overrides-contract.test.cjs > /tmp/tad-lock-692/cross-spawn.patch
+          test -s /tmp/tad-lock-692/cross-spawn.patch
+          cp pnpm-lock.yaml /tmp/tad-lock-692/
+          sha256sum /tmp/tad-lock-692/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cross-spawn-lock-692
+          path: /tmp/tad-lock-692/
+          retention-days: 3
+      - name: Validate frozen install and high severity audit
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile --ignore-scripts --registry=https://registry.npmjs.org
+          pnpm audit --audit-level=high

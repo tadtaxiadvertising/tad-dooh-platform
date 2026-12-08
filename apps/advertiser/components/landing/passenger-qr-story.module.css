@@ -462,3 +462,17 @@
 }
 .editorialPlaceholder svg { width: 36px; height: 36px; color: #ffd400; }
 .editorialPlate > img { background: transparent; color: transparent; }
+
+/* Preserve all three explanatory steps while compacting the editorial list
+   according to its actual available width, including CSS zoom reflow. */
+.section { container: qr-steps / inline-size; }
+.steps li > div { min-width: 0; overflow-wrap: anywhere; }
+@container qr-steps (max-width: 924px) {
+  .steps { grid-template-columns: minmax(0, 1fr); gap: 0; margin: 18px 0; background: #1b1b18; border: 1px solid #ffffff26; border-radius: 15px; }
+  .steps li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; padding: 14px 16px; border: 0; border-radius: 0; background: transparent; }
+  .steps li + li { border-top: 1px solid #ffffff26; }
+  .steps li > div { min-width: 0; overflow-wrap: anywhere; }
+  .steps h3 { margin-bottom: 4px; }
+}
+@container qr-steps (max-width: 564px) { .steps li { padding: 12px 10px; gap: 8px; } }
+@container qr-steps (max-width: 240px) { .steps li { grid-template-columns: minmax(0, 1fr); gap: 4px; } .steps li > svg { display: none; } }

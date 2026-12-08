@@ -32,3 +32,18 @@ Keep the existing interactive creative as HTML: objective, brand name, city sele
 2. Validate/encode actual image and upload verified binary via a trusted checkout or explicit binary bridge. No base64 text blob in TS/CSS; no fake asset or external CDN workaround.
 3. Integrate single approved plate into existing CityScene with responsive crop and preserved DOM display. Check no duplicated display, old fallback and all interaction contracts.
 4. Only then produce related exterior taxi and QR scenes using same vehicle and visual continuity, then motion pass. No changes to driver image, pricing, consent, signup, auth, financial or offline logic. No merge or deploy in this checkpoint. Supabase audit gap remains.
+
+## Prototype validation — 2026-12-07
+
+User confirmed continuation of the reference. Source: synthetic ChatGPT ImageGen image, reference e49d560e-8ed1-4c05-a5d6-dea12675cede; no real hardware/site or location claim. Original 1536×1024, 2,747,542 bytes, SHA-256 `36bdf134a93164c93cce2e342b0f8aecce12f838c2e172bd4b41138756c04b0e`. Exports via Pillow WebP quality 85, Lanczos, method 6.
+
+| File | Dimensions | Bytes | SHA-256 |
+| --- | --- | ---: | --- |
+| cabin-desktop.webp | 1200×800 | 129412 | cc0e3c9ecd6e1ba42fa21f67b80953014148ebc9dd31cbc4186b99db821972b1 |
+| cabin-mobile.webp | 880×880 | 113994 | 43b1f6b2caccb6bdb517967e92fe6926d8bf496cb1754ddac32f77621360f222 |
+
+Screen opening estimated visually in original x=828..1270, y=449..720. Desktop uses full image, mobile crop x=560..1440, y=80..960; overlay percentages left/top/width/height respectively 53.90625/43.84765625/28.77604/26.46484 and 30.45455/41.93182/50.22727/30.79545. Layout aspect 3:2 and 1:1; screen ~1.63:1 (concept reference, not hardware spec). Use real DOM, not baked text, preserve source order. Actual captures at 390 and 1440 inspected, alignment appears plausible. Prototype uses a textual TAD demo marker, not a replacement official logo.
+
+Isolated HTML/Chromium 144.0.7559.96: first attempt with breakpoint 760px produced three text-overflow failures at 768px for a 24-character wide brand. Changed prototype breakpoint to 960px (stacked layout with square crop) and added boundary tests at 960/961. Final 54/54 passed (320/390/580/760/768/960/961/1024/1440, three objectives, empty and 24 W brand); selected rendition, aspect, containment, screen overflow and viewport overflow checked. Two no-JS views and one simulated image decode failure also passed basic visibility. Local file and HTTP navigation blocked by environment policy; tests used page.set_content and embedded data URIs in fixture only. Delivered HTML uses relative local WebP files. No production or Next runtime performance claim. Prototype has basic error fallback only, no city selector, no actual analytics, no signup, no business state; full CityScene fallback, two cities, keyboard and zoom, CSP/middleware, decode/LCP/CLS, mounting review and exact-head CI remain required. Breakpoint choice is provisional; integrate based on actual hero width.
+
+Owner package: tad-cabin-prototype.zip (ZIP CRC passed, SHA-256 a745841d1eb9f02fd1879c9bb1313826d23d23b6562e529c04cf7b29641ee05b), two WebP renditions, standalone HTML, PNG previews, JSON manifest/results, reproducible test and README. Delivered via chat, not committed. Local GitHub/npm DNS unresolved; connector create_blob accepts base64 string, no file-reference binary bridge available in this session. Do not hand-reconstruct a binary or commit a runtime source that references missing media. No runtime repository changes in this checkpoint. Next step: authorized checkout with binary access, verify hashes, integrate the optimized files and existing dynamic CityScene together in one reversible PR. No merge or deployment.

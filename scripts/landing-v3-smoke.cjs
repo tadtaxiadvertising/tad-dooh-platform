@@ -162,8 +162,7 @@ async function assertNoSideEffects(context, evidence) {
   assert.deepEqual(failures, [], 'Blocked requests or browser errors were observed.');
 }
 
-// Both public brand marks sit on the white editorial canvas. Check actual SVG
-// paint, not only the prop or CSS text color (which cannot override explicit fill).
+// Verify in-flow header geometry; the native disclosure panel may extend below it.
 async function assertAdvertiserHeaderFlow(page, label) {
   await page.evaluate(async () => {
     await document.fonts.ready;
@@ -197,6 +196,8 @@ async function assertAdvertiserHeaderFlow(page, label) {
   }
 }
 
+// Both public brand marks sit on the white editorial canvas. Check actual SVG
+// paint, not only the prop or CSS text color (which cannot override explicit fill).
 async function assertAdvertiserBrand(page) {
   for (const region of ['header', 'footer']) {
     const logo = page.locator(`${region} a.landing-brand svg[role="img"][aria-label="TAD"]`);

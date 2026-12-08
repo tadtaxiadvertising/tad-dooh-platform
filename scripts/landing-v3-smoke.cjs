@@ -121,6 +121,40 @@ function recordErrors(page, evidence) {
   });
 }
 
+async function assertAdvertiserHeaderFlow(page, scenario) {
+  const header = page.locator('.landing-header');
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  });
+  const geometry = await header.evaluate(element => {
+    const box = element.getBoundingClientRect();
+    const eyebrow = document.querySelector('.landing-hero-copy > .landing-eyebrow');
+    const visibleChildren = Array.from(element.children)
+      .filter(child => getComputedStyle(child).display !== 'none'
+        && child.getBoundingClientRect().height > 0)
+      .map(child => {
+        const rect = child.getBoundingClientRect();
+        return { name: child.className, top: rect.top, bottom: rect.bottom };
+      });
+    return {
+      top: box.top, bottom: box.bottom, children: visibleChildren,
+      eyebrowTop: eyebrow?.getBoundingClientRect().top,
+      position: getComputedStyle(element).position,
+      compact: matchMedia('(max-width: 1050px), (max-height: 500px)').matches,
+    };
+  });
+  assert.equal(geometry.children.length, 3, scenario + ': brand, navigation and login must remain visible.');
+  for (const child of geometry.children) {
+    assert.ok(child.top >= geometry.top - 1 && child.bottom <= geometry.bottom + 1,
+      scenario + ': header child ' + child.name + ' extends outside its header: ' + JSON.stringify(geometry));
+  }
+  assert.ok(Number.isFinite(geometry.eyebrowTop) && geometry.eyebrowTop >= geometry.bottom - 1,
+    scenario + ': header must not overlap the initial hero.');
+  assert.equal(geometry.position, geometry.compact ? 'relative' : 'sticky',
+    scenario + ': compact headers must scroll away; spacious headers retain sticky navigation.');
+}
+
 async function selectRole(scope, name, keyboard = false) {
   const button = scope.getByRole('button', { name, exact: true });
   assert.equal(await button.count(), 1, `Expected exactly one ${name} selector in this section.`);
@@ -722,6 +756,9 @@ async function main() {
       await summary.focus();
       await summary.press('Enter');
       assert.equal(await menu.evaluate(element => element.open), true);
+      await assertAdvertiserHeaderFlow(page, 'Advertiser mobile menu open');
+      assert.equal(await menu.evaluate(element => element.open), true,
+        'Header geometry check must preserve the open native disclosure.');
       const qrTarget = menu.locator('a[href="#interaccion-qr"]');
       assert.ok(await qrTarget.count(), 'Mobile navigation must expose the passenger QR section.');
       const qrHeight = await qrTarget.evaluate(element => element.getBoundingClientRect().height);
@@ -747,6 +784,7 @@ async function main() {
         await page.setViewportSize({ width, height: width >= 1440 ? 1000 : 844 });
         await assertNoHorizontalOverflow(page, `Advertiser ${width}px`);
         await assertAdvertiserBrand(page);
+        await assertAdvertiserHeaderFlow(page, `Advertiser ${width}px`);
         if (screenshots) {
           await page.screenshot({ path: path.join(screenshots, `landing-v5-${width}-advertiser.png`), fullPage: true });
         }
@@ -761,6 +799,7 @@ async function main() {
         controlSelectors: ['.landing-hero-actions a[href="#experiencia"]', 'header a[href="/advertiser/login"]',
           '#campaign-city', '#campaign-objective', '#campaign-screens', '#campaign-months', '#campaign-production'],
         exerciseControls: async scenario => {
+          await assertAdvertiserHeaderFlow(page, scenario);
           const assertNarrowPreviewFlow = async () => {
             const summary = await page.locator('.landing-preview-summary').evaluate(element => {
               const entries = Array.from(element.children);
@@ -912,6 +951,7 @@ async function main() {
           }
           await assertAdvertiserLinks(staticPage);
           await assertAdvertiserBrand(staticPage);
+          await assertAdvertiserHeaderFlow(staticPage, `Advertiser no-JS ${width}px`);
           const chapters = staticPage.locator('#motion-story article');
           const art = chapters.locator('[data-static-art] svg');
           assert.equal(await art.count(), 3, 'Each static chapter must retain its editorial illustration');

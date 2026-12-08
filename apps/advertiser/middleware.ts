@@ -17,6 +17,10 @@ const PUBLIC_PATHS = new Set([
   "/login",
   "/register", // legacy referral URL redirected by next.config.js
   "/qr-passenger-journey.svg", // exact public landing illustration, not a route wildcard
+  "/tad-cabin-desktop-v3.webp",
+  "/tad-cabin-mobile-v3.webp",
+  "/tad-taxi-exterior-desktop-v1.webp",
+  "/tad-taxi-exterior-mobile-v1.webp",
   "/robots.txt",
   "/sitemap.xml",
 ]);

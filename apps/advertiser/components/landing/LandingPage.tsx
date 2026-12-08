@@ -422,9 +422,7 @@ export default function LandingPage() {
         >
           <div className="landing-section-heading">
             <div>
-              <p className="landing-eyebrow">
-                PRESUPUESTO DE REFERENCIA
-              </p>
+              <p className="landing-eyebrow">PRESUPUESTO DE REFERENCIA</p>
               <h2 id="experience-title">
                 Tu campaña, <span>a tu manera.</span>
               </h2>
@@ -438,9 +436,7 @@ export default function LandingPage() {
             <div className="landing-panel-copy">
               <p className="landing-eyebrow">{content.eyebrow}</p>
               <h3>Configura tu presupuesto.</h3>
-              <p>
-                Elige tus opciones y revisa el subtotal antes de continuar.
-              </p>
+              <p>Elige tus opciones y revisa el subtotal antes de continuar.</p>
               <ul>
                 {content.benefits.map((item) => (
                   <li key={item}>

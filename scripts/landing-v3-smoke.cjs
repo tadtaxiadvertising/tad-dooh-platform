@@ -1140,7 +1140,7 @@ async function main() {
     await check('Advertiser CSS zoom200% stress preserves reflow and keyboard controls in portrait, landscape and desktop', async () => {
       await assertCssZoomReflow(page, {
         label: 'Advertiser',
-        essentialSelectors: ['#hero-title', '#budget-total', '#campaign-city', '#campaign-objective',
+        essentialSelectors: ['#hero-title', '#experiencia .landing-panel-copy h3', '#budget-total', '#campaign-city', '#campaign-objective',
           '#campaign-screens', '#campaign-months', '#campaign-production'],
         controlSelectors: ['.landing-hero-actions a[href="#experiencia"]', 'header a[href="/advertiser/login"]',
           '#campaign-city', '#campaign-objective', '#campaign-screens', '#campaign-months', '#campaign-production'],
@@ -1148,6 +1148,27 @@ async function main() {
           await assertAdvertiserHeaderFlow(page, scenario);
           await assertAdvertiserProductFirst(page, scenario);
           const assertNarrowPreviewFlow = async () => {
+            const layout = await panel.evaluate(element => {
+              const campaign = element.querySelector('.landing-campaign-panel');
+              const preview = campaign.querySelector('.landing-preview');
+              const heading = campaign.querySelector('.landing-panel-copy h3');
+              const output = preview.querySelector('#budget-total');
+              const box = node => {
+                const r = node.getBoundingClientRect();
+                return { left: r.left, right: r.right, content: node.scrollWidth, width: node.clientWidth };
+              };
+              return { campaign: box(campaign), preview: box(preview), heading: box(heading),
+                output: box(output), viewport: innerWidth };
+            });
+            for (const [name, rect] of Object.entries({ heading: layout.heading, preview: layout.preview, output: layout.output })) {
+              assert.ok(rect.left >= layout.campaign.left - 1 && rect.right <= layout.campaign.right + 1
+                && rect.left >= -1 && rect.right <= layout.viewport + 1,
+              scenario + ': ' + name + ' must fit within the campaign panel and viewport: ' + JSON.stringify(layout));
+            }
+            for (const name of ['heading', 'output']) {
+              assert.ok(layout[name].content <= layout[name].width + 1,
+                scenario + ': ' + name + ' content must not clip: ' + JSON.stringify(layout));
+            }
             const summary = await page.locator('.landing-preview-summary').evaluate(element => {
               const entries = Array.from(element.children);
               const box = node => {

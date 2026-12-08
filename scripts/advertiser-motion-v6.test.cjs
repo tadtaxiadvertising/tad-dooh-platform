@@ -112,16 +112,22 @@ function contrast(foreground, background) {
 
 test("white editorial text tones meet WCAG AA contrast", () => {
   const values = [
-    ["motion headline accent", "#806300", "#ffffff", 3],
-    ["motion chapter numbers", "#765d00", "#ffffff", 4.5],
-    ["static cards' chapter labels", "#765d00", "#f5f5f2", 4.5],
-    ["hero small-step counters", "#765c00", "#ffffff", 4.5],
+    ["motion headline accent", "#171717", "#ffffff", 4.5],
+    ["motion chapter numbers", "#525252", "#ffffff", 4.5],
+    ["static cards' chapter labels", "#525252", "#f5f5f2", 4.5],
+    ["hero small-step counters", "#171717", "#ffffff", 4.5],
     ["creative studio body", "#5e5e56", "#f7f7f2", 4.5],
+    ["hero product heading", "#171717", "#ffffff", 4.5],
+    ["selected city and login hover", "#171717", "#ffd400", 4.5],
+    ["dark closing focus", "#ffd400", "#141414", 3],
+    ["simulator total", "#171717", "#ffffff", 4.5],
   ];
   for (const [label, foreground, background, minimum] of values) {
     assert.ok(contrast(foreground, background) >= minimum,
       label + " must be at least " + minimum + ":1");
   }
+  assert.match(css, /h1 > span\) \{ color: #171717; \}/);
+  assert.match(storyCss, /\.staticCard > span \{ color: #525252; \}/);
   assert.match(storyCss, /\.sticky \{ top: 90px; height: calc\(100svh - 90px\); min-height: 0; \}/);
   assert.match(storyCss, /\.section \{ scroll-margin-top: 90px; \}/);
 });

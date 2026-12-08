@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { VIEWPORT_WIDTHS, assertOpaque, assertNoHorizontalOverflow,
+const { assertInlineCookieSettings, VIEWPORT_WIDTHS, assertOpaque, assertNoHorizontalOverflow,
   assertCssZoomReflow, setRangeWithKeyboard, installAmountFeedbackProbe, assertAmountFeedback } = require('./landing-browser-contracts.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -155,6 +155,39 @@ async function assertAdvertiserHeaderFlow(page, scenario) {
     scenario + ': compact headers must scroll away; spacious headers retain sticky navigation.');
 }
 
+// Keep the product before optional controls in source and visual flow.
+async function assertAdvertiserProductFirst(page, scenario) {
+  const hero = page.locator('.landing-hero');
+  const geometry = await hero.evaluate(element => {
+    const selectors = ['#hero-title', '.landing-hero-actions', '.landing-hero-proof',
+      '.landing-hero-stage .landing-scene', '.landing-hero-cities', '.landing-hero-steps',
+      '#hero-campaign-objective', '#hero-brand-name'];
+    const nodes = selectors.map(selector => [...element.querySelectorAll(selector)]);
+    if (nodes.some(group => group.length !== 1)) return { counts: nodes.map(group => group.length) };
+    const items = nodes.map(group => group[0]);
+    const boxes = items.map(node => {
+      const rect = node.getBoundingClientRect();
+      return { top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height };
+    });
+    return {
+      counts: nodes.map(group => group.length), boxes,
+      ordered: items.slice(1).every((node, index) =>
+        Boolean(items[index].compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)),
+      narrow: matchMedia('(max-width: 760px)').matches,
+    };
+  });
+  assert.deepEqual(geometry.counts, Array(8).fill(1), scenario + ': one of each hero element');
+  assert.equal(geometry.ordered, true, scenario + ': product must precede optional controls in DOM order');
+  assert.ok(geometry.boxes.every(box => box.width > 0 && box.height > 0), scenario + ': all hero elements visible');
+  const scene = geometry.boxes[3];
+  for (const control of geometry.boxes.slice(4)) {
+    assert.ok(control.top >= scene.bottom - 1, scenario + ': personalization must follow the scene');
+  }
+  if (geometry.narrow) {
+    assert.ok(scene.top >= geometry.boxes[2].bottom - 1, scenario + ': mobile scene follows the trust copy and CTA');
+  }
+}
+
 async function selectRole(scope, name, keyboard = false) {
   const button = scope.getByRole('button', { name, exact: true });
   assert.equal(await button.count(), 1, `Expected exactly one ${name} selector in this section.`);
@@ -254,6 +287,8 @@ async function main() {
       assert.equal(response.status(), 200);
       assert.equal(new URL(page.url()).pathname, '/');
       assert.equal(await page.getByRole('heading', { level: 1 }).count(), 1);
+      assert.equal((await page.locator('#hero-title').innerText()).replace(/\s+/g, ' ').trim(),
+        'Anuncia tu negocio en pantallas dentro de taxis.');
       assert.equal(await page.locator('html').getAttribute('lang'), 'es-DO');
       assert.ok((await page.title()).trim());
       assert.ok(await page.locator('meta[name="description"]').getAttribute('content'));
@@ -311,6 +346,38 @@ async function main() {
       assert.match(await policy.evaluate(element => getComputedStyle(element).textDecorationLine),
         /underline/, 'The cookie policy link must remain distinguishable without relying on color.');
       await rejectCookies(page);
+      assert.equal(await page.locator('main').evaluate(element => document.activeElement === element), true,
+        'First cookie decision must return focus to content without jumping to footer.');
+      assert.ok(await page.evaluate(() => scrollY < innerHeight), 'Initial decision must not jump to footer.');
+    });
+
+    await check('Public advertiser cookie settings stay in flow and remain keyboard accessible', async () => {
+      await assertInlineCookieSettings(page, 'Advertiser');
+    });
+
+    await check('Public shell uses readable TAD palette and preserves action contrast', async () => {
+      const ink = 'rgb(23, 23, 23)';
+      const yellow = 'rgb(255, 212, 0)';
+      for (const selector of ['#hero-title > span', '.landing-hero-steps li > span', '#budget-total']) {
+        assert.equal(await page.locator(selector).first().evaluate(el => getComputedStyle(el).color), ink, selector);
+      }
+      const selected = page.locator('.landing-hero-cities button[aria-pressed="true"]');
+      assert.deepEqual(await selected.evaluate(el => {
+        const style = getComputedStyle(el);
+        return [style.color, style.backgroundColor, style.borderTopColor];
+      }), [ink, yellow, ink]);
+      const login = page.locator('header a.landing-access');
+      await login.hover();
+      assert.deepEqual(await login.evaluate(el => {
+        const style = getComputedStyle(el);
+        return [style.color, style.backgroundColor];
+      }), [ink, yellow], 'Login hover must not show yellow text on yellow.');
+      await page.mouse.move(0, 0);
+      assert.equal(await page.locator('#motion-story-title-static em').evaluate(el => getComputedStyle(el).color), ink);
+      for (const label of await page.locator('#motion-story article > span').all()) {
+        assert.equal(await label.evaluate(el => getComputedStyle(el).color), 'rgb(82, 82, 82)');
+      }
+      assert.equal(await page.locator('.landing-final').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(20, 20, 20)');
     });
 
     await check('Keyboard focus contrasts with white editorial surfaces and dark closing panel', async () => {
@@ -322,7 +389,7 @@ async function main() {
         ['.landing-hero-actions a.landing-button-primary', 'rgb(23, 23, 23)'],
         ['#preguntas summary', 'rgb(23, 23, 23)'],
         ['footer a.landing-brand', 'rgb(23, 23, 23)'],
-        ['.landing-final a.landing-button-primary', 'rgb(253, 203, 1)'],
+        ['.landing-final a.landing-button-primary', 'rgb(255, 212, 0)'],
       ]) {
         const control = page.locator(selector).first();
         await control.focus();
@@ -778,6 +845,7 @@ async function main() {
         await assertNoHorizontalOverflow(page, `Advertiser ${width}px`);
         await assertAdvertiserBrand(page);
         await assertAdvertiserHeaderFlow(page, `Advertiser ${width}px`);
+        await assertAdvertiserProductFirst(page, `Advertiser ${width}px`);
         if (screenshots) {
           await page.screenshot({ path: path.join(screenshots, `landing-v5-${width}-advertiser.png`), fullPage: true });
         }
@@ -793,6 +861,7 @@ async function main() {
           '#campaign-city', '#campaign-objective', '#campaign-screens', '#campaign-months', '#campaign-production'],
         exerciseControls: async scenario => {
           await assertAdvertiserHeaderFlow(page, scenario);
+          await assertAdvertiserProductFirst(page, scenario);
           const assertNarrowPreviewFlow = async () => {
             const summary = await page.locator('.landing-preview-summary').evaluate(element => {
               const entries = Array.from(element.children);
@@ -942,9 +1011,12 @@ async function main() {
             '#campaign-screens', '#campaign-months', '#campaign-production', '#budget-total']) {
             await assertOpaque(staticPage.locator(selector), `Advertiser no-JS ${width}px ${selector}`);
           }
+          assert.equal((await staticPage.locator('#hero-title').innerText()).replace(/\s+/g, ' ').trim(),
+            'Anuncia tu negocio en pantallas dentro de taxis.');
           await assertAdvertiserLinks(staticPage);
           await assertAdvertiserBrand(staticPage);
           await assertAdvertiserHeaderFlow(staticPage, `Advertiser no-JS ${width}px`);
+          await assertAdvertiserProductFirst(staticPage, `Advertiser no-JS ${width}px`);
           const chapters = staticPage.locator('#motion-story article');
           const art = chapters.locator('[data-static-art] svg');
           assert.equal(await art.count(), 3, 'Each static chapter must retain its editorial illustration');

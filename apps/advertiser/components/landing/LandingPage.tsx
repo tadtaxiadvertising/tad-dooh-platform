@@ -288,6 +288,15 @@ export default function LandingPage() {
                 sujetas a validación.
               </span>
             </div>
+          </div>
+          <div className="landing-hero-stage">
+            <CityScene
+              city={city}
+              objective={objective}
+              brandName={brandName}
+            />
+          </div>
+          <div className="landing-hero-context">
             <div
               className="landing-hero-cities"
               role="group"
@@ -323,12 +332,7 @@ export default function LandingPage() {
               </li>
             </ol>
           </div>
-          <div className="landing-hero-stage">
-            <CityScene
-              city={city}
-              objective={objective}
-              brandName={brandName}
-            />
+          <div className="landing-hero-editor">
             <div
               className="landing-stage-controls"
               role="group"
@@ -768,7 +772,7 @@ export default function LandingPage() {
         </nav>
         <small>© {new Date().getFullYear()} TAD</small>
       </footer>
-      <CookieBanner />
+      <CookieBanner settingsPlacement="inline" />
       <LandingAnalytics />
     </div>
   );

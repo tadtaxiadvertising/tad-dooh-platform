@@ -4,22 +4,25 @@ import { CONSENT_EVENT, CONSENT_STORAGE_KEY, OPEN_COOKIE_SETTINGS_EVENT, ESSENTI
   effectiveCookieChoices, privacySignalEnabled, readCookieConsent, saveCookieConsent,
   syncCookieConsentFromStorage, type CookieChoices } from '@tad/services/cookie-consent';
 
-interface CookieBannerProps { basePath?: string; onAccept?: () => void; onReject?: () => void; onCustomize?: () => void; }
+interface CookieBannerProps { basePath?: string; onAccept?: () => void; onReject?: () => void; onCustomize?: () => void; settingsPlacement?: 'floating' | 'inline'; }
 const categories = [
   { key: 'functional', label: 'Preferencias adicionales', detail: 'Opciones de comodidad que no son necesarias para usar el portal.' },
   { key: 'analytics', label: 'Analítica', detail: 'Medir visitas y uso del portal. Umami solo se carga si está configurado y lo permites.' },
   { key: 'advertisement', label: 'Marketing', detail: 'Permiso para integraciones publicitarias opcionales. Actualmente no hay píxeles de marketing activos.' },
 ] as const;
 
-export default function CookieBanner({ onAccept, onReject, onCustomize }: CookieBannerProps) {
+export default function CookieBanner({ onAccept, onReject, onCustomize, settingsPlacement = 'floating' }: CookieBannerProps) {
   const [ready, setReady] = useState(false);
   const [visible, setVisible] = useState(false);
   const [customizing, setCustomizing] = useState(false);
   const [preferences, setPreferences] = useState<CookieChoices>({ ...ESSENTIAL_ONLY });
   const [notice, setNotice] = useState('');
+  const [noticePersisted, setNoticePersisted] = useState(true);
   const [privacySignal, setPrivacySignal] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef<HTMLElement | null>(null);
+  const inline = settingsPlacement === 'inline';
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const sync = () => {
@@ -30,6 +33,9 @@ export default function CookieBanner({ onAccept, onReject, onCustomize }: Cookie
       if (saved) timer = setTimeout(sync, Math.min(saved.expiresAt - Date.now() + 1, 2147483647));
     };
     const open = () => {
+      if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
+        returnFocus.current = document.activeElement;
+      }
       setPreferences(readCookieConsent() ?? { ...ESSENTIAL_ONLY });
       setPrivacySignal(privacySignalEnabled()); setVisible(true); setCustomizing(true);
     };
@@ -46,21 +52,35 @@ export default function CookieBanner({ onAccept, onReject, onCustomize }: Cookie
     };
   }, []);
   useEffect(() => { if (visible && customizing) heading.current?.focus(); }, [visible, customizing]);
+  const restoreFocus = () => {
+    if (!inline) { trigger.current?.focus(); return; }
+    const opener = returnFocus.current;
+    returnFocus.current = null;
+    if (opener?.isConnected) opener.focus();
+    else document.querySelector<HTMLElement>('main[tabindex="-1"]')?.focus({ preventScroll: true });
+  };
   const save = (choices: CookieChoices) => {
     const { persisted } = saveCookieConsent(choices);
     setVisible(false); setCustomizing(false);
+    setNoticePersisted(persisted);
     setNotice(persisted ? 'Preferencias guardadas. Puedes cambiarlas cuando quieras.'
       : 'La decisión se aplicó en esta pestaña. Tu navegador no permite guardarla para próximas visitas.');
-    trigger.current?.focus();
+    restoreFocus();
   };
-  const dismiss = () => { setCustomizing(false); setVisible(!readCookieConsent()); trigger.current?.focus(); };
+  const dismiss = () => {
+    const needsChoice = !readCookieConsent();
+    setCustomizing(false); setVisible(needsChoice);
+    if (inline && needsChoice) heading.current?.focus({ preventScroll: true });
+    else restoreFocus();
+  };
   const button = 'min-h-11 rounded-xl border border-white/30 px-4 py-3 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FDCB01] hover:bg-white/10';
   if (!ready) return null;
+  const settings = <button ref={trigger} type="button" onClick={() => { returnFocus.current = trigger.current; setPreferences(readCookieConsent() ?? { ...ESSENTIAL_ONLY }); setVisible(true); setCustomizing(true); }}
+    className={`${inline ? 'static min-h-11 max-w-full' : 'fixed bottom-3 left-3 z-[210] shadow-lg'} rounded-full border border-white/30 bg-[#141418] px-4 py-2 text-xs font-semibold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#FDCB01]`}>Configuración de cookies</button>;
   return <>
-    <button ref={trigger} type="button" onClick={() => { setPreferences(readCookieConsent() ?? { ...ESSENTIAL_ONLY }); setVisible(true); setCustomizing(true); }}
-      className="fixed bottom-3 left-3 z-[210] rounded-full border border-white/30 bg-[#141418] px-4 py-2 text-xs font-semibold text-white shadow-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#FDCB01]">Configuración de cookies</button>
+    {inline ? <div className="flex justify-center px-4 py-4">{settings}</div> : settings}
     <p role="status" className="sr-only">{notice}</p>
-    {notice && !visible && <div className="fixed bottom-14 left-3 right-3 z-[210] max-w-md rounded-xl bg-[#141418] p-3 text-sm text-white shadow-lg">
+    {notice && !visible && (!inline || !noticePersisted) && <div className="fixed bottom-14 left-3 right-3 z-[210] max-w-md rounded-xl bg-[#141418] p-3 text-sm text-white shadow-lg">
       {notice}<button type="button" className="ml-3 underline" onClick={() => setNotice('')}>Cerrar</button>
     </div>}
     {visible && <section aria-labelledby="tad-cookie-title" aria-label="Preferencias de cookies" onKeyDown={event => { if (event.key === 'Escape') dismiss(); }}

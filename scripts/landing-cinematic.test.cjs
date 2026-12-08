@@ -22,6 +22,22 @@ test("Advertiser cinematic scene follows its existing campaign city, with real b
   assert.doesNotMatch(landing, /estimateCampaign\(config\)/);
 });
 
+test("Advertiser product precedes optional personalization in source order", () => {
+  const landing = read("apps/advertiser/components/landing/LandingPage.tsx");
+  const css = read("apps/advertiser/components/landing/landing.module.css");
+  const markers = ['id="hero-title"', 'className="landing-hero-actions"', 'className="landing-hero-proof"',
+    '<CityScene', 'className="landing-hero-cities"', 'className="landing-hero-steps"',
+    'id="hero-campaign-objective"', 'id="hero-brand-name"'];
+  let previous = -1;
+  for (const marker of markers) {
+    const index = landing.indexOf(marker);
+    assert.ok(index > previous, marker + " must follow the preceding hero content");
+    assert.equal(landing.split(marker).length, 2, marker + " must remain unique");
+    previous = index;
+  }
+  assert.match(css, /landing-hero-editor\) \{ display: grid; gap: 12px; \}/);
+});
+
 test("Advertiser hero illustrates a mounted passenger display without external assets", () => {
   const scene = read("apps/advertiser/components/landing/CityScene.tsx");
   const css = read("apps/advertiser/components/landing/cabin-hero.module.css");
@@ -104,7 +120,9 @@ test("hero previews illustrate meaningful selections without changing commercial
   for (const objective of ["awareness", "launch", "local"]) {
     assert.match(scene, new RegExp(objective + ":"));
   }
-  assert.match(content, /Va a su encuentro\./);
+  assert.match(content, /headline: \["Anuncia tu negocio", "en pantallas dentro de taxis\."\]/);
+  assert.match(content, /lead: "Con un código QR en tu anuncio,/);
+  assert.equal(content.includes('lead: "Anuncia tu negocio en pantallas dentro de taxis.'), false);
   assert.match(advertiserCss, /landing-stage-objective select:focus-visible/);
   assert.match(driver, /selected\.journey\.map/);
   for (const phrase of ["Campañas elegibles", "Venta aprobada", "Conductor activado"]) {

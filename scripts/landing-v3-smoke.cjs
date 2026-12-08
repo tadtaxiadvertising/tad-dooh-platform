@@ -307,6 +307,33 @@ async function assertQrUnderlay(page, label) {
   return info;
 }
 
+async function assertCinematicNext(page, label) {
+  const story = page.locator('#motion-story');
+  const next = story.getByRole('link', { name: 'Ver la interacción QR', exact: true });
+  assert.equal(await next.count(), 1, label + ': one accessible next action');
+  assert.equal(await next.getAttribute('href'), '#interaccion-qr', label);
+  const before = await page.locator('#hero-brand-name').inputValue();
+  const price = await page.locator('#budget-total').innerText();
+  await next.focus();
+  await next.press('Enter');
+  await page.waitForURL(url => url.hash === '#interaccion-qr');
+  await page.waitForFunction(() => {
+    const target = document.querySelector('#interaccion-qr');
+    const heading = document.querySelector('#qr-story-title');
+    if (!target || !heading) return false;
+    const top = target.getBoundingClientRect().top;
+    const nav = document.querySelector('.landing-header');
+    const headerBottom = nav ? nav.getBoundingClientRect().bottom : 0;
+    const rect = heading.getBoundingClientRect();
+    return top >= Math.max(0, headerBottom) - 2 && rect.top >= 0 && rect.top < innerHeight;
+  });
+  assert.equal(await page.locator('#hero-brand-name').inputValue(), before, label + ': brand preserved');
+  assert.equal(await page.locator('#budget-total').innerText(), price, label + ': budget unchanged');
+  const direct = page.locator('#interaccion-qr a[href="#experiencia"]');
+  assert.equal(await direct.count(), 1, label + ': direct simulator path preserved');
+  assert.equal(await direct.isVisible(), true, label);
+}
+
 async function assertAdvertiserProductFirst(page, scenario) {
   const hero = page.locator('.landing-hero');
   const geometry = await hero.evaluate(element => {
@@ -488,8 +515,10 @@ async function main() {
       assert.equal(await story.locator('article').count(), 3, 'All three chapters must remain in the DOM.');
       assert.equal(await story.locator('article').first().isVisible(), true,
         'Reduced-motion visitors must receive a readable static sequence.');
-      assert.equal(await story.locator('a[href="#creative-preview-title"]').last().isVisible(), true,
-        'The static sequence must retain its CTA.');
+      const next = story.getByRole('link', { name: 'Ver la interacción QR', exact: true });
+      assert.equal(await next.count(), 1, 'Only the visible narrative CTA is accessible.');
+      assert.equal(await next.getAttribute('href'), '#interaccion-qr');
+      assert.equal(await next.isVisible(), true, 'The static sequence must retain its CTA.');
     });
 
     await check('Fresh visitor may reject optional cookies', async () => {
@@ -815,6 +844,28 @@ async function main() {
       await restaurant.click();
       assert.equal(await story.locator('[data-promotion]').getAttribute('data-promotion'), 'restaurante');
       assert.equal(await visual.getAttribute('data-scanned'), 'false');
+    });
+
+    await check('Cinematic next action leads to the QR demo on mobile and reduced-motion desktop', async () => {
+      const original = page.viewportSize();
+      try {
+        for (const width of [390, 1440]) {
+          await page.setViewportSize({ width, height: width >= 1440 ? 1000 : 844 });
+          await page.evaluate(() => {
+            history.replaceState(history.state, '', location.pathname + location.search);
+            document.documentElement.style.scrollBehavior = 'auto';
+          });
+          await assertCinematicNext(page, 'Static narrative ' + width);
+          await assertNoHorizontalOverflow(page, 'Narrative next ' + width);
+        }
+      } finally {
+        if (original) await page.setViewportSize(original);
+        await page.evaluate(() => {
+          history.replaceState(history.state, '', location.pathname + location.search);
+          document.documentElement.style.removeProperty('scroll-behavior');
+          window.scrollTo({ top: 0, behavior: 'instant' });
+        });
+      }
     });
 
     await check('Campaign story has four controllable keyboard steps', async () => {
@@ -1223,6 +1274,7 @@ async function main() {
         assert.ok(stickyTop >= 88 && stickyTop <= 92,
           'Pinned narrative must respect the 90px sticky navigation.');
 
+        await assertCinematicNext(normalPage, 'Animated desktop narrative');
         await assertNoSideEffects(normal, normalEvidence);
       } finally { await normal.close(); }
     });
@@ -1282,6 +1334,10 @@ async function main() {
               path: path.join(screenshots, `landing-v5-${width}-advertiser-no-js.png`), fullPage: true });
           }
         }
+        await staticPage.evaluate(() => {
+          document.documentElement.style.scrollBehavior = 'auto';
+        });
+        await assertCinematicNext(staticPage, 'No-JS narrative');
         await assertNoSideEffects(noJs, noJsEvidence);
       } finally { await noJs.close(); }
     });

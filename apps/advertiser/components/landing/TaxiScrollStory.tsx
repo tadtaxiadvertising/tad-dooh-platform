@@ -283,8 +283,8 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
                 </li>
               ))}
             </ol>
-            <a className={styles.link} href="#creative-preview-title">
-              Prueba tu creatividad <span aria-hidden="true">↗</span>
+            <a className={styles.link} href="#interaccion-qr">
+              Ver la interacción QR <span aria-hidden="true">↗</span>
             </a>
           </div>
           <div className={styles.art} aria-hidden="true">
@@ -408,8 +408,8 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
             <p>{chapter.description}</p>
           </article>
         ))}
-        <a className={styles.link} href="#creative-preview-title">
-          Prueba tu creatividad <span aria-hidden="true">↗</span>
+        <a className={styles.link} href="#interaccion-qr">
+          Ver la interacción QR <span aria-hidden="true">↗</span>
         </a>
       </div>
     </section>

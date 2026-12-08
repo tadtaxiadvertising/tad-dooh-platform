@@ -423,7 +423,7 @@ export default function LandingPage() {
           <div className="landing-section-heading">
             <div>
               <p className="landing-eyebrow">
-                DISEÑA UNA IDEA. OBSERVA EL PRESUPUESTO.
+                PRESUPUESTO DE REFERENCIA
               </p>
               <h2 id="experience-title">
                 Tu campaña, <span>a tu manera.</span>
@@ -437,10 +437,9 @@ export default function LandingPage() {
           <div className="landing-role-panel landing-campaign-panel">
             <div className="landing-panel-copy">
               <p className="landing-eyebrow">{content.eyebrow}</p>
-              <h3>Haz que tu marca salga a la calle.</h3>
+              <h3>Configura tu presupuesto.</h3>
               <p>
-                Descubre cómo se estructura una campaña antes de solicitar una
-                revisión comercial.
+                Elige tus opciones y revisa el subtotal antes de continuar.
               </p>
               <ul>
                 {content.benefits.map((item) => (
@@ -463,8 +462,8 @@ export default function LandingPage() {
               </a>
               <p className="landing-disclaimer">
                 {links.signupEnabled
-                  ? "Revisa tu configuración en el registro y confirma allí la producción opcional. La simulación no reserva pantallas."
-                  : "Si la incorporación está cerrada, el acceso al portal existente continúa disponible. La simulación no reserva pantallas."}
+                  ? "Revisa tu configuración y confirma la producción opcional en el registro."
+                  : "El portal sigue disponible para anunciantes registrados."}
               </p>
             </div>
             <div className="landing-preview">
@@ -615,19 +614,19 @@ export default function LandingPage() {
               </p>
               <p className="landing-disclaimer">
                 Las tarifas de esta simulación son ilustrativas y requieren
-                confirmación comercial antes de contratar. No constituye
-                cotización, inventario reservado ni garantía de alcance.
+                confirmación comercial antes de contratar. No sustituyen las
+                tarifas aprobadas, no son una cotización, no reservan inventario
+                ni garantizan alcance.
               </p>
               <aside
                 className="landing-rate-summary"
                 aria-label="Cómo interpretar esta estimación"
               >
-                <strong>Una propuesta para explorar, no una factura.</strong>
+                <strong>Impuestos y producción creativa</strong>
                 <p>
-                  El ejemplo separa pantallas y duración de la producción
-                  creativa, que empieza desactivada. Los impuestos aplicables y
-                  la disponibilidad se confirman antes de contratar. Los
-                  importes del simulador no sustituyen las tarifas aprobadas.
+                  Los impuestos y la disponibilidad se confirman antes de
+                  contratar. La producción creativa es opcional y empieza
+                  desactivada.
                 </p>
               </aside>
               <p

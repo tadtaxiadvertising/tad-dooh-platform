@@ -951,6 +951,18 @@ async function main() {
       assert.equal(await screens.getAttribute('max'), '15');
       assert.equal(await months.getAttribute('max'), '12');
       assert.equal(await production.isChecked(), false);
+      const terms = panel.locator('.landing-preview > .landing-disclaimer');
+      const conditions = panel.getByRole('complementary', { name: 'Cómo interpretar esta estimación' });
+      assert.equal(await terms.count(), 1);
+      assert.equal(await terms.isVisible(), true);
+      assert.equal(await conditions.isVisible(), true);
+      assert.match((await terms.innerText()).replace(/\s+/g, ' '),
+        /No sustituyen las tarifas aprobadas, no son una cotización, no reservan inventario ni garantizan alcance\./);
+      assert.match((await conditions.innerText()).replace(/\s+/g, ' '),
+        /Los impuestos y la disponibilidad se confirman antes de contratar\. La producción creativa es opcional y empieza desactivada\./);
+      assert.ok(await terms.evaluate(el => parseFloat(getComputedStyle(el).fontSize) >= 13));
+      assert.ok(await terms.evaluate(el => !!(el.compareDocumentPosition(document.querySelector('#campaign-next')) & Node.DOCUMENT_POSITION_FOLLOWING)),
+        'Commercial boundaries remain visible before the result CTA');
       assert.equal(amount(await panel.locator('#budget-total').innerText()), 15000);
       await production.check();
       assert.equal(amount(await panel.locator('#budget-total').innerText()), 17500);

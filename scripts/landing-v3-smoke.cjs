@@ -1298,9 +1298,13 @@ async function main() {
       let release;
       const gate = new Promise(resolve => { release = resolve; });
       const held = new Set();
+      let allHeldResolve;
+      const allHeld = new Promise(resolve => { allHeldResolve = resolve; });
+      let interceptionTimeout;
       await delayedPage.route(url => assets.includes(url.href), async route => {
         assert.equal(route.request().method(), 'GET');
         held.add(route.request().url());
+        if (held.size === assets.length) allHeldResolve();
         await gate;
         await route.continue();
       });
@@ -1312,7 +1316,14 @@ async function main() {
           await rejectCookies(delayedPage);
           await delayedPage.locator('[data-qr-photo-plate]').scrollIntoViewIfNeeded();
         })()]);
-        assert.equal(held.size, assets.length);
+        // A request event can precede the route callback. Wait for the actual
+        // interception acknowledgements, not just request initiation.
+        await Promise.race([allHeld, new Promise((_, reject) => {
+          interceptionTimeout = setTimeout(() => reject(new Error(
+            'QR requests not intercepted: ' + assets.filter(url => !held.has(url)).join(', '),
+          )), 30_000);
+        })]);
+        assert.deepEqual([...held].sort(), [...assets].sort(), 'Both QR requests must be held');
         const before = await assertQrUnderlay(delayedPage, 'Pending QR assets');
         assert.equal(before.svgReady, false);
         if (screenshots) await delayedPage.locator('[data-qr-photo-plate]').screenshot({
@@ -1324,7 +1335,11 @@ async function main() {
         if (screenshots) await delayedPage.locator('[data-qr-photo-plate]').screenshot({
           path: path.join(screenshots, 'landing-qr-loaded-390.png') });
         await assertNoSideEffects(delayed, delayedEvidence);
-      } finally { release(); await delayed.close(); }
+      } finally {
+        clearTimeout(interceptionTimeout);
+        release();
+        await delayed.close();
+      }
     });
 
     await check('QR editorial falls back after real image decode errors, including without JS', async () => {

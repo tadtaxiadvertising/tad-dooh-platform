@@ -26,7 +26,9 @@ export default function CityScene({
   brandName?: string;
 }) {
   const photoRef = useRef<HTMLImageElement>(null);
-  const [photoReady, setPhotoReady] = useState<"desktop" | "mobile" | null>(null);
+  const [photoReady, setPhotoReady] = useState<"desktop" | "mobile" | null>(
+    null,
+  );
   useEffect(() => {
     if (photoRef.current) setPhotoReady(loadedRendition(photoRef.current));
   }, []);
@@ -131,7 +133,9 @@ export default function CityScene({
       </div>
       <div
         className={role === "advertiser" ? styles.frame : styles.legacyFrame}
-        data-photo-ready={role === "advertiser" ? photoReady ?? undefined : undefined}
+        data-photo-ready={
+          role === "advertiser" ? (photoReady ?? undefined) : undefined
+        }
       >
         {role === "advertiser" ? (
           <div aria-hidden="true" data-cabin-illustration>
@@ -139,7 +143,10 @@ export default function CityScene({
             <div className={styles.seat} />
             <div className={styles.passenger} />
             <picture className={styles.photo}>
-              <source media="(max-width: 960px)" srcSet="/tad-cabin-mobile-v3.webp" />
+              <source
+                media="(max-width: 960px)"
+                srcSet="/tad-cabin-mobile-v3.webp"
+              />
               <img
                 ref={photoRef}
                 data-cabin-photo
@@ -149,7 +156,9 @@ export default function CityScene({
                 alt=""
                 loading="eager"
                 fetchPriority="high"
-                onLoad={(event) => setPhotoReady(loadedRendition(event.currentTarget))}
+                onLoad={(event) =>
+                  setPhotoReady(loadedRendition(event.currentTarget))
+                }
                 onError={() => setPhotoReady(null)}
               />
             </picture>

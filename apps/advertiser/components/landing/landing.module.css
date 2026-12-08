@@ -629,7 +629,8 @@
   position: sticky;
   top: 0;
   z-index: 80;
-  height: 90px;
+  /* Wrapped navigation must contribute its full height to the page flow. */
+  height: auto;
   background: #ffffffed;
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
@@ -759,13 +760,16 @@
   to { transform: translate3d(0, 0, 0); }
 }
 @media (max-width: 760px) {
-  .landing :global(.landing-header) { height: 78px; }
   .landing :global(.landing-hero) { min-height: auto; padding-block: 32px 48px; }
   .landing :global(h1) { font-size: clamp(40px, 9.2vw, 64px); letter-spacing: -.062em; }
   .landing :global(.landing-hero-cities) { margin-top: 20px; }
 }
 @media (max-width: 380px) {
   .landing :global(h1) { font-size: clamp(37px, 10vw, 44px); }
+}
+/* In short viewports the header must scroll away instead of covering the page. */
+@media (max-height: 690px) {
+  .landing :global(.landing-header) { position: relative; }
 }
 @media (prefers-reduced-motion: reduce) {
   .landing :global(.landing-hero-copy > *) { animation: none !important; }

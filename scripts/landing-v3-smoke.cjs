@@ -164,6 +164,39 @@ async function assertNoSideEffects(context, evidence) {
 
 // Both public brand marks sit on the white editorial canvas. Check actual SVG
 // paint, not only the prop or CSS text color (which cannot override explicit fill).
+async function assertAdvertiserHeaderFlow(page, label) {
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  });
+  const geometry = await page.locator('.landing-header').evaluate(header => {
+    const box = element => {
+      const rect = element.getBoundingClientRect();
+      return { top: rect.top, bottom: rect.bottom };
+    };
+    return {
+      header: box(header),
+      hero: box(document.querySelector('.landing-hero')),
+      children: Array.from(header.children)
+        .filter(element => getComputedStyle(element).display !== 'none'
+          && element.getBoundingClientRect().height > 0)
+        .map(element => ({ name: element.className, ...box(element) })),
+      shortViewport: matchMedia('(max-height: 690px)').matches,
+      position: getComputedStyle(header).position,
+    };
+  });
+  assert.equal(geometry.children.length, 3, `${label}: logo, navigation and login must remain visible.`);
+  for (const child of geometry.children) {
+    assert.ok(child.top >= geometry.header.top - 1 && child.bottom <= geometry.header.bottom + 1,
+      `${label}: ${child.name} escapes the header: ${JSON.stringify(geometry)}`);
+  }
+  assert.ok(geometry.hero.top >= geometry.header.bottom - 1,
+    `${label}: hero overlaps header: ${JSON.stringify(geometry)}`);
+  if (geometry.shortViewport) {
+    assert.equal(geometry.position, 'relative', `${label}: header must scroll away in a short viewport.`);
+  }
+}
+
 async function assertAdvertiserBrand(page) {
   for (const region of ['header', 'footer']) {
     const logo = page.locator(`${region} a.landing-brand svg[role="img"][aria-label="TAD"]`);
@@ -715,6 +748,7 @@ async function main() {
       await summary.focus();
       await summary.press('Enter');
       assert.equal(await menu.evaluate(element => element.open), true);
+      await assertAdvertiserHeaderFlow(page, 'Advertiser mobile menu open');
       const qrTarget = menu.locator('a[href="#interaccion-qr"]');
       assert.ok(await qrTarget.count(), 'Mobile navigation must expose the passenger QR section.');
       const qrHeight = await qrTarget.evaluate(element => element.getBoundingClientRect().height);
@@ -740,6 +774,7 @@ async function main() {
         await page.setViewportSize({ width, height: width >= 1440 ? 1000 : 844 });
         await assertNoHorizontalOverflow(page, `Advertiser ${width}px`);
         await assertAdvertiserBrand(page);
+        await assertAdvertiserHeaderFlow(page, `Advertiser ${width}px`);
         if (screenshots) {
           await page.screenshot({ path: path.join(screenshots, `landing-v5-${width}-advertiser.png`), fullPage: true });
         }
@@ -754,6 +789,7 @@ async function main() {
         controlSelectors: ['.landing-hero-actions a[href="#experiencia"]', 'header a[href="/advertiser/login"]',
           '#campaign-city', '#campaign-objective', '#campaign-screens', '#campaign-months', '#campaign-production'],
         exerciseControls: async scenario => {
+          await assertAdvertiserHeaderFlow(page, scenario);
           const assertNarrowPreviewFlow = async () => {
             const summary = await page.locator('.landing-preview-summary').evaluate(element => {
               const entries = Array.from(element.children);
@@ -905,6 +941,7 @@ async function main() {
           }
           await assertAdvertiserLinks(staticPage);
           await assertAdvertiserBrand(staticPage);
+          await assertAdvertiserHeaderFlow(staticPage, `Advertiser no-JS ${width}px`);
           const chapters = staticPage.locator('#motion-story article');
           const art = chapters.locator('[data-static-art] svg');
           assert.equal(await art.count(), 3, 'Each static chapter must retain its editorial illustration');

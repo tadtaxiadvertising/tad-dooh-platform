@@ -277,6 +277,36 @@ async function assertQrEditorial(page, width, brand, action) {
   assert.equal(info.action, action);
 }
 
+async function assertQrUnderlay(page, label) {
+  const plate = page.locator('#interaccion-qr [data-qr-photo-plate]');
+  const info = await plate.evaluate(element => {
+    const underlay = element.querySelector('[data-qr-photo-placeholder]');
+    const svg = element.querySelector('img[src="/qr-passenger-journey.svg"]');
+    const photo = element.querySelector('[data-qr-photo-ad]').parentElement;
+    const frame = element.getBoundingClientRect();
+    const box = underlay.getBoundingClientRect();
+    const style = getComputedStyle(underlay);
+    return {
+      width: frame.width, height: frame.height,
+      sameSize: Math.abs(frame.width-box.width)<1 && Math.abs(frame.height-box.height)<1,
+      text: underlay.textContent.trim(), hidden: underlay.getAttribute('aria-hidden'),
+      visible: style.visibility, background: style.backgroundColor, color: style.color,
+      svgBackground: getComputedStyle(svg).backgroundColor,
+      svgReady: svg.complete && svg.naturalWidth > 0,
+      photoVisible: getComputedStyle(photo).visibility,
+    };
+  });
+  assert.ok(info.width > 0 && info.height > 0 && info.sameSize, label);
+  assert.equal(info.text, 'De la pantalla al celular', label);
+  assert.equal(info.hidden, 'true', label);
+  assert.equal(info.visible, 'visible', label);
+  assert.equal(info.background, 'rgb(23, 23, 23)', label);
+  assert.equal(info.color, 'rgb(255, 255, 255)', label);
+  assert.equal(info.svgBackground, 'rgba(0, 0, 0, 0)', label);
+  assert.equal(info.photoVisible, 'hidden', label);
+  return info;
+}
+
 async function assertAdvertiserProductFirst(page, scenario) {
   const hero = page.locator('.landing-hero');
   const geometry = await hero.evaluate(element => {
@@ -1036,6 +1066,9 @@ async function main() {
         await assertAdvertiserProductFirst(page, `Advertiser ${width}px`);
         await assertCabinPhoto(page, `Advertiser ${width}px`);
         if (screenshots) {
+          // A full-page screenshot alone does not guarantee lazy images loaded.
+          await assertQrEditorial(page, width, 'TU RESTAURANTE', 'VER EL MENÚ');
+          await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
           await page.screenshot({ path: path.join(screenshots, `landing-v5-${width}-advertiser.png`), fullPage: true });
         }
       }
@@ -1224,6 +1257,7 @@ async function main() {
           const qrPlate = staticPage.locator('#interaccion-qr [data-qr-photo-plate]');
           assert.equal(await qrPlate.locator('img[src="/qr-passenger-journey.svg"]').count(), 1);
           assert.equal(await qrPlate.locator('[data-qr-photo-ad]').evaluate(el => getComputedStyle(el).visibility), 'hidden');
+          await assertQrUnderlay(staticPage, `QR no-JS ${width}px`);
           const cabin = chapters.locator('[data-static-art="1"] [data-story-cabin-plate]');
           assert.equal(await cabin.count(), 1);
           assert.equal(await cabin.evaluate(el => getComputedStyle(el).visibility), 'hidden');
@@ -1240,11 +1274,120 @@ async function main() {
           assert.equal(await chapters.first().isVisible(), true,
             'No-JS narrative may not disappear on any supported viewport.');
           await assertNoHorizontalOverflow(staticPage, `Advertiser no-JS ${width}px`);
-          if (screenshots) await staticPage.screenshot({
-            path: path.join(screenshots, `landing-v5-${width}-advertiser-no-js.png`), fullPage: true });
+          if (screenshots) {
+            await qrPlate.scrollIntoViewIfNeeded();
+            await qrPlate.locator('img[src="/qr-passenger-journey.svg"]').evaluate(image => image.decode());
+            await staticPage.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+            await staticPage.screenshot({
+              path: path.join(screenshots, `landing-v5-${width}-advertiser-no-js.png`), fullPage: true });
+          }
         }
         await assertNoSideEffects(noJs, noJsEvidence);
       } finally { await noJs.close(); }
+    });
+
+    await check('QR editorial retains a painted underlay while local SVG and phone requests are pending', async () => {
+      const delayed = await browser.newContext({ viewport: { width: 390, height: 844 },
+        reducedMotion: 'reduce', serviceWorkers: 'block' });
+      const delayedEvidence = evidenceCollector();
+      await guardContext(delayed, base, delayedEvidence);
+      const delayedPage = await delayed.newPage();
+      recordErrors(delayedPage, delayedEvidence);
+      const assets = ['/qr-passenger-journey.svg', '/tad-phone-hand-v1.webp']
+        .map(asset => new URL(asset, base).href);
+      let release;
+      const gate = new Promise(resolve => { release = resolve; });
+      const held = new Set();
+      let allHeldResolve;
+      const allHeld = new Promise(resolve => { allHeldResolve = resolve; });
+      let interceptionTimeout;
+      await delayedPage.route(url => assets.includes(url.href), async route => {
+        assert.equal(route.request().method(), 'GET');
+        held.add(route.request().url());
+        if (held.size === assets.length) allHeldResolve();
+        await gate;
+        await route.continue();
+      });
+      try {
+        const observed = Promise.all(assets.map(url => delayedPage.waitForRequest(request => request.url() === url)));
+        await Promise.all([observed, (async () => {
+          const response = await delayedPage.goto(base.href, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+          assert.equal(response.status(), 200);
+          await rejectCookies(delayedPage);
+          await delayedPage.locator('[data-qr-photo-plate]').scrollIntoViewIfNeeded();
+        })()]);
+        // A request event can precede the route callback. Wait for the actual
+        // interception acknowledgements, not just request initiation.
+        await Promise.race([allHeld, new Promise((_, reject) => {
+          interceptionTimeout = setTimeout(() => reject(new Error(
+            'QR requests not intercepted: ' + assets.filter(url => !held.has(url)).join(', '),
+          )), 30_000);
+        })]);
+        assert.deepEqual([...held].sort(), [...assets].sort(), 'Both QR requests must be held');
+        const before = await assertQrUnderlay(delayedPage, 'Pending QR assets');
+        assert.equal(before.svgReady, false);
+        if (screenshots) await delayedPage.locator('[data-qr-photo-plate]').screenshot({
+          path: path.join(screenshots, 'landing-qr-pending-390.png') });
+        release();
+        // Require natural load and readiness, without forcing img.decode().
+        await delayedPage.locator('[data-qr-photo-ad]').waitFor({ state: 'visible' });
+        await assertQrEditorial(delayedPage, 390, 'TU RESTAURANTE', 'VER EL MENÚ');
+        if (screenshots) await delayedPage.locator('[data-qr-photo-plate]').screenshot({
+          path: path.join(screenshots, 'landing-qr-loaded-390.png') });
+        await assertNoSideEffects(delayed, delayedEvidence);
+      } finally {
+        clearTimeout(interceptionTimeout);
+        release();
+        await delayed.close();
+      }
+    });
+
+    await check('QR editorial falls back after real image decode errors, including without JS', async () => {
+      for (const [width, mode, js] of [[320, 'hand', true], [960, 'cabin', true],
+        [961, 'all', true], [390, 'all', false]]) {
+        const scenario = await browser.newContext({ viewport: { width, height: 844 },
+          javaScriptEnabled: js, reducedMotion: 'reduce', serviceWorkers: 'block' });
+        const failureEvidence = evidenceCollector();
+        await guardContext(scenario, base, failureEvidence);
+        const failurePage = await scenario.newPage();
+        recordErrors(failurePage, failureEvidence);
+        const svg = '/qr-passenger-journey.svg';
+        const cabin = width <= 960 ? '/tad-cabin-mobile-v3.webp' : '/tad-cabin-desktop-v3.webp';
+        const hand = '/tad-phone-hand-v1.webp';
+        const broken = mode === 'hand' ? [hand] : mode === 'cabin' ? [cabin] : [svg, cabin, hand];
+        const intercepted = new Set();
+        // Exact same-origin image URLs only. HTTP 200 corrupt bytes exercise
+        // actual browser image decoding without weakening console/error guards.
+        await failurePage.route(url => broken.some(asset => new URL(asset, base).href === url.href), async route => {
+          assert.equal(route.request().method(), 'GET');
+          const pathname = new URL(route.request().url()).pathname;
+          intercepted.add(pathname);
+          await route.fulfill({ status: 200,
+            contentType: pathname.endsWith('.svg') ? 'image/svg+xml' : 'image/webp',
+            body: 'not an image' });
+        });
+        try {
+          const response = await failurePage.goto(base.href, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+          assert.equal(response.status(), 200);
+          if (js) await rejectCookies(failurePage);
+          const plate = failurePage.locator('[data-qr-photo-plate]');
+          await plate.scrollIntoViewIfNeeded();
+          await failurePage.waitForFunction(() => [...document.querySelectorAll('[data-qr-photo-plate] img')].every(image => image.complete));
+          const images = await plate.locator('img').evaluateAll(elements => elements.map(image => ({
+            pathname: new URL(image.currentSrc || image.src).pathname, width: image.naturalWidth,
+          })));
+          assert.equal(images.length, 3);
+          for (const image of images) assert.equal(image.width > 0, !broken.includes(image.pathname),
+            'Unexpected image decode state: ' + JSON.stringify(image));
+          assert.deepEqual([...intercepted].sort(), [...broken].sort());
+          const info = await assertQrUnderlay(failurePage, `QR decode failure ${width} ${mode} JS=${js}`);
+          assert.equal(info.svgReady, mode !== 'all');
+          await assertNoHorizontalOverflow(failurePage, `QR decode failure ${width}`);
+          if (screenshots) await plate.screenshot({
+            path: path.join(screenshots, `landing-qr-fallback-${width}-${mode}-${js ? 'js' : 'nojs'}.png`) });
+          await assertNoSideEffects(scenario, failureEvidence);
+        } finally { await scenario.close(); }
+      }
     });
 
     await check('Slow 3G preserves content and readable simulation', async () => {

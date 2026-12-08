@@ -204,6 +204,14 @@ export default function PassengerQrStory({ brandName = "" }: Props) {
         </div>
         <figure className={styles.editorial}>
           <div className={styles.editorialPlate} data-qr-photo-plate>
+            <div
+              className={styles.editorialPlaceholder}
+              data-qr-photo-placeholder
+              aria-hidden="true"
+            >
+              <ScanLine aria-hidden="true" />
+              <span>De la pantalla al celular</span>
+            </div>
             <img
               src="/qr-passenger-journey.svg"
               width={1024}

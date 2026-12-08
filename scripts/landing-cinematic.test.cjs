@@ -286,3 +286,12 @@ test("QR narrative uses neutral TAD chrome instead of ochre and brown", () => {
   assert.equal(palettes.length, 6);
   assert.equal(new Set(palettes.map(match => match[1])).size, 6);
 });
+
+test("QR editorial plate has a network-independent underlay before any image", () => {
+  const story = read("apps/advertiser/components/landing/PassengerQrStory.tsx");
+  const css = read("apps/advertiser/components/landing/passenger-qr-story.module.css");
+  assert.match(story, /data-qr-photo-plate>[\s\S]*?data-qr-photo-placeholder[\s\S]*?aria-hidden="true"[\s\S]*?De la pantalla al celular[\s\S]*?<img\s+src="\/qr-passenger-journey\.svg"/);
+  assert.match(css, /\.editorialPlaceholder\s*\{[^}]*position:\s*absolute;[^}]*inset:\s*0;[^}]*background:\s*#171717;[^}]*color:\s*#ffffff;/);
+  assert.match(css, /\.editorialPlate > img\s*\{\s*background:\s*transparent;\s*color:\s*transparent;/);
+  assert.match(story, /src="\/qr-passenger-journey\.svg"[\s\S]*?loading="lazy"[\s\S]*?alt="Ilustración del interior de un taxi/);
+});

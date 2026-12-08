@@ -5,7 +5,7 @@
  * Read-only release drift probe for the PUBLIC advertiser landing.
  *
  * No credentials, databases, cookies, environment variables or production writes.
- * Distinct exit codes: 0 = V6 confirmed, 2 = older/unexpected HTML,
+ * Distinct exit codes: 0 = current V6 CRO copy confirmed, 2 = older/unexpected HTML,
  * 3 = transport/error response. Only the canonical public domain or loopback.
  */
 
@@ -34,11 +34,17 @@ function renderedMarkup(html) {
 function inspectHtml(html) {
   const normalized = renderedMarkup(html).replace(/\s+/g, " ");
   const hasStory = /id=["']motion-story["']/.test(normalized);
-  const hasHeadline = normalized.includes("Tu marca no espera.") &&
-    normalized.includes("Va a su encuentro.");
+  const headings = [...normalized.matchAll(/<h1\b([^>]*)>([\s\S]*?)<\/h1\s*>/gi)];
+  const textOf = match => match[2].replace(/<br\b[^>]*>/gi, " ").replace(/<[^>]*>/g, "")
+    .replace(/\s+/g, " ").trim();
+  const hero = headings.filter(match => /\sid=["']hero-title["'](?=\s|$)/i.test(match[1]));
+  const hasHeadline = headings.length === 1 && hero.length === 1
+    && textOf(hero[0]) === "Anuncia tu negocio en pantallas dentro de taxis.";
+  const legacyHeadline = headings.some(match => textOf(match) === "Tu marca no espera. Va a su encuentro.");
   const oldHeadline = normalized.includes("en primera fila.");
   return {
-    version: hasStory && hasHeadline ? "motion-v6" : oldHeadline ? "pre-v6" : "unknown",
+    version: hasStory && hasHeadline ? "motion-v6-cro"
+      : hasStory && legacyHeadline ? "motion-v6" : oldHeadline ? "pre-v6" : "unknown",
     hasStory,
     hasHeadline,
     oldHeadline,
@@ -114,7 +120,7 @@ async function probe(url, get = globalThis.fetch, { requireMilestone = false } =
   }
   const fingerprint = inspectHtml(html);
   const milestone = inspectMilestone(html);
-  const v6 = fingerprint.version === "motion-v6";
+  const v6 = fingerprint.version === "motion-v6-cro";
   const accepted = v6 && (!requireMilestone || milestone.confirmed);
   return {
     exitCode: accepted ? 0 : 2,

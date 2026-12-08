@@ -20,12 +20,27 @@ test("probe is restricted to canonical public root or HTTP loopback", () => {
   ]) assert.throws(() => checkUrl(url), /Target must/);
 });
 
-test("V6 marker and hero must both exist in server HTML", () => {
-  assert.deepEqual(inspectHtml('<section id="motion-story"></section><h1>Tu marca no espera.<br/>Va a su encuentro.</h1>'), {
-    version: "motion-v6", hasStory: true, hasHeadline: true, oldHeadline: false,
+const storyMarker = '<section id="motion-story"></section>';
+const currentHero = '<h1 id="hero-title">Anuncia tu negocio<br/><span>en pantallas dentro de taxis.</span></h1>';
+const previousHero = '<h1 id="hero-title">Tu marca no espera.<br/><span>Va a su encuentro.</span></h1>';
+
+test("current CRO copy must appear in the real single H1 with the V6 story marker", () => {
+  assert.deepEqual(inspectHtml(storyMarker + currentHero), {
+    version: "motion-v6-cro", hasStory: true, hasHeadline: true, oldHeadline: false,
   });
+  assert.equal(inspectHtml(storyMarker + previousHero).version, "motion-v6");
   assert.equal(inspectHtml("<h1>Tu marca, en primera fila.</h1>").version, "pre-v6");
-  assert.equal(inspectHtml('<section id="motion-story"></section>').version, "unknown");
+  for (const html of [
+    storyMarker,
+    currentHero,
+    storyMarker + previousHero + '<p>Anuncia tu negocio en pantallas dentro de taxis.</p>',
+    storyMarker + '<p>Anuncia tu negocio en pantallas dentro de taxis.</p>',
+    storyMarker + '<script>' + JSON.stringify(currentHero) + '</script>',
+    storyMarker + '<!--' + currentHero + '-->',
+    storyMarker + '<template>' + currentHero + '</template>',
+    storyMarker + currentHero + '<h1>Another heading</h1>',
+    storyMarker + currentHero.replace('id="hero-title"', 'id="other"'),
+  ]) assert.notEqual(inspectHtml(html).version, "motion-v6-cro");
 });
 
 function fakeResponse(body, {
@@ -41,14 +56,15 @@ function fakeResponse(body, {
 
 test("probe distinguishes V6, old deploy, and transport errors without redirects", async () => {
   const root = "http://127.0.0.1:3993/";
-  const good = '<section id="motion-story">Tu marca no espera. Va a su encuentro.</section>';
+  const good = storyMarker + currentHero;
   let options;
   const current = await probe(root, async (_, args) => {
     options = args;
     return fakeResponse(good);
   });
   assert.equal(current.exitCode, 0);
-  assert.equal(current.version, "motion-v6");
+  assert.equal(current.version, "motion-v6-cro");
+  assert.equal((await probe(root, async () => fakeResponse(storyMarker + previousHero))).exitCode, 2);
   assert.equal(options.redirect, "manual");
   assert.equal(options.cache, "no-store");
   assert.equal((await probe(root, async () => fakeResponse("en primera fila."))).exitCode, 2);
@@ -63,7 +79,7 @@ test("probe distinguishes V6, old deploy, and transport errors without redirects
 });
 
 
-const v6 = '<section id="motion-story"></section><h1>Tu marca no espera. Va a su encuentro.</h1>';
+const v6 = storyMarker + currentHero;
 const sectors = ["Restaurante", "Comercio", "Evento", "Inmobiliaria", "Hotel", "Servicios"];
 const cabin = '<div data-cabin-illustration="true"></div>';
 const creative = '<div data-qr-creative="true"></div>';
@@ -89,7 +105,7 @@ test("milestone confirms actual SSR feature markers, not just original V6 copy",
   assert.equal(inspectHtml('<script>' + JSON.stringify(v6) + '</script>').version, "unknown");
 });
 
-test("strict milestone probe rejects stale V6, preserving legacy exit code behavior", async () => {
+test("strict milestone probe rejects missing markers and previous hero copy", async () => {
   const root = "http://127.0.0.1:3993/";
   const options = { requireMilestone: true };
   const old = await probe(root, async () => fakeResponse(v6));
@@ -98,6 +114,11 @@ test("strict milestone probe rejects stale V6, preserving legacy exit code behav
   const strict = await probe(root, async () => fakeResponse(v6), options);
   assert.equal(strict.exitCode, 2);
   assert.equal(strict.reason, "milestone-drift");
+  const legacyComplete = complete.replace(currentHero, previousHero);
+  const legacy = await probe(root, async () => fakeResponse(legacyComplete), options);
+  assert.equal(legacy.exitCode, 2);
+  assert.equal(legacy.reason, "release-drift");
+  assert.equal(legacy.milestone.confirmed, true);
   const current = await probe(root, async () => fakeResponse(complete), options);
   assert.equal(current.exitCode, 0);
   assert.equal(current.milestone.confirmed, true);

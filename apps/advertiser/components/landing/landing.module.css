@@ -815,3 +815,12 @@
 /* Keep the referral announcement mounted for assistive technology. */
 .landing :global(.landing-referral-status) { margin: 0; color: #4b4b45; font-size: 13px; line-height: 1.5; }
 .landing :global(.landing-referral-status:not(:empty)) { margin-top: 16px; padding: 12px 14px; border: 1px solid #c9b765; border-radius: 8px; background: #fff7d6; }
+
+/* Product first: source order is also the mobile reading and keyboard order.
+   The desktop grid keeps the introduction and scene side by side, followed
+   by a second row of optional personalization. No duplicated preview. */
+.landing :global(.landing-hero) { row-gap: 20px; }
+.landing :global(.landing-hero-context),
+.landing :global(.landing-hero-editor) { align-self: start; min-width: 0; }
+.landing :global(.landing-hero-context .landing-hero-cities) { margin-top: 0; }
+.landing :global(.landing-hero-editor) { display: grid; gap: 12px; }

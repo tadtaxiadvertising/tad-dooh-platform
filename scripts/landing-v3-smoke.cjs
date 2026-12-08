@@ -382,6 +382,47 @@ async function collectScrollGeometry(page, mode) {
   return { mode, ...geometry };
 }
 
+async function assertQrSteps(page, label) {
+  const list = page.locator('#interaccion-qr > ol');
+  assert.equal(await list.count(), 1, label);
+  const info = await list.evaluate(element => {
+    const bounds = element.getBoundingClientRect();
+    const items = [...element.children].map(li => {
+      const heading = li.querySelector('h3');
+      const copy = li.querySelector('p');
+      const rect = li.getBoundingClientRect();
+      const fits = [li, heading, copy, heading.parentElement].every(node => {
+        const box = node.getBoundingClientRect();
+        return box.left >= bounds.left - 1 && box.right <= bounds.right + 1
+          && node.scrollWidth <= node.clientWidth + 1;
+      });
+      return { heading: heading.textContent.trim(), copy: copy.textContent.trim(),
+        top: rect.top, bottom: rect.bottom, fits, font: parseFloat(getComputedStyle(copy).fontSize),
+        visible: getComputedStyle(copy).visibility === 'visible' && copy.getBoundingClientRect().height > 0 };
+    });
+    return { items, available: element.parentElement.clientWidth,
+      gap: getComputedStyle(element).rowGap, columns: getComputedStyle(element).gridTemplateColumns,
+      left: bounds.left, right: bounds.right, viewport: innerWidth };
+  });
+  assert.equal(info.items.length, 3, label);
+  assert.deepEqual(info.items.map(item => item.heading), [
+    'El pasajero descubre la promoción', 'Decide escanear el QR', 'Explora la oferta de la marca',
+  ], label);
+  assert.match(info.items[0].copy, /reposacabezas del copiloto/);
+  assert.match(info.items[1].copy, /voluntariamente/);
+  assert.match(info.items[2].copy, /no implica una compra garantizada/);
+  assert.ok(info.left >= -1 && info.right <= info.viewport + 1, label + ': list bounds');
+  for (const item of info.items) assert.ok(item.visible && item.fits && item.font >= 13,
+    label + ': step text must fit and remain readable: ' + JSON.stringify(item));
+  if (info.available <= 924) {
+    assert.equal(info.gap, '0px', label + ': compact list');
+    for (let i = 1; i < info.items.length; i++) assert.ok(info.items[i].top >= info.items[i - 1].bottom - 1,
+      label + ': sequential list rows');
+  } else {
+    assert.equal(info.gap, '18px', label + ': desktop cards');
+  }
+}
+
 async function assertAdvertiserProductFirst(page, scenario) {
   const hero = page.locator('.landing-hero');
   const geometry = await hero.evaluate(element => {
@@ -821,6 +862,7 @@ async function main() {
       assert.ok(contrast.length >= 10, 'Measure actual QR section text');
       for (const entry of contrast) assert.ok(entry.ratio >= 4.5, 'QR contrast: ' + JSON.stringify(entry));
 
+      await assertQrSteps(page, 'QR desktop steps');
       const brand = page.locator('#hero-brand-name');
       await brand.fill('Café TAD');
       assert.ok((await story.innerText()).includes('Café TAD'),
@@ -843,6 +885,7 @@ async function main() {
         for (const width of [320, 390, 800]) {
           await page.setViewportSize({ width, height: 844 });
           await assertQrEditorial(page, width, 'Café TAD', 'VER PRODUCTOS');
+          await assertQrSteps(page, 'QR steps ' + width);
           const action = await scan.boundingBox();
           const offer = await destination.boundingBox();
           assert.ok(action && offer, 'QR action and offer must be rendered');
@@ -1197,6 +1240,7 @@ async function main() {
         exerciseControls: async scenario => {
           await assertAdvertiserHeaderFlow(page, scenario);
           await assertAdvertiserProductFirst(page, scenario);
+          await assertQrSteps(page, scenario);
           const assertNarrowPreviewFlow = async () => {
             const layout = await panel.evaluate(element => {
               const campaign = element.querySelector('.landing-campaign-panel');
@@ -1394,6 +1438,7 @@ async function main() {
           assert.equal(await qrPlate.locator('img[src="/qr-passenger-journey.svg"]').count(), 1);
           assert.equal(await qrPlate.locator('[data-qr-photo-ad]').evaluate(el => getComputedStyle(el).visibility), 'hidden');
           await assertQrUnderlay(staticPage, `QR no-JS ${width}px`);
+          await assertQrSteps(staticPage, `QR steps no-JS ${width}px`);
           const cabin = chapters.locator('[data-static-art="1"] [data-story-cabin-plate]');
           assert.equal(await cabin.count(), 1);
           assert.equal(await cabin.evaluate(el => getComputedStyle(el).visibility), 'hidden');

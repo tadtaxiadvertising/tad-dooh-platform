@@ -49,6 +49,17 @@ test("Advertiser hero illustrates a mounted passenger display without external a
   assert.match(css, /overflow-wrap: anywhere;/);
   assert.doesNotMatch(css, /url\(/i);
   assert.doesNotMatch(scene, /fetch\(|localStorage|dangerouslySetInnerHTML/);
+  const middleware = read("apps/advertiser/middleware.ts");
+  for (const asset of ["tad-cabin-desktop-v3.webp", "tad-cabin-mobile-v3.webp"]) {
+    const bytes = fs.readFileSync(path.join(root, "apps/advertiser/public", asset));
+    assert.ok(bytes.length <= 200 * 1024);
+    assert.equal(bytes.toString("ascii", 0, 4), "RIFF");
+    assert.equal(bytes.toString("ascii", 8, 12), "WEBP");
+    assert.ok(scene.includes("/" + asset));
+    assert.ok(middleware.includes(`"/${asset}"`));
+  }
+  assert.match(scene, /onError=\{\(\) => setPhotoReady\(null\)\}/);
+  assert.match(css, /visibility: hidden;/);
 });
 
 test("Driver chapters are reversible and do not change the earnings helper", () => {

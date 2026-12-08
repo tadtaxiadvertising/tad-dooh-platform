@@ -156,6 +156,38 @@ async function assertAdvertiserHeaderFlow(page, scenario) {
 }
 
 // Keep the product before optional controls in source and visual flow.
+async function assertCabinPhoto(page, scenario) {
+  await page.waitForFunction(() => {
+    const img = document.querySelector('[data-cabin-photo]');
+    const frame = img?.closest('[data-photo-ready]');
+    const mobile = matchMedia('(max-width: 960px)').matches;
+    return img?.complete && img.naturalWidth > 0
+      && frame?.getAttribute('data-photo-ready') === (mobile ? 'mobile' : 'desktop');
+  });
+  const geometry = await page.locator('[data-cabin-photo]').evaluate(img => {
+    const frame = img.closest('[data-photo-ready]');
+    const screen = frame.querySelector('.landing-screen');
+    const content = screen.querySelector('.landing-screen-content');
+    const plate = frame.getBoundingClientRect();
+    const ad = screen.getBoundingClientRect();
+    return {
+      source: img.currentSrc,
+      mobile: matchMedia('(max-width: 960px)').matches,
+      visible: getComputedStyle(img).visibility === 'visible',
+      actual: [(ad.left-plate.left)/plate.width, (ad.top-plate.top)/plate.height,
+        ad.width/plate.width, ad.height/plate.height],
+      fits: content.scrollWidth <= content.clientWidth + 1 && content.scrollHeight <= content.clientHeight + 1,
+    };
+  });
+  assert.ok(geometry.visible, scenario + ': decoded photo must be visible');
+  assert.ok(geometry.source.endsWith(geometry.mobile ? '/tad-cabin-mobile-v3.webp' : '/tad-cabin-desktop-v3.webp'));
+  const expected = geometry.mobile ? [.2044444444,.1844444444,.4766666667,.29]
+    : [.4453665284,.1721991701,.2966804979,.270746888];
+  for (let i=0;i<4;i++) assert.ok(Math.abs(geometry.actual[i]-expected[i])<.005,
+    scenario + ': photographic screen alignment: ' + JSON.stringify(geometry));
+  assert.ok(geometry.fits, scenario + ': creative must fit the photographed display');
+}
+
 async function assertAdvertiserProductFirst(page, scenario) {
   const hero = page.locator('.landing-hero');
   const geometry = await hero.evaluate(element => {
@@ -446,6 +478,12 @@ async function main() {
       assert.equal(await brand.getAttribute('maxlength'), '24');
       assert.equal(await scene.locator('[data-cabin-illustration]').count(), 1);
       assert.match(await scene.getAttribute('aria-label'), /reposacabezas del copiloto/);
+      for (const asset of ['tad-cabin-desktop-v3.webp', 'tad-cabin-mobile-v3.webp']) {
+        const response = await page.request.get(new URL('/' + asset, base).href, { maxRedirects: 0 });
+        assert.equal(response.status(), 200, asset + ' must not redirect to login');
+        assert.equal((response.headers()['content-type'] || '').split(';')[0].trim(), 'image/webp');
+      }
+      await assertCabinPhoto(page, 'initial desktop');
       const mounted = await scene.evaluate(element => {
         const display = element.querySelector('.landing-screen');
         const outer = element.getBoundingClientRect();
@@ -467,8 +505,10 @@ async function main() {
       assert.ok((await screen.innerText()).includes('Café TAD'));
       await brand.fill('<img src=x onerror=1>');
       assert.ok((await screen.innerText()).includes('<img src=x onerror=1>'));
-      assert.equal(await scene.locator('img').count(), 0, 'Brand text must not become markup.');
+      assert.equal(await scene.locator('img:not([data-cabin-photo])').count(), 0, 'Brand text must not become markup.');
+      assert.equal(await scene.locator('img[data-cabin-photo]').count(), 1);
       await brand.fill('M'.repeat(24));
+      await assertCabinPhoto(page, '24-character brand');
       await brand.press('End');
       await brand.press('N');
       assert.equal(await brand.inputValue(), 'M'.repeat(24), 'Typing past the limit must be blocked.');
@@ -846,6 +886,7 @@ async function main() {
         await assertAdvertiserBrand(page);
         await assertAdvertiserHeaderFlow(page, `Advertiser ${width}px`);
         await assertAdvertiserProductFirst(page, `Advertiser ${width}px`);
+        await assertCabinPhoto(page, `Advertiser ${width}px`);
         if (screenshots) {
           await page.screenshot({ path: path.join(screenshots, `landing-v5-${width}-advertiser.png`), fullPage: true });
         }
@@ -1017,6 +1058,8 @@ async function main() {
           await assertAdvertiserBrand(staticPage);
           await assertAdvertiserHeaderFlow(staticPage, `Advertiser no-JS ${width}px`);
           await assertAdvertiserProductFirst(staticPage, `Advertiser no-JS ${width}px`);
+          assert.equal(await staticPage.locator('[data-photo-ready]').count(), 0);
+          assert.equal(await staticPage.locator('[data-cabin-photo]').evaluate(img => getComputedStyle(img).visibility), 'hidden');
           const chapters = staticPage.locator('#motion-story article');
           const art = chapters.locator('[data-static-art] svg');
           assert.equal(await art.count(), 3, 'Each static chapter must retain its editorial illustration');

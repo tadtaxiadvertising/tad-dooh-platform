@@ -99,6 +99,63 @@ function ExteriorPhoto() {
   );
 }
 
+/** Keep the approved hero cabin geometry and its creative on one plate. */
+function storyCabinRendition(
+  image: HTMLImageElement,
+): "desktop" | "mobile" | null {
+  if (!image.complete || !image.naturalWidth) return null;
+  if (image.currentSrc.endsWith("/tad-cabin-desktop-v3.webp")) return "desktop";
+  if (image.currentSrc.endsWith("/tad-cabin-mobile-v3.webp")) return "mobile";
+  return null;
+}
+
+function StoryCabinPhoto({ brand }: { brand: string }) {
+  const imageRef = useRef<HTMLImageElement>(null);
+  const [rendition, setRendition] = useState<"desktop" | "mobile" | null>(null);
+
+  useEffect(() => {
+    if (imageRef.current) setRendition(storyCabinRendition(imageRef.current));
+  }, []);
+
+  return (
+    <div
+      className={styles.storyCabin}
+      data-story-cabin-ready={rendition ?? undefined}
+      aria-hidden="true"
+    >
+      <div className={styles.storyCabinPlate} data-story-cabin-plate>
+        <picture>
+          <source
+            media="(max-width: 960px)"
+            srcSet="/tad-cabin-mobile-v3.webp"
+          />
+          <img
+            ref={imageRef}
+            src="/tad-cabin-desktop-v3.webp"
+            width={1200}
+            height={800}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            onLoad={(event) =>
+              setRendition(storyCabinRendition(event.currentTarget))
+            }
+            onError={() => setRendition(null)}
+          />
+        </picture>
+        <div
+          className={styles.storyCabinAd}
+          data-story-cabin-ad
+          data-long-brand={brand.length > 12 ? "true" : undefined}
+        >
+          <span>TAD · SIMULACIÓN</span>
+          <strong>{brand}</strong>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /**
  * Scrubbed narrative built from local art and an optional photo. This component never
  * contacts the player, telemetry API or advertiser storage.
@@ -140,7 +197,7 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
     interpolateScrollProgress(
       scrollYProgress.get(),
       [0.26, 0.44, 0.66],
-      [0.78, 1, 1.04],
+      [0.97, 1, 1.02],
     ),
   );
   const reportOpacity = useTransform(() =>
@@ -172,6 +229,11 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
   );
   const progressWidth = useTransform(scrollYProgress, [0, 1], ["0%", "100%"]);
   const captions = [firstCaption, secondCaption, thirdCaption];
+  const staticArtClasses = [
+    styles.staticExterior,
+    styles.staticCabin,
+    styles.staticArtFrame,
+  ];
   const displayBrand =
     brandName.trim().replace(/\s+/g, " ").slice(0, 24) || "TU MARCA";
 
@@ -271,6 +333,7 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
                 </div>
               </div>
               <div className={styles.mount} />
+              <StoryCabinPhoto brand={displayBrand} />
               <span className={styles.deviceCaption}>
                 PANTALLA DETRÁS DEL REPOSACABEZAS DEL COPILOTO
               </span>
@@ -328,13 +391,10 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
               {chapter.number} · {chapter.eyebrow}
             </span>
             <div className={styles.staticPicture} data-static-art={index}>
-              <div
-                className={
-                  index === 0 ? styles.staticExterior : styles.staticArtFrame
-                }
-              >
+              <div className={staticArtClasses[index]}>
                 <StoryChapterArt chapter={index} />
                 {index === 0 && <ExteriorPhoto />}
+                {index === 1 && <StoryCabinPhoto brand={displayBrand} />}
               </div>
               <span>
                 {index === 0

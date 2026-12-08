@@ -148,3 +148,21 @@ test("exterior photography keeps local lazy assets and original art fallback", (
   assert.match(storyCss, /\.exteriorPhoto\[data-exterior-ready="true"\] \{ visibility: visible; \}/);
   assert.match(storyCss, /object-fit: contain/);
 });
+
+test("narrative cabin reuses hero V3 assets and measured screen geometry", () => {
+  const heroCss = read("apps/advertiser/components/landing/cabin-hero.module.css");
+  for (const name of ["tad-cabin-desktop-v3.webp", "tad-cabin-mobile-v3.webp"]) {
+    assert.ok(story.includes("/" + name));
+    assert.ok(fs.statSync(path.join(root, "apps/advertiser/public", name)).size <= 200 * 1024);
+  }
+  for (const position of ["44.53665284%", "17.21991701%", "29.66804979%",
+    "27.07468880%", "20.44444444%", "18.44444444%", "47.66666667%", "29%"]) {
+    assert.ok(heroCss.includes(position) && storyCss.includes(position), position);
+  }
+  assert.equal((story.match(/<StoryCabinPhoto brand=\{displayBrand\} \/>/g) || []).length, 2);
+  assert.match(story, /onError=\{\(\) => setRendition\(null\)\}/);
+  assert.match(storyCss, /storyCabin\[data-story-cabin-ready="desktop"\] \{ visibility: visible; \}/);
+  assert.match(storyCss, /storyCabin\[data-story-cabin-ready="mobile"\] \{ visibility: visible; \}/);
+  assert.match(story, /<div className=\{styles\.headrest\} \/>/);
+  assert.match(story, /<StoryChapterArt chapter=\{index\} \/>/);
+});

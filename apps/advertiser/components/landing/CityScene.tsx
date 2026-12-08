@@ -4,7 +4,15 @@ import {
   type LandingRole,
 } from "../../lib/landing/model";
 import { OBJECTIVES, type DemoObjective } from "../../lib/landing/content";
+import { useEffect, useRef, useState } from "react";
 import styles from "./cabin-hero.module.css";
+
+function loadedRendition(image: HTMLImageElement): "desktop" | "mobile" | null {
+  if (!image.complete || !image.naturalWidth) return null;
+  if (image.currentSrc.endsWith("/tad-cabin-desktop-v3.webp")) return "desktop";
+  if (image.currentSrc.endsWith("/tad-cabin-mobile-v3.webp")) return "mobile";
+  return null;
+}
 
 export default function CityScene({
   role = "advertiser",
@@ -17,6 +25,11 @@ export default function CityScene({
   objective?: DemoObjective;
   brandName?: string;
 }) {
+  const photoRef = useRef<HTMLImageElement>(null);
+  const [photoReady, setPhotoReady] = useState<"desktop" | "mobile" | null>(null);
+  useEffect(() => {
+    if (photoRef.current) setPhotoReady(loadedRendition(photoRef.current));
+  }, []);
   // Text is for this illustrative preview only: no persistence or analytics.
   const displayBrand = brandName.trim().replace(/\s+/g, " ").slice(0, 24);
   const preview = {
@@ -83,6 +96,21 @@ export default function CityScene({
       ? `, escenario ${CITIES[city]}, objetivo ${OBJECTIVES[objective]}` +
         (displayBrand ? `, marca de ejemplo ${displayBrand}` : "")
       : "");
+  const screen = (
+    <div className="landing-screen">
+      <div className="landing-screen-camera" />
+      <div className="landing-screen-content">
+        <span className="landing-screen-tag">{scene.tag}</span>
+        <strong>{scene.title}</strong>
+        <div className="landing-screen-footer">
+          <span>
+            TAD<span className="landing-brand-dot">.</span>
+          </span>
+          <span>PUBLICIDAD EN MOVIMIENTO ↗</span>
+        </div>
+      </div>
+    </div>
+  );
   return (
     <div
       className={sceneClassName}
@@ -95,51 +123,59 @@ export default function CityScene({
       aria-label={sceneAriaLabel}
       role="img"
     >
-      {role === "advertiser" ? (
-        <div aria-hidden="true" data-cabin-illustration>
-          <div className={styles.window} />
-          <div className={styles.seat} />
-          <div className={styles.passenger} />
-        </div>
-      ) : (
-        <div className="landing-scene-grid" />
-      )}
       <div className="landing-scene-label">
         <span />{" "}
         {role === "advertiser"
-          ? `ESCENA · ${CITIES[city].toUpperCase()}`
+          ? `CAMPAÑA ILUSTRATIVA · ${CITIES[city].toUpperCase()}`
           : scene.label}
       </div>
-      {role === "driver" && (
-        <>
-          <div className="landing-orbit landing-orbit-one" />
-          <div className="landing-orbit landing-orbit-two" />
-          <div className="landing-road">
-            <span />
-            <span />
-            <span />
+      <div
+        className={role === "advertiser" ? styles.frame : styles.legacyFrame}
+        data-photo-ready={role === "advertiser" ? photoReady ?? undefined : undefined}
+      >
+        {role === "advertiser" ? (
+          <div aria-hidden="true" data-cabin-illustration>
+            <div className={styles.window} />
+            <div className={styles.seat} />
+            <div className={styles.passenger} />
+            <picture className={styles.photo}>
+              <source media="(max-width: 960px)" srcSet="/tad-cabin-mobile-v3.webp" />
+              <img
+                ref={photoRef}
+                data-cabin-photo
+                src="/tad-cabin-desktop-v3.webp"
+                width={1200}
+                height={800}
+                alt=""
+                loading="eager"
+                fetchPriority="high"
+                onLoad={(event) => setPhotoReady(loadedRendition(event.currentTarget))}
+                onError={() => setPhotoReady(null)}
+              />
+            </picture>
           </div>
-          <div className="landing-taxi">
-            <div className="landing-taxi-roof">TAXI</div>
-            <div className="landing-taxi-window" />
-            <div className="landing-taxi-door" />
-            <div className="landing-wheel landing-wheel-left" />
-            <div className="landing-wheel landing-wheel-right" />
-          </div>
-        </>
-      )}
-      <div className="landing-screen">
-        <div className="landing-screen-camera" />
-        <div className="landing-screen-content">
-          <span className="landing-screen-tag">{scene.tag}</span>
-          <strong>{scene.title}</strong>
-          <div className="landing-screen-footer">
-            <span>
-              TAD<span className="landing-brand-dot">.</span>
-            </span>
-            <span>PUBLICIDAD EN MOVIMIENTO ↗</span>
-          </div>
-        </div>
+        ) : (
+          <div className="landing-scene-grid" />
+        )}
+        {role === "driver" && (
+          <>
+            <div className="landing-orbit landing-orbit-one" />
+            <div className="landing-orbit landing-orbit-two" />
+            <div className="landing-road">
+              <span />
+              <span />
+              <span />
+            </div>
+            <div className="landing-taxi">
+              <div className="landing-taxi-roof">TAXI</div>
+              <div className="landing-taxi-window" />
+              <div className="landing-taxi-door" />
+              <div className="landing-wheel landing-wheel-left" />
+              <div className="landing-wheel landing-wheel-right" />
+            </div>
+          </>
+        )}
+        {screen}
       </div>
       <div className="landing-scene-note">
         <span>{role === "advertiser" ? "01" : "02"} /</span>

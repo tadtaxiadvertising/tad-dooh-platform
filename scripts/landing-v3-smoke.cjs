@@ -678,6 +678,17 @@ async function main() {
       assert.equal((handResponse.headers()['content-type'] || '').split(';')[0].trim(), 'image/webp');
       await assertQrEditorial(page, page.viewportSize().width, 'TU RESTAURANTE', 'VER EL MENÚ');
 
+      const accent = await story.locator('h2 span').evaluate(el => {
+        const style = getComputedStyle(el);
+        return [style.color, style.textDecorationColor, style.textDecorationLine];
+      });
+      assert.deepEqual(accent, ['rgb(23, 23, 23)', 'rgb(255, 212, 0)', 'underline']);
+      const surface = await story.locator('[data-promotion]').evaluate(el => {
+        const style = getComputedStyle(el);
+        return [style.backgroundColor, style.backgroundImage];
+      });
+      assert.deepEqual(surface, ['rgb(23, 23, 23)', 'none']);
+
       // Measure rendered text against its actual solid background, not token names.
       const contrast = await story.evaluate(section => {
         const luminance = color => {

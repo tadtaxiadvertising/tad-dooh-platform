@@ -141,6 +141,7 @@
 
 /* V5: the advertiser experience has one audience and one genuinely optional addon. */
 .landing :global(.landing-campaign-panel) { align-items:start; }
+.landing :global(.landing-campaign-panel > .landing-panel-copy) { min-width: 0; overflow-wrap: anywhere; }
 .landing :global(.landing-production-option) { align-items:center; justify-content:flex-start; padding:14px; border:1px solid #FFD40044; border-radius:12px; background:#FFD4000a; cursor:pointer; min-height:52px; gap:13px; }
 .landing :global(.landing-production-option input[type=checkbox]) { width:22px; height:22px; flex-shrink:0; accent-color:#FFD400; cursor:pointer; }
 .landing :global(.landing-production-option span) { font-weight:600; font-size:14px; line-height:1.5; color:#f1f3e9; }
@@ -386,7 +387,7 @@
   .landing :global(.landing-scene) { min-height: 375px; border-radius: 23px; }
   .landing :global(.landing-story-wrap) { margin-top: 44px; border-radius: 23px; padding: 25px 17px !important; }
   .landing :global(.landing-experience) { padding-block: 70px 43px; }
-  .landing :global(.landing-campaign-panel) { grid-template-columns: 1fr; gap: 24px; padding: 22px; border-radius: 24px; }
+  .landing :global(.landing-campaign-panel) { grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 22px; border-radius: 24px; }
   .landing :global(.landing-preview) { border-radius: 20px; }
   .landing :global(.landing-steps) { grid-template-columns: 1fr; }
   .landing :global(.landing-faq) { grid-template-columns: 1fr; gap: 22px; }

@@ -149,3 +149,26 @@ test("public landing financial disclosures stay readable on small screens", () =
   assert.match(advertiser, /\.landing :global\(\.landing-warning-details\) \{[^}]*font-size:\s*13px/);
   assert.match(advertiser, /\.landing :global\(\.landing-disclaimer\) \{[^}]*font-size:\s*13px/);
 });
+
+test("advertiser simulator concise copy preserves all material commercial boundaries", () => {
+  const landing = read("apps/advertiser/components/landing/LandingPage.tsx");
+  const simulator = collapseLayout(landing.split('id="experiencia"')[1].split('id="medicion"')[0]);
+  for (const disclosure of [
+    "No es una contratación ni confirma inventario.",
+    "Subtotal ilustrativo · impuestos no incluidos",
+    "No sustituyen las tarifas aprobadas, no son una cotización, no reservan inventario ni garantizan alcance.",
+    "Los impuestos y la disponibilidad se confirman antes de contratar.",
+    "La producción creativa es opcional y empieza desactivada.",
+    "No equivalen a vistas verificadas ni personas únicas.",
+    "benchmarks internacionales y supuestos del modelo",
+    "Este subtotal no incluye el descuento.",
+  ]) {
+    assert.ok(simulator.includes(disclosure), "Missing disclosure: " + disclosure);
+  }
+  assert.match(simulator, /Configura tu presupuesto\./);
+  assert.match(simulator, /Revisa tu configuración y confirma la producción opcional en el registro\./);
+  assert.match(simulator, /El portal sigue disponible para anunciantes registrados\./);
+  assert.match(simulator, /id="campaign-intro-next"[\s\S]*?href=\{finalDestination\}[\s\S]*?cta\(finalEvent, "simulator_intro"\)/);
+  assert.match(simulator, /id="campaign-next"[\s\S]*?href=\{finalDestination\}[\s\S]*?cta\(finalEvent, "simulator_result"\)/);
+  assert.doesNotMatch(simulator, /La simulación no reserva pantallas\./);
+});

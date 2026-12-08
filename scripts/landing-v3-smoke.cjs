@@ -254,6 +254,8 @@ async function main() {
       assert.equal(response.status(), 200);
       assert.equal(new URL(page.url()).pathname, '/');
       assert.equal(await page.getByRole('heading', { level: 1 }).count(), 1);
+      assert.equal((await page.locator('#hero-title').innerText()).replace(/\s+/g, ' ').trim(),
+        'Anuncia tu negocio en pantallas dentro de taxis.');
       assert.equal(await page.locator('html').getAttribute('lang'), 'es-DO');
       assert.ok((await page.title()).trim());
       assert.ok(await page.locator('meta[name="description"]').getAttribute('content'));
@@ -949,6 +951,8 @@ async function main() {
             '#campaign-screens', '#campaign-months', '#campaign-production', '#budget-total']) {
             await assertOpaque(staticPage.locator(selector), `Advertiser no-JS ${width}px ${selector}`);
           }
+          assert.equal((await staticPage.locator('#hero-title').innerText()).replace(/\s+/g, ' ').trim(),
+            'Anuncia tu negocio en pantallas dentro de taxis.');
           await assertAdvertiserLinks(staticPage);
           await assertAdvertiserBrand(staticPage);
           await assertAdvertiserHeaderFlow(staticPage, `Advertiser no-JS ${width}px`);

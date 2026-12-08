@@ -10,8 +10,8 @@ export type DemoObjective = keyof typeof OBJECTIVES;
 export const ROLE_CONTENT = {
   advertiser: {
     eyebrow: "TU NEGOCIO, EN EL RECORRIDO",
-    headline: ["Tu marca no espera.", "Va a su encuentro."],
-    lead: "Anuncia tu negocio en pantallas dentro de taxis. Con un código QR en tu anuncio, los pasajeros interesados pueden descubrir tu promoción desde sus celulares. Simula tu inversión sin crear una cuenta.",
+    headline: ["Anuncia tu negocio", "en pantallas dentro de taxis."],
+    lead: "Con un código QR en tu anuncio, los pasajeros interesados pueden descubrir tu promoción desde sus celulares. Simula tu inversión sin crear una cuenta.",
     heroCta: "Explorar mi campaña",
     title: "Que tu marca salga a la calle.",
     description:

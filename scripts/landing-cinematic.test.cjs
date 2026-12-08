@@ -276,3 +276,13 @@ test("QR editorial photo reuses the V3 geometry and has a two-layer fallback", (
   assert.match(story, /src="\/qr-passenger-journey\.svg"/);
   assert.doesNotMatch(story, /getUserMedia|mediaDevices|navigator\.sendBeacon/);
 });
+
+test("QR narrative uses neutral TAD chrome instead of ochre and brown", () => {
+  const css = read("apps/advertiser/components/landing/passenger-qr-story.module.css");
+  assert.doesNotMatch(css, /#765c00|#494019|#291a0a|#44311c/i);
+  assert.match(css, /\.visual\s*\{[^}]*background:\s*#171717;/);
+  assert.match(css, /\.intro h2 span\s*\{[^}]*color:\s*#171717;[^}]*text-decoration-color:\s*#ffd400;/);
+  const palettes = [...css.matchAll(/\.visual\[data-promotion="[^"]+"\] \.ad \{ background: (#[a-f0-9]{6});/g)];
+  assert.equal(palettes.length, 6);
+  assert.equal(new Set(palettes.map(match => match[1])).size, 6);
+});

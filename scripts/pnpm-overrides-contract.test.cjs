@@ -14,7 +14,7 @@ test("the workspace and frozen lockfile pin exactly the same dependency override
   assert.equal(Object.keys(workspace).length, 18);
   assert.deepEqual(workspace, locked);
   assert.equal(workspace.multer, "2.5.0");
-  assert.equal(workspace["cross-spawn"], "7.1.0");
+  assert.equal(workspace["cross-spawn"], "7.1.1");
   assert.equal(workspace["follow-redirects"], "1.16.2");
   assert.equal(workspace["external-editor>tmp"], "0.2.7");
   assert.equal(workspace["next@15.5.29>postcss"], "8.5.33");
@@ -68,8 +68,8 @@ test("cross-spawn resolves only to the patched version in the frozen graph", () 
   const lock = fs.readFileSync(path.join(root, "pnpm-lock.yaml"), "utf8");
   const versions = [...lock.matchAll(/^  cross-spawn@([^:\n]+):$/gm)];
   assert.equal(versions.length, 2);
-  for (const match of versions) assert.equal(match[1], "7.1.0");
+  for (const match of versions) assert.equal(match[1], "7.1.1");
   const refs = [...lock.matchAll(/^      cross-spawn: (.+)$/gm)];
   assert.ok(refs.length > 0);
-  for (const match of refs) assert.equal(match[1], "7.1.0");
+  for (const match of refs) assert.equal(match[1], "7.1.1");
 });

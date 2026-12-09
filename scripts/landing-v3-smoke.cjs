@@ -447,13 +447,14 @@ function readCommercialResultReflow() {
 async function recordCommercialResultReflow(page, label, reports, expectedReferral) {
   const report = { label, ...await page.evaluate(readCommercialResultReflow) };
   reports.push(report);
-  // Diagnostic until actual application overflow has been characterized.
-  // Preserve the existing hard gates; do not silently discard any flags.
+  // Keep geometry evidence even when a regression fails the gate.
   process.stdout.write('COMMERCIAL_REFLOW ' + JSON.stringify(report) + '\n');
   assert.equal(report.entries.find(entry => entry.name === 'referral').present, expectedReferral,
     label + ': expected referral state');
   for (const entry of report.entries.filter(entry => entry.present)) {
     assert.ok(entry.visible && entry.font >= 13, label + ': visible readable ' + entry.name);
+    assert.ok(entry.overflow <= 2 && entry.scrollOverflow <= 1,
+      label + ': commercial text must reflow: ' + JSON.stringify(entry));
   }
 }
 
@@ -1819,7 +1820,7 @@ async function main() {
       allowedDevelopmentHmrConnections: evidence.devHmr.length,
       checksRun: results,
       scrollGeometry: geometryReport,
-      commercialResultReflow: { schemaVersion: 1, diagnosticOnly: true,
+      commercialResultReflow: { schemaVersion: 1, diagnosticOnly: false,
         overflowThresholdPaintedPx: 2, scrollOverflowThresholdCssPx: 1,
         cases: commercialResultReflow },
       omitted: ['Authenticated portal sessions and RBAC backend execution', 'Real signup or payment',

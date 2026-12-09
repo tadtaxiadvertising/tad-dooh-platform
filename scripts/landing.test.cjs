@@ -763,6 +763,29 @@ test('simulator introduction offers the same gated campaign handoff as the resul
   }
 });
 
+test('hero journey and QR CTAs preserve anchors and record distinct consent-gated destinations', () => {
+  const harness = landingComponentHarness();
+  harness.render();
+  const story = harness.control('hero-story');
+  const qr = harness.control('hero-qr');
+  assert.equal(story.href, '#motion-story');
+  assert.equal(qr.href, '#interaccion-qr');
+  story.onClick();
+  qr.onClick();
+  assert.equal(harness.events.length, 0);
+  harness.consent.saveCookieConsent({ essential: true, functional: false, analytics: true, advertisement: false });
+  story.onClick();
+  qr.onClick();
+  assert.deepEqual(harness.events.map(event => event.data), [
+    { role: 'advertiser', destination: 'campaign_story', placement: 'hero' },
+    { role: 'advertiser', destination: 'campaign_qr', placement: 'hero' },
+  ]);
+  harness.consent.saveCookieConsent(harness.consent.ESSENTIAL_ONLY);
+  story.onClick();
+  qr.onClick();
+  assert.equal(harness.events.length, 2);
+});
+
 const defaultPreview = { city: 'sd', objective: 'awareness', screens: 3, months: 2, includeProduction: false };
 
 for (const scenario of [

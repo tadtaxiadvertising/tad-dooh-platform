@@ -375,6 +375,27 @@ function readScrollGeometry() {
 
 async function collectScrollGeometry(page, mode) {
   const geometry = await page.evaluate(readScrollGeometry);
+  const intro = await page.locator('#experiencia .landing-panel-copy').evaluate(element => {
+    const heading = getComputedStyle(element.querySelector('h3'));
+    const benefits = getComputedStyle(element.querySelector('ul'));
+    const notice = getComputedStyle(element.querySelector('.landing-disclaimer'));
+    const cta = element.querySelector('#campaign-intro-next');
+    return {
+      compact: matchMedia('(max-width: 760px)').matches,
+      spacing: [heading.marginTop, heading.marginBottom, benefits.marginTop,
+        benefits.marginBottom, benefits.rowGap, notice.marginTop, notice.paddingTop],
+      benefits: [...element.querySelectorAll('li')].map(li => li.textContent.trim()),
+      noticeFont: parseFloat(notice.fontSize),
+      ctaHeight: cta.getBoundingClientRect().height,
+    };
+  });
+  assert.deepEqual(intro.spacing, intro.compact
+    ? ['10px', '10px', '14px', '14px', '6px', '12px', '10px']
+    : ['17px', '17px', '24px', '24px', '9px', '20px', '14px'], mode + ': simulator intro spacing');
+  assert.deepEqual(intro.benefits, ['Presupuesto bajo tu control', 'Contenido sujeto a revisión',
+    'Actividad y estimaciones con contexto'], mode + ': simulator benefits preserved');
+  assert.ok(intro.noticeFont >= 13 && intro.ctaHeight >= 51,
+    mode + ': readable notice and full-size CTA');
   assert.ok(geometry.documentHeight > 0, 'Scroll geometry requires a rendered document');
   for (const section of geometry.sections) {
     assert.ok(Number.isFinite(section.top) && section.height > 0,

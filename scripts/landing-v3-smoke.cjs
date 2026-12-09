@@ -1044,7 +1044,9 @@ async function main() {
       assert.equal(await story.locator('[data-promotion]').getAttribute('data-promotion'), 'comercio');
       const visual = story.locator('[data-promotion]');
       const destination = story.locator('#qr-demo-destination');
+      const scanState = story.locator('[data-qr-scan-state]');
       const scan = story.getByRole('button', { name: 'Simular escaneo del QR', exact: true });
+      assert.equal(await scanState.getAttribute('data-qr-scan-state'), 'ready');
       assert.equal(await visual.getAttribute('data-scanned'), 'false');
       await assertQrEditorial(page, page.viewportSize().width, 'Café TAD', 'VER PRODUCTOS');
       assert.match(await destination.innerText(), /Tu oferta, a un escaneo/);
@@ -1069,11 +1071,15 @@ async function main() {
       await scan.press('Enter');
       assert.equal(await visual.getAttribute('data-scanned'), 'true');
       assert.match(await destination.innerText(), /Explora el catálogo/);
+      assert.equal(await scanState.getAttribute('data-qr-scan-state'), 'complete');
+      assert.equal(await scanState.locator('svg').evaluate(el => getComputedStyle(el).animationName),
+        'none', 'Reduced-motion QR confirmation must be immediate');
       assert.match(await story.locator('[aria-live="polite"]').innerText(), /Escaneo simulado/);
       const reset = story.getByRole('button', { name: 'Reiniciar demostración', exact: true });
       assert.equal(await reset.evaluate(el => document.activeElement === el), true);
       await reset.press('Enter');
       assert.equal(await visual.getAttribute('data-scanned'), 'false');
+      assert.equal(await scanState.getAttribute('data-qr-scan-state'), 'ready');
       await scan.click();
       await event.click();
       assert.equal(await event.getAttribute('aria-pressed'), 'true');

@@ -180,6 +180,10 @@ test("Advertiser QR story uses a local image and reversible example previews wit
   assert.match(story, /useState\(false\)/);
   assert.match(story, /setScanned\(\(current\) => !current\)/);
   assert.match(story, /aria-controls="qr-demo-destination"/);
+  assert.match(story, /data-qr-scan-state=\{scanned \? "complete" : "ready"\}/);
+  assert.match(story, /\{scanned \? \([\s\S]*?<CheckCircle2 size=\{72\}[\s\S]*?<QrCode size=\{72\}/);
+  assert.match(css, /@media \(prefers-reduced-motion: no-preference\)\s*\{\s*\.scanCorner\[data-qr-scan-state="complete"\] svg\s*\{\s*animation: qrScanConfirmed 180ms ease-out both;/);
+  assert.doesNotMatch(story, /getUserMedia|mediaDevices/);
   assert.match(story, /Simular escaneo del QR/);
   assert.match(story, /Reiniciar demostración/);
   assert.match(css, /\.scanButton:focus-visible/);

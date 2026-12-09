@@ -313,6 +313,18 @@
 .visual[data-scanned="true"] .scanCorner { border-color: #86efac; color: #86efac; }
 .visual[data-scanned="true"] .destination { box-shadow: inset 0 0 0 2px #15803d; }
 
+/* A short confirmation, not a camera or network operation. Keep the phone
+   geometry stable and the confirmation immediate for reduced-motion users. */
+@keyframes qrScanConfirmed {
+  from { transform: scale(.9); }
+  to { transform: scale(1); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .scanCorner[data-qr-scan-state="complete"] svg {
+    animation: qrScanConfirmed 180ms ease-out both;
+  }
+}
+
 .steps {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

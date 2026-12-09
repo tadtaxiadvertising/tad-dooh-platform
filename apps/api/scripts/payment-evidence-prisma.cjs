@@ -127,7 +127,13 @@ async function verify() {
       new PrismaClient({ datasources: { db: { url: url.href } } })];
     const [first, second] = clients;
     stage("clients-created");
+    // Diagnostic only: distinguish explicit engine startup from the first query.
+    stage("first-client-connect-start");
+    await first.$connect();
+    stage("first-client-connected");
+    stage("fixture-identity-query-start");
     const identity = await first.$queryRawUnsafe("SELECT current_database() AS db, inet_server_addr() IS NULL AS socket");
+    stage("fixture-identity-query-complete");
     assert.deepEqual(identity, [{ db, socket: true }], "Refusing non-fixture or TCP connection");
 
     stage("fixture-identity-verified");

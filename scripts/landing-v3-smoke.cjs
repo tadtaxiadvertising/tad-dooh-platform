@@ -763,6 +763,12 @@ async function main() {
       assert.equal(await story.locator('article').count(), 3, 'All three chapters must remain in the DOM.');
       assert.equal(await story.locator('article').first().isVisible(), true,
         'Reduced-motion visitors must receive a readable static sequence.');
+      const reportGuide = story.locator('article').last().locator('[data-report-metrics]');
+      assert.equal(await reportGuide.isVisible(), true);
+      assert.deepEqual(await reportGuide.locator('dt').allTextContents(),
+        ['Reproducciones', 'Impresiones estimadas', 'Personas alcanzadas']);
+      assert.match(await story.locator('article').last().innerText(),
+        /SIN DATOS OPERATIVOS NI MÉTRICAS REALES/);
       const next = story.getByRole('link', { name: 'Ver la interacción QR', exact: true });
       assert.equal(await next.count(), 1, 'Only the visible narrative CTA is accessible.');
       assert.equal(await next.getAttribute('href'), '#interaccion-qr');
@@ -1555,6 +1561,19 @@ async function main() {
           } else if (dominant === 'tablet') {
             await assertStoryCabin(normalPage.locator('[data-tad-stage="tablet"]'),
               'Animated cabin ' + fraction, false, 'TU MARCA');
+          } else if (dominant === 'report') {
+            const report = normalPage.locator('[data-tad-stage="report"]');
+            const guide = report.locator('[data-report-metrics]');
+            assert.deepEqual(await guide.locator('dt').allTextContents(),
+              ['Reproducciones', 'Impresiones estimadas', 'Personas alcanzadas']);
+            assert.match(await report.innerText(), /SIN DATOS OPERATIVOS NI MÉTRICAS REALES/);
+            const fits = await guide.evaluate(el => {
+              const scene = el.closest('[data-tad-stage="report"]').getBoundingClientRect();
+              const rect = el.getBoundingClientRect();
+              return rect.top >= scene.top && rect.bottom <= scene.bottom &&
+                rect.left >= scene.left && rect.right <= scene.right;
+            });
+            assert.equal(fits, true, 'Report metric guide must fit inside the cinematic scene');
           }
         }
         // Sample both former text-overlap regions, in both scroll directions.

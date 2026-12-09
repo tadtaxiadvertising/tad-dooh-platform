@@ -861,3 +861,20 @@
   .landing :global(.landing-campaign-panel > .landing-preview > .landing-rate-summary) { margin-top: 16px; padding-block: 14px; }
   .landing :global(.landing-campaign-panel > .landing-preview > .landing-budget-next) { margin-top: 16px; }
 }
+
+/* Commercial disclosures must reflow at narrow CSS zoom widths.
+   Preserve copy, type size, color and the normal-width padding. */
+.landing :global(.landing-campaign-panel > .landing-preview > .landing-estimate-detail),
+.landing :global(.landing-campaign-panel > .landing-preview > .landing-disclaimer),
+.landing :global(.landing-campaign-panel > .landing-preview > .landing-rate-summary),
+.landing :global(.landing-campaign-panel > .landing-preview > .landing-referral-status) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@container (max-width: 140px) {
+  .landing :global(.landing-campaign-panel > .landing-preview > .landing-estimate-detail),
+  .landing :global(.landing-campaign-panel > .landing-preview > .landing-rate-summary),
+  .landing :global(.landing-campaign-panel > .landing-preview > .landing-referral-status:not(:empty)) {
+    padding-inline: 8px;
+  }
+}

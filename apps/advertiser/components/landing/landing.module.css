@@ -852,3 +852,12 @@
   .landing :global(#como-funciona.landing-story-wrap) { margin-top: 36px; }
   .landing :global(#experiencia.landing-experience) { padding-top: 48px; }
 }
+
+/* Compact only the mobile result spacing; retain every commercial disclosure
+   before the CTA, its text size, and the referral announcement's own spacing. */
+@media (max-width: 760px) {
+  .landing :global(.landing-campaign-panel > .landing-preview > .landing-estimate-detail) { padding-block: 12px; }
+  .landing :global(.landing-campaign-panel > .landing-preview > .landing-disclaimer) { margin-top: 14px; padding-top: 10px; }
+  .landing :global(.landing-campaign-panel > .landing-preview > .landing-rate-summary) { margin-top: 16px; padding-block: 14px; }
+  .landing :global(.landing-campaign-panel > .landing-preview > .landing-budget-next) { margin-top: 16px; }
+}

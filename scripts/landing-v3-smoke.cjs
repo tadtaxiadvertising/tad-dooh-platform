@@ -406,6 +406,31 @@ async function assertSimulatorCreative(page, label) {
 async function collectScrollGeometry(page, mode) {
   await assertSimulatorCreative(page, mode);
   const geometry = await page.evaluate(readScrollGeometry);
+  const result = await page.locator('#experiencia .landing-preview').evaluate(element => {
+    const estimate = element.querySelector(':scope > .landing-estimate-detail');
+    const disclaimer = element.querySelector(':scope > .landing-disclaimer');
+    const terms = element.querySelector(':scope > .landing-rate-summary');
+    const next = element.querySelector(':scope > .landing-budget-next');
+    const cta = next.querySelector('#campaign-next');
+    const [e, d, t, n] = [estimate, disclaimer, terms, next].map(node => getComputedStyle(node));
+    return {
+      compact: matchMedia('(max-width: 760px)').matches,
+      spacing: [e.paddingTop, e.paddingBottom, d.marginTop, d.paddingTop,
+        t.marginTop, t.paddingTop, t.paddingBottom, n.marginTop],
+      fonts: [estimate, disclaimer, terms.querySelector('strong'), terms.querySelector('p')]
+        .map(node => parseFloat(getComputedStyle(node).fontSize)),
+      visibleBeforeCta: [estimate, disclaimer, terms].every(node =>
+        node.getBoundingClientRect().height > 0 && getComputedStyle(node).visibility === 'visible'
+        && node.getBoundingClientRect().bottom <= cta.getBoundingClientRect().top + 1),
+      ctaHeight: cta.getBoundingClientRect().height,
+    };
+  });
+  assert.deepEqual(result.spacing, result.compact
+    ? ['12px', '12px', '14px', '10px', '16px', '14px', '14px', '16px']
+    : ['14px', '14px', '20px', '14px', '22px', '20px', '20px', '22px'],
+  mode + ': result spacing');
+  assert.ok(result.fonts.every(font => font >= 13) && result.visibleBeforeCta && result.ctaHeight >= 51,
+    mode + ': commercial disclosures and full-size CTA');
   const transition = await page.evaluate(() => {
     const journey = document.querySelector('#como-funciona.landing-story-wrap');
     const simulator = document.querySelector('#experiencia.landing-experience');

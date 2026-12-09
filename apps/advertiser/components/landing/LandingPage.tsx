@@ -58,7 +58,8 @@ type CtaDestination =
   | "advertiser_login"
   | "advertiser_signup"
   | "advertiser_lab"
-  | "campaign_story";
+  | "campaign_story"
+  | "campaign_qr";
 
 type CtaPlacement =
   "header" | "hero" | "simulator_intro" | "simulator_result" | "final";
@@ -266,19 +267,21 @@ export default function LandingPage() {
                 Simular mi campaña <ArrowUpRight size={19} aria-hidden="true" />
               </a>
               <a
-                className="landing-text-link"
-                href="#interaccion-qr"
-                onClick={() => cta("campaign_story", "hero")}
-              >
-                Ver la interacción QR{" "}
-                <ArrowRight size={17} aria-hidden="true" />
-              </a>
-              <a
+                id="hero-story"
                 className="landing-text-link"
                 href="#motion-story"
                 onClick={() => cta("campaign_story", "hero")}
               >
                 Ver el recorrido <ArrowRight size={17} aria-hidden="true" />
+              </a>
+              <a
+                id="hero-qr"
+                className="landing-text-link"
+                href="#interaccion-qr"
+                onClick={() => cta("campaign_qr", "hero")}
+              >
+                Ver la interacción QR{" "}
+                <ArrowRight size={17} aria-hidden="true" />
               </a>
             </div>
             <div className="landing-hero-proof">

@@ -845,3 +845,10 @@
   .landing :global(.landing-campaign-panel > .landing-preview > .landing-creative) { padding-block: 18px; gap: 10px; }
   .landing :global(.landing-campaign-panel > .landing-preview > .landing-creative > span) { padding-top: 8px; }
 }
+
+/* Keep the journey-to-estimate transition concise on mobile without changing
+   the section order, typography, anchor offsets or desktop layout. */
+@media (max-width: 760px) {
+  .landing :global(#como-funciona.landing-story-wrap) { margin-top: 36px; }
+  .landing :global(#experiencia.landing-experience) { padding-top: 48px; }
+}

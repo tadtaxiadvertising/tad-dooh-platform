@@ -154,7 +154,8 @@ jobs:
           node scripts/landing-v3-smoke.cjs
           node scripts/driver-landing-smoke.cjs
           # Collect lab evidence after functional checks; no uncalibrated timing thresholds.
-          LANDING_MEASURE_SAMPLES=3 LANDING_MEASURE_REPORT=/tmp/tad-landing-performance/advertiser.json node scripts/landing-v3-measure.cjs
+          LANDING_MEASURE_PORTAL=advertiser LANDING_MEASURE_SAMPLES=3 LANDING_MEASURE_REPORT=/tmp/tad-landing-performance/advertiser.json node scripts/landing-v3-measure.cjs
+          LANDING_MEASURE_PORTAL=driver LANDING_BASE_URL="$DRIVER_LANDING_BASE_URL" LANDING_BUILD_DIR="$GITHUB_WORKSPACE/apps/driver/.next" LANDING_MEASURE_SAMPLES=3 LANDING_MEASURE_REPORT=/tmp/tad-landing-performance/driver.json node scripts/landing-v3-measure.cjs
       - name: Preserve read-only browser QA screenshots
         if: always()
         uses: actions/upload-artifact@v4
@@ -169,5 +170,13 @@ jobs:
         with:
           name: tad-advertiser-performance-lab
           path: /tmp/tad-landing-performance/advertiser.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Preserve driver lab performance report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tad-driver-performance-lab
+          path: /tmp/tad-landing-performance/driver.json
           if-no-files-found: warn
           retention-days: 14

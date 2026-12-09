@@ -88,18 +88,29 @@ function pairedServices(Service, first, second) {
   }, {}));
 }
 
+// Write only fixed stage names and public runtime versions synchronously so
+// the last marker can survive an abrupt native process exit (see #707).
+function stage(label) {
+  fs.writeSync(2, "TAD_PAYMENT_STAGE " + label + "\n");
+}
+
 async function verify() {
+  stage("runtime node=" + process.version + " platform=" + process.platform + " arch=" + process.arch);
+  stage("fixture-directory-start");
   // Parent directory remains private to runner; Docker only mounts its socket child.
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "tad-payment-"));
   const socket = path.join(directory, "sock");
   fs.mkdirSync(socket);
   let clients = [];
   try {
+    stage("container-start");
     await docker(["run", "--rm", "--detach", "--network", "none", "--name", name,
       "--mount", "type=bind,source=" + socket + ",target=/var/run/postgresql",
       "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "-e", "POSTGRES_DB=" + db,
       "postgres:16"], 180000);
+    stage("container-started");
     await waitReady();
+    stage("postgres-ready");
 
     const url = new URL("postgresql://postgres@localhost/" + db);
     url.searchParams.set("host", socket);
@@ -108,28 +119,39 @@ async function verify() {
     // Prisma 5 supports unix socket directories via the host query parameter.
     // Explicit datasource overrides prevent accidentally reading an external URL.
     process.env.DATABASE_URL = url.href;
-    const { PrismaClient } = require("@prisma/client");
+    stage("prisma-import-start");
+    const { PrismaClient, Prisma } = require("@prisma/client");
+    stage("prisma-imported client=" + (Prisma?.prismaVersion?.client ?? "unknown") +
+      " engine=" + (Prisma?.prismaVersion?.engine ?? "unknown"));
     clients = [new PrismaClient({ datasources: { db: { url: url.href } } }),
       new PrismaClient({ datasources: { db: { url: url.href } } })];
     const [first, second] = clients;
+    stage("clients-created");
     const identity = await first.$queryRawUnsafe("SELECT current_database() AS db, inet_server_addr() IS NULL AS socket");
     assert.deepEqual(identity, [{ db, socket: true }], "Refusing non-fixture or TCP connection");
 
+    stage("fixture-identity-verified");
     const prismaCli = require.resolve("prisma/build/index.js");
+    stage("schema-diff-start");
     const diff = await exec(process.execPath, [prismaCli, "migrate", "diff",
       "--from-empty", "--to-schema-datamodel", schema, "--script"],
       { cwd: api, env: { ...process.env, DATABASE_URL: url.href }, timeout: 60000,
         maxBuffer: 4 * 1024 * 1024 });
+    stage("schema-diff-complete");
     await sql(selectFixtureDDL(diff.stdout));
+    stage("fixture-ddl-applied");
     // Prove the current runtime can use the 52-model schema without ownership.
     assert.equal(await sql("SELECT to_regclass('public.payment_intent_owners') IS NULL"), "t");
     assert.equal(first.paymentIntentOwner, undefined);
+    stage("service-load-start");
     require("ts-node").register({ transpileOnly: true, project: path.join(api, "tsconfig.json") });
     const { PaymentEvidenceService } = require("../src/modules/payments/services/payment-evidence.service.ts");
     const service = new PaymentEvidenceService(first, {});
+    stage("service-loaded");
     const driver = await first.driver.create({ data: {
       fullName: "Synthetic Referrer", phone: "8095550101",
     } });
+    stage("fixture-driver-created");
     async function lead(type = "ADVERTISER") {
       return first.lead.create({ data: {
         type, referrerId: driver.id, referrerCode: "FIXTURE",
@@ -184,13 +206,16 @@ async function verify() {
       }
     }
 
+    stage("first-concurrency-fixture-start");
     const sameLead = await lead();
     const same = await payment(sameLead);
     let [a, b] = pairedServices(PaymentEvidenceService, first, second);
+    stage("first-concurrency-review-start");
     const identical = await Promise.all([
       a.reviewEvidence(decision(same, "PAYMENT_CONFIRMED", "fixture-a")),
       b.reviewEvidence(decision(same, "PAYMENT_CONFIRMED", "fixture-b")),
     ]);
+    stage("first-concurrency-review-complete");
     assert.ok(identical.every(row => row.reviewStatus === "PAYMENT_CONFIRMED"));
     assert.equal(identical[0].reviewedBy, identical[1].reviewedBy);
     await verifyPayment(same, "PAYMENT_CONFIRMED");
@@ -674,11 +699,14 @@ async function verify() {
     console.log("PASS additive ownership registry: one explicit owner, foreign keys, actor and RLS");
 
   } finally {
+    stage("cleanup-disconnect-start");
     const disconnected = await Promise.allSettled(clients.map(client => client.$disconnect()));
+    stage("cleanup-disconnect-settled");
     // PostgreSQL must shut down cleanly to unlink its own Unix socket and lock
     // file. SIGKILL (docker rm -f) can leave those entries in the bind mount,
     // whose permissions are managed by the postgres container user.
     try {
+      stage("cleanup-container-stop-start");
       await docker(["stop", "--time", "10", name], 20000);
     } catch (error) {
       if (!error.stderr?.includes("No such container")) {
@@ -689,6 +717,7 @@ async function verify() {
     }
     // An empty mounted directory can be removed through its writable parent
     // regardless of container UID. Do not recursively traverse a Unix socket.
+    stage("cleanup-directory-start");
     fs.rmdirSync(socket);
     fs.rmdirSync(directory);
     for (const result of disconnected) {
@@ -696,6 +725,7 @@ async function verify() {
     }
   }
   // Success includes cleanup, not just the database assertions.
+  stage("cleanup-complete");
   console.log("TAD_PAYMENT_PRISMA_INTEGRATION_PASS");
 }
 

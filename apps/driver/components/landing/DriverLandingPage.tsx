@@ -24,16 +24,19 @@ const signupEnabled = process.env.NEXT_PUBLIC_LANDING_SIGNUP_ENABLED === "true";
 const benefits = [
   {
     icon: CarFront,
+    chapter: "01 · TU RECORRIDO",
     title: "Tu taxi, conectado a nuevas oportunidades",
     text: "Una pantalla TAD detrás del reposacabezas del copiloto, orientada hacia tus pasajeros, muestra campañas elegibles según disponibilidad, revisión y condiciones del programa.",
   },
   {
     icon: MonitorPlay,
+    chapter: "02 · PUBLICIDAD A BORDO",
     title: "Tu operación, con una nueva fuente de ingresos",
     text: "Al tener una cuenta aprobada, accede al portal de conductor para usar las herramientas habilitadas para tu perfil.",
   },
   {
     icon: ShieldCheck,
+    chapter: "03 · DECIDE CON INFORMACIÓN",
     title: "Todo claro, desde el inicio",
     text: "Revisa las condiciones, simula escenarios y solicita tu incorporación cuando el registro esté habilitado. Sin letras pequeñas.",
   },
@@ -370,18 +373,28 @@ export default function DriverLandingPage() {
               </p>
             </div>
             <div className={styles.benefitGrid}>
-              {benefits.map(({ icon: Icon, title, text }, index) => (
-                <article className={styles.benefitCard} key={title}>
+              {benefits.map(({ icon: Icon, chapter, title, text }) => (
+                <article
+                  className={styles.benefitCard}
+                  key={title}
+                  data-driver-benefit-chapter
+                >
                   <div className={styles.cardTop}>
                     <span className={styles.iconTile}>
                       <Icon size={24} aria-hidden="true" />
                     </span>
-                    <span className={styles.cardNumber}>0{index + 1}</span>
+                    <span className={styles.benefitChapter}>{chapter}</span>
                   </div>
                   <h3>{title}</h3>
                   <p>{text}</p>
                 </article>
               ))}
+            </div>
+            <div className={styles.benefitNext}>
+              <p>Explora un escenario de ingresos antes de decidir.</p>
+              <a className={styles.primaryButton} href="#calculadora">
+                Simula tus ingresos <ArrowRight size={18} aria-hidden="true" />
+              </a>
             </div>
           </section>
 

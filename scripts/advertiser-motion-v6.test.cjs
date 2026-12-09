@@ -58,6 +58,16 @@ test("all cinematic stage/caption visual transforms derive from the same JS scro
   assert.match(story, /interpolateScrollProgress\(\s*scrollYProgress\.get\(\),\s*\[0,\s*0\.24,\s*0\.39\],\s*\[1,\s*1,\s*0\],?\s*\)/);
 });
 
+test("cinematic caption transforms select exactly one chapter without overlapping text", () => {
+  assert.match(story, /function activeCaptionIndex\(progress: number\): number/);
+  for (const [name, index] of [["firstCaption", 0], ["secondCaption", 1], ["thirdCaption", 2]]) {
+    assert.ok(story.includes(
+      "const " + name + " = useTransform(() =>\n    activeCaptionIndex(scrollYProgress.get()) === " + index + " ? 1 : 0,"
+    ), name + " must select the exclusive chapter using shared scroll progress");
+  }
+  assert.match(story, /data-story-caption=\{index\}/);
+});
+
 test("hero entrance keeps no-JS headings opaque from the first frame", () => {
   const entry = css.match(/@keyframes advertiserHeroIn\s*\{([\s\S]*?)\n\}/)?.[1];
   assert.ok(entry, "The cinematic hero entrance should remain defined.");
@@ -74,6 +84,21 @@ test("white page style remains scoped to the landing, keeping CTA and legible fo
   assert.match(css, /prefers-reduced-motion: reduce/);
   assert.doesNotMatch(storyCss, /url\(\s*https?:\/\//);
   assert.doesNotMatch(story, /fetch\(|navigator\.sendBeacon\(|localStorage|sessionStorage/);
+});
+
+test("report chapter explains three different metrics in animated and static layouts", () => {
+  assert.equal((story.match(/<ReportMetricGuide \/>/g) || []).length, 2);
+  for (const [label, description] of [
+    ["Reproducciones", "Eventos sujetos a validación."],
+    ["Impresiones estimadas", "Proyección según el modelo."],
+    ["Personas alcanzadas", "No se infieren de las reproducciones."],
+  ]) {
+    assert.ok(story.includes("<dt>" + label + "</dt>"));
+    assert.ok(story.includes("<dd>" + description + "</dd>"));
+  }
+  assert.match(story, /<dl className=\{styles\.reportMetrics\} data-report-metrics>/);
+  assert.equal((story.match(/SIN DATOS OPERATIVOS NI MÉTRICAS REALES/g) || []).length, 2);
+  assert.doesNotMatch(story, /styles\.progressRail/);
 });
 
 test("narrative does not convert illustrative telemetry into guaranteed exposure", () => {

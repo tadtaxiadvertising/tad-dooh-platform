@@ -64,6 +64,11 @@ function interpolateScrollProgress(
   return values[values.length - 1];
 }
 
+/** Artwork opacity crossovers: taxi → tablet ≈ .326, tablet → report ≈ .735. */
+function activeCaptionIndex(progress: number): number {
+  return progress < 0.326 ? 0 : progress < 0.735 ? 1 : 2;
+}
+
 /** A local, lazy photo is a progressive enhancement to the existing art. */
 function ExteriorPhoto() {
   const imageRef = useRef<HTMLImageElement>(null);
@@ -156,6 +161,26 @@ function StoryCabinPhoto({ brand }: { brand: string }) {
   );
 }
 
+/** A qualitative report guide shared by the animated and static chapters. */
+function ReportMetricGuide() {
+  return (
+    <dl className={styles.reportMetrics} data-report-metrics>
+      <div>
+        <dt>Reproducciones</dt>
+        <dd>Eventos sujetos a validación.</dd>
+      </div>
+      <div>
+        <dt>Impresiones estimadas</dt>
+        <dd>Proyección según el modelo.</dd>
+      </div>
+      <div>
+        <dt>Personas alcanzadas</dt>
+        <dd>No se infieren de las reproducciones.</dd>
+      </div>
+    </dl>
+  );
+}
+
 /**
  * Scrubbed narrative built from local art and an optional photo. This component never
  * contacts the player, telemetry API or advertiser storage.
@@ -206,26 +231,16 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
   const reportY = useTransform(() =>
     interpolateScrollProgress(scrollYProgress.get(), [0.67, 0.89], [44, 0]),
   );
+  // Crossfade the artwork, not overlapping text. Switch at the point where
+  // the incoming scene becomes dominant (rounded from the opacity curves).
   const firstCaption = useTransform(() =>
-    interpolateScrollProgress(
-      scrollYProgress.get(),
-      [0, 0.18, 0.31, 0.4],
-      [1, 1, 0.7, 0],
-    ),
+    activeCaptionIndex(scrollYProgress.get()) === 0 ? 1 : 0,
   );
   const secondCaption = useTransform(() =>
-    interpolateScrollProgress(
-      scrollYProgress.get(),
-      [0.3, 0.42, 0.6, 0.72],
-      [0, 1, 1, 0],
-    ),
+    activeCaptionIndex(scrollYProgress.get()) === 1 ? 1 : 0,
   );
   const thirdCaption = useTransform(() =>
-    interpolateScrollProgress(
-      scrollYProgress.get(),
-      [0.66, 0.79, 1],
-      [0, 1, 1],
-    ),
+    activeCaptionIndex(scrollYProgress.get()) === 2 ? 1 : 0,
   );
   const progressWidth = useTransform(scrollYProgress, [0, 1], ["0%", "100%"]);
   const captions = [firstCaption, secondCaption, thirdCaption];
@@ -264,6 +279,7 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
                 <motion.div
                   key={chapter.number}
                   className={styles.chapter}
+                  data-story-caption={index}
                   style={{ opacity: captions[index] }}
                 >
                   <span className={styles.chapterNumber}>{chapter.number}</span>
@@ -355,16 +371,7 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
                   Del contenido distribuido a la reproducción registrada y su
                   validación.
                 </p>
-                <div className={styles.reportSteps}>
-                  <span>Preparación</span>
-                  <span>Reproducción</span>
-                  <span>Validación</span>
-                </div>
-                <div className={styles.progressRail}>
-                  <i />
-                  <i />
-                  <i />
-                </div>
+                <ReportMetricGuide />
                 <div className={styles.reportNote}>
                   SIN DATOS OPERATIVOS NI MÉTRICAS REALES
                 </div>
@@ -406,6 +413,14 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
             </div>
             <h3>{chapter.title}</h3>
             <p>{chapter.description}</p>
+            {index === 2 && (
+              <>
+                <ReportMetricGuide />
+                <div className={styles.reportNote}>
+                  SIN DATOS OPERATIVOS NI MÉTRICAS REALES
+                </div>
+              </>
+            )}
           </article>
         ))}
         <a className={styles.link} href="#interaccion-qr">

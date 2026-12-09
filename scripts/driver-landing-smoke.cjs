@@ -360,6 +360,16 @@ async function main() {
         const text = (await summary.innerText()).trim();
         assert.match(text, [ /^Pantalla:/, /^Ventas:/, /^Referidos:/ ][index]);
         summaries.add(text);
+        const channel = ['screen', 'sales', 'referrals'][index];
+        const journey = hero.locator('ol[data-channel="' + channel + '"]');
+        assert.deepEqual(await journey.locator('li > span:last-child').allTextContents(), [
+          ['Pantalla en el taxi', 'Campañas elegibles', 'Actividad validada'],
+          ['Contactas una marca', 'Venta aprobada', 'Comisión validada'],
+          ['Invitas a un taxista', 'Conductor activado', 'Bono validado'],
+        ][index]);
+        assert.equal(await journey.locator('li > span[aria-hidden="true"] svg').count(), 3);
+        assert.deepEqual(await journey.locator('li').evaluateAll(
+          elements => elements.map(el => getComputedStyle(el).animationName)), ['none', 'none', 'none']);
         assert.ok(text.length > 40);
         assert.ok((await button.evaluate(element => element.getBoundingClientRect().height)) >= 44);
       }

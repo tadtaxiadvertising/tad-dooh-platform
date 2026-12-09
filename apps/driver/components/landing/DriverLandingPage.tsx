@@ -100,9 +100,9 @@ const CHANNELS = [
     cardTitle: "Tu taxi, conectado.",
     cardNote: "Una pantalla para mensajes aprobados.",
     journey: [
-      "Pantalla en el taxi",
-      "Campañas elegibles",
-      "Actividad validada",
+      { label: "Pantalla en el taxi", icon: CarFront },
+      { label: "Campañas elegibles", icon: MonitorPlay },
+      { label: "Actividad validada", icon: BadgeCheck },
     ],
   },
   {
@@ -113,7 +113,11 @@ const CHANNELS = [
     cardEyebrow: "CONEXIONES COMERCIALES",
     cardTitle: "Conecta marcas con rutas.",
     cardNote: "Las ventas requieren revisión y aprobación.",
-    journey: ["Contactas una marca", "Venta aprobada", "Comisión validada"],
+    journey: [
+      { label: "Contactas una marca", icon: UserRound },
+      { label: "Venta aprobada", icon: FileText },
+      { label: "Comisión validada", icon: BadgeCheck },
+    ],
   },
   {
     id: "referrals",
@@ -123,7 +127,11 @@ const CHANNELS = [
     cardEyebrow: "RED DE CONDUCTORES",
     cardTitle: "Comparte el recorrido.",
     cardNote: "El registro por sí solo no genera un bono.",
-    journey: ["Invitas a un taxista", "Conductor activado", "Bono validado"],
+    journey: [
+      { label: "Invitas a un taxista", icon: UserRound },
+      { label: "Conductor activado", icon: CarFront },
+      { label: "Bono validado", icon: BadgeCheck },
+    ],
   },
 ] as const;
 
@@ -137,10 +145,13 @@ function DriverChannelJourney({ channel }: { channel: DriverChannel }) {
       data-channel={channel}
       aria-label={`Recorrido ilustrativo: ${selected.label.toLowerCase()}`}
     >
-      {selected.journey.map((step, index) => (
-        <li key={step}>
-          <span aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
-          <span>{step}</span>
+      {selected.journey.map(({ label, icon: StepIcon }, index) => (
+        <li key={label}>
+          <span className={styles.journeyStepTop} aria-hidden="true">
+            <StepIcon size={20} />
+            <span>{String(index + 1).padStart(2, "0")}</span>
+          </span>
+          <span>{label}</span>
         </li>
       ))}
     </ol>

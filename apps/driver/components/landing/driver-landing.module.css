@@ -634,12 +634,27 @@
   line-height: 1.45;
   text-wrap: balance;
 }
-.heroVisualSteps li > span:first-child {
+.journeyStepTop {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
   color: #ffd400;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   font-weight: 850;
   letter-spacing: .12em;
+}
+.journeyStepTop svg { flex-shrink: 0; }
+@keyframes tadJourneyStepIn {
+  from { transform: translateY(4px); }
+  to { transform: translateY(0); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .heroVisualSteps li { animation: tadJourneyStepIn 180ms ease-out; }
+}
+@media (max-width: 370px) {
+  .journeyStepTop svg { width: 17px; height: 17px; }
 }
 .heroVisualSteps { margin-top: 14px; }
 .heroVisualSteps li:nth-child(2) {

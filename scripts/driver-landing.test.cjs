@@ -257,6 +257,35 @@ test('driver hero renders the local approved PNG through next/image with intrins
     'The checked-in PNG must include its final chunk.');
 });
 
+test('driver opportunity journeys show three readable steps with decorative icons', () => {
+  const { tree } = landingHarness();
+  const hero = tree.find(node => node.type === 'section' && node.props['aria-labelledby'] === 'hero-title');
+  const journey = nodes(hero).find(node => typeof node.type === 'function' && node.props.channel === 'screen');
+  assert.ok(journey);
+  for (const [channel, labels] of [
+    ['screen', ['Pantalla en el taxi', 'Campañas elegibles', 'Actividad validada']],
+    ['sales', ['Contactas una marca', 'Venta aprobada', 'Comisión validada']],
+    ['referrals', ['Invitas a un taxista', 'Conductor activado', 'Bono validado']],
+  ]) {
+    const list = journey.type({ channel });
+    assert.equal(list.type, 'ol');
+    assert.equal(list.props['data-channel'], channel);
+    const steps = nodes(list).filter(node => node.type === 'li');
+    assert.equal(steps.length, 3);
+    assert.deepEqual(steps.map(step => step.props.children[1].props.children), labels);
+    for (const step of steps) {
+      const top = step.props.children[0];
+      assert.equal(top.props['aria-hidden'], 'true');
+      assert.equal(typeof top.props.children[0].type, 'function');
+    }
+  }
+  const css = fs.readFileSync(path.resolve(__dirname, '../apps/driver/components/landing/driver-landing.module.css'), 'utf8');
+  assert.match(css, /@media \(prefers-reduced-motion: no-preference\)\s*\{\s*\.heroVisualSteps li\s*\{ animation: tadJourneyStepIn 180ms ease-out; /);
+  const animation = css.match(/@keyframes tadJourneyStepIn \{[\s\S]*?\n\}/);
+  assert.ok(animation);
+  assert.doesNotMatch(animation[0], /opacity/);
+});
+
 test('driver landing gates canonical registration links and preserves disabled-mode destinations', () => {
   for (const [value, enabled] of [[undefined, false], ['false', false], ['true', true]]) {
     const { tree, EarningsLab } = landingHarness({ NEXT_PUBLIC_LANDING_SIGNUP_ENABLED: value });

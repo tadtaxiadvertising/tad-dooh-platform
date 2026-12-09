@@ -901,11 +901,17 @@ async function main() {
       assert.equal(await santiago.getAttribute('aria-pressed'), 'true');
       assert.equal(await santoDomingo.getAttribute('aria-pressed'), 'false');
       assert.equal(await page.locator('.landing-scene').getAttribute('data-city'), 'stgo');
+      assert.match(await page.locator('.landing-scene-label').innerText(), /CIUDAD ELEGIDA · SANTIAGO/);
+      assert.match(await page.locator('.landing-scene-caption').innerText(), /IMAGEN DE REFERENCIA/);
+      assert.match(await page.locator('[data-story-selected-city]').textContent(), /CIUDAD ELEGIDA · SANTIAGO/);
       assert.equal(await page.locator('#campaign-city').inputValue(), 'stgo');
       assert.ok((await santiago.evaluate(element => element.getBoundingClientRect().height)) >= 44);
       await santoDomingo.click();
       assert.equal(await santoDomingo.getAttribute('aria-pressed'), 'true');
       assert.equal(await page.locator('.landing-scene').getAttribute('data-city'), 'sd');
+      assert.match(await page.locator('.landing-scene-label').innerText(), /CIUDAD ELEGIDA · SANTO DOMINGO/);
+      assert.match(await page.locator('[data-story-selected-city]').textContent(), /CIUDAD ELEGIDA · SANTO DOMINGO/);
+      assert.match(await page.locator('#motion-story [data-static-art="0"]').innerText(), /IMAGEN DE REFERENCIA/);
       assert.equal(await page.locator('#campaign-city').inputValue(), 'sd');
     });
 

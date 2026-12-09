@@ -95,7 +95,7 @@ export default function CityScene({
   const sceneAriaLabel =
     sceneDescription +
     (role === "advertiser"
-      ? `, escenario ${CITIES[city]}, objetivo ${OBJECTIVES[objective]}` +
+      ? `, ciudad elegida para la simulación: ${CITIES[city]}, imagen de referencia, objetivo ${OBJECTIVES[objective]}` +
         (displayBrand ? `, marca de ejemplo ${displayBrand}` : "")
       : "");
   const screen = (
@@ -128,7 +128,7 @@ export default function CityScene({
       <div className="landing-scene-label">
         <span />{" "}
         {role === "advertiser"
-          ? `CAMPAÑA ILUSTRATIVA · ${CITIES[city].toUpperCase()}`
+          ? `CIUDAD ELEGIDA · ${CITIES[city].toUpperCase()}`
           : scene.label}
       </div>
       <div
@@ -191,7 +191,9 @@ export default function CityScene({
         {scene.note}
       </div>
       <span className="landing-scene-caption">
-        VISTA CONCEPTUAL · NO REPRESENTA UNA CAMPAÑA PUBLICADA
+        {role === "advertiser"
+          ? "IMAGEN DE REFERENCIA · NO REPRESENTA UNA CAMPAÑA PUBLICADA"
+          : "VISTA CONCEPTUAL · NO REPRESENTA UNA CAMPAÑA PUBLICADA"}
       </span>
     </div>
   );

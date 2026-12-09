@@ -301,6 +301,22 @@ test('driver landing gates canonical registration links and preserves disabled-m
   }
 });
 
+test('driver benefit chapters lead to the existing calculator without extra registration links', () => {
+  const { tree, EarningsLab } = landingHarness();
+  const benefits = tree.find(node => node.type === 'section' && node.props['aria-labelledby'] === 'benefits-title');
+  const cards = nodes(benefits).filter(node => node.type === 'article');
+  assert.equal(cards.length, 3);
+  const labels = cards.map(card => nodes(card).find(node => node.props.className === 'benefitChapter').props.children);
+  assert.deepEqual(labels, ['01 · TU RECORRIDO', '02 · PUBLICIDAD A BORDO', '03 · DECIDE CON INFORMACIÓN']);
+  assert.deepEqual(nodes(benefits).filter(node => node.type === 'a').map(node => node.props.href), ['#calculadora']);
+  assert.ok(tree.indexOf(benefits) < tree.findIndex(node => node.type === EarningsLab));
+  const css = fs.readFileSync(path.resolve(__dirname, '../apps/driver/components/landing/driver-landing.module.css'), 'utf8');
+  assert.match(css, /@supports \(animation-timeline: view\(\)\) \{\s*@media \(prefers-reduced-motion: no-preference\)/);
+  const animation = css.match(/@keyframes tadBenefitScrollIn \{[\s\S]*?\n\}/);
+  assert.ok(animation);
+  assert.doesNotMatch(animation[0], /opacity|visibility/);
+});
+
 test('driver preview applies the absolute 15-ad cap and models three streams separately', () => {
   const { previewDriverEarnings } = loadTs('apps/driver/lib/earningsPreview.ts');
   assert.deepEqual(previewDriverEarnings(8, 2, 3), {

@@ -378,6 +378,21 @@ async function main() {
       assert.match(await hero.locator('#driver-channel-summary').innerText(), /^Pantalla:/);
     });
 
+    await check('Driver benefit chapters remain readable and lead into the existing calculator', async () => {
+      const benefits = page.locator('section[aria-labelledby="benefits-title"]');
+      const chapters = benefits.locator('[data-driver-benefit-chapter]');
+      assert.equal(await chapters.count(), 3);
+      for (const card of await chapters.all()) {
+        assert.equal(await card.isVisible(), true);
+        assert.equal(await card.evaluate(el => getComputedStyle(el).animationName), 'none');
+      }
+      const next = benefits.getByRole('link', { name: 'Simula tus ingresos', exact: true });
+      assert.equal(await next.getAttribute('href'), '#calculadora');
+      assert.equal(await page.locator('#calculadora').count(), 1);
+      await next.click();
+      assert.equal(new URL(page.url()).hash, '#calculadora');
+    });
+
     await check('Three earning streams match independent fixtures through actual keyboard controls', async () => {
       const lab = page.locator('#calculadora');
       assert.equal(await lab.count(), 1);
@@ -589,6 +604,9 @@ async function main() {
           for (const selector of ['#hero-title', '#driver-lab-ads', '#driver-lab-sales', '#driver-lab-referrals',
             'output[for="driver-lab-ads driver-lab-sales driver-lab-referrals"]']) {
             await assertOpaque(staticPage.locator(selector), `Driver no-JS ${width}px ${selector}`);
+          }
+          for (const card of await staticPage.locator('[data-driver-benefit-chapter]').all()) {
+            await assertOpaque(card, `Driver benefit no-JS ${width}px`);
           }
           await assertNoHorizontalOverflow(staticPage, `Driver no-JS ${width}px`);
           await assertHeroImage(staticPage, base, `Driver no-JS ${width}px`);

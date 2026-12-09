@@ -406,6 +406,23 @@ async function assertSimulatorCreative(page, label) {
 async function collectScrollGeometry(page, mode) {
   await assertSimulatorCreative(page, mode);
   const geometry = await page.evaluate(readScrollGeometry);
+  const transition = await page.evaluate(() => {
+    const journey = document.querySelector('#como-funciona.landing-story-wrap');
+    const simulator = document.querySelector('#experiencia.landing-experience');
+    return {
+      compact: matchMedia('(max-width: 760px)').matches,
+      journeyMargin: parseFloat(getComputedStyle(journey).marginTop),
+      simulatorPadding: parseFloat(getComputedStyle(simulator).paddingTop),
+    };
+  });
+  assert.equal(transition.simulatorPadding, transition.compact ? 48 : 105,
+    mode + ': simulator section padding');
+  if (transition.compact) {
+    assert.equal(transition.journeyMargin, 36, mode + ': mobile journey spacing');
+  } else {
+    assert.ok(transition.journeyMargin >= 50 && transition.journeyMargin <= 85,
+      mode + ': desktop journey spacing');
+  }
   const intro = await page.locator('#experiencia .landing-panel-copy').evaluate(element => {
     const heading = getComputedStyle(element.querySelector('h3'));
     const benefits = getComputedStyle(element.querySelector('ul'));

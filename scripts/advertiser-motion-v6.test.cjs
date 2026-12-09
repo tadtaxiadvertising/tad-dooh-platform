@@ -86,6 +86,21 @@ test("white page style remains scoped to the landing, keeping CTA and legible fo
   assert.doesNotMatch(story, /fetch\(|navigator\.sendBeacon\(|localStorage|sessionStorage/);
 });
 
+test("report chapter explains three different metrics in animated and static layouts", () => {
+  assert.equal((story.match(/<ReportMetricGuide \/>/g) || []).length, 2);
+  for (const [label, description] of [
+    ["Reproducciones", "Eventos sujetos a validación."],
+    ["Impresiones estimadas", "Proyección según el modelo."],
+    ["Personas alcanzadas", "No se infieren de las reproducciones."],
+  ]) {
+    assert.ok(story.includes("<dt>" + label + "</dt>"));
+    assert.ok(story.includes("<dd>" + description + "</dd>"));
+  }
+  assert.match(story, /<dl className=\{styles\.reportMetrics\} data-report-metrics>/);
+  assert.equal((story.match(/SIN DATOS OPERATIVOS NI MÉTRICAS REALES/g) || []).length, 2);
+  assert.doesNotMatch(story, /styles\.progressRail/);
+});
+
 test("narrative does not convert illustrative telemetry into guaranteed exposure", () => {
   for (const exact of [
     "SIN DATOS OPERATIVOS NI MÉTRICAS REALES",

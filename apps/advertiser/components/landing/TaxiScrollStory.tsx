@@ -161,6 +161,26 @@ function StoryCabinPhoto({ brand }: { brand: string }) {
   );
 }
 
+/** A qualitative report guide shared by the animated and static chapters. */
+function ReportMetricGuide() {
+  return (
+    <dl className={styles.reportMetrics} data-report-metrics>
+      <div>
+        <dt>Reproducciones</dt>
+        <dd>Eventos sujetos a validación.</dd>
+      </div>
+      <div>
+        <dt>Impresiones estimadas</dt>
+        <dd>Proyección según el modelo.</dd>
+      </div>
+      <div>
+        <dt>Personas alcanzadas</dt>
+        <dd>No se infieren de las reproducciones.</dd>
+      </div>
+    </dl>
+  );
+}
+
 /**
  * Scrubbed narrative built from local art and an optional photo. This component never
  * contacts the player, telemetry API or advertiser storage.
@@ -351,16 +371,7 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
                   Del contenido distribuido a la reproducción registrada y su
                   validación.
                 </p>
-                <div className={styles.reportSteps}>
-                  <span>Preparación</span>
-                  <span>Reproducción</span>
-                  <span>Validación</span>
-                </div>
-                <div className={styles.progressRail}>
-                  <i />
-                  <i />
-                  <i />
-                </div>
+                <ReportMetricGuide />
                 <div className={styles.reportNote}>
                   SIN DATOS OPERATIVOS NI MÉTRICAS REALES
                 </div>
@@ -402,6 +413,14 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
             </div>
             <h3>{chapter.title}</h3>
             <p>{chapter.description}</p>
+            {index === 2 && (
+              <>
+                <ReportMetricGuide />
+                <div className={styles.reportNote}>
+                  SIN DATOS OPERATIVOS NI MÉTRICAS REALES
+                </div>
+              </>
+            )}
           </article>
         ))}
         <a className={styles.link} href="#interaccion-qr">

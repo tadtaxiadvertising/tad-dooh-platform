@@ -357,6 +357,10 @@ function readScrollGeometry() {
   const sections = Object.entries(selectors).map(([name, selector]) => ({ name, ...rect(selector) }));
   const landmarks = {
     simulatorStart: rect('#experiencia'),
+    simulatorHeading: rect('#experiencia > .landing-section-heading'),
+    simulatorIntro: rect('#experiencia .landing-panel-copy'),
+    simulatorPreview: rect('#experiencia .landing-preview'),
+    simulatorCreative: rect('#experiencia .landing-preview > .landing-creative'),
     firstControl: rect('#campaign-city'),
     budget: rect('#budget-total'),
     resultAction: rect('#campaign-next'),
@@ -375,6 +379,10 @@ async function collectScrollGeometry(page, mode) {
   for (const section of geometry.sections) {
     assert.ok(Number.isFinite(section.top) && section.height > 0,
       'Scroll geometry requires a rendered landmark: ' + section.name);
+  }
+  for (const [name, landmark] of Object.entries(geometry.landmarks)) {
+    assert.ok(Number.isFinite(landmark.top) && landmark.height > 0,
+      'Scroll geometry requires a rendered landmark: ' + name);
   }
   const { simulatorStart, firstControl, budget, resultAction } = geometry.landmarks;
   assert.ok(simulatorStart.top <= firstControl.top && firstControl.top < budget.top

@@ -307,7 +307,9 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
             <div className={styles.artGrid} />
             <div className={styles.artTop}>
               <span>IMAGEN DE REFERENCIA</span>
-              <span data-story-selected-city>CIUDAD ELEGIDA · {CITIES[city].toUpperCase()}</span>
+              <span data-story-selected-city>
+                CIUDAD ELEGIDA · {CITIES[city].toUpperCase()}
+              </span>
             </div>
             <motion.div
               data-tad-stage="taxi"

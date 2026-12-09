@@ -181,7 +181,7 @@ test("reference photography is distinguished from the selected campaign city", (
   assert.match(hero, /CIUDAD ELEGIDA · \$\{CITIES\[city\]\.toUpperCase\(\)\}/);
   assert.match(hero, /IMAGEN DE REFERENCIA · NO REPRESENTA UNA CAMPAÑA PUBLICADA/);
   assert.match(story, /<span>IMAGEN DE REFERENCIA<\/span>/);
-  assert.match(story, /data-story-selected-city>CIUDAD ELEGIDA · \{CITIES\[city\]\.toUpperCase\(\)\}/);
+  assert.match(story, /data-story-selected-city>\s*CIUDAD ELEGIDA · \{CITIES\[city\]\.toUpperCase\(\)\}/);
   assert.match(story, /TAD · IMAGEN DE REFERENCIA/);
 });
 

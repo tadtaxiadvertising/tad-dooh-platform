@@ -191,7 +191,9 @@ export default function CityScene({
         {scene.note}
       </div>
       <span className="landing-scene-caption">
-        {role === "advertiser" ? "IMAGEN DE REFERENCIA · NO REPRESENTA UNA CAMPAÑA PUBLICADA" : "VISTA CONCEPTUAL · NO REPRESENTA UNA CAMPAÑA PUBLICADA"}
+        {role === "advertiser"
+          ? "IMAGEN DE REFERENCIA · NO REPRESENTA UNA CAMPAÑA PUBLICADA"
+          : "VISTA CONCEPTUAL · NO REPRESENTA UNA CAMPAÑA PUBLICADA"}
       </span>
     </div>
   );

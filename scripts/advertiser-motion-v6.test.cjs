@@ -176,6 +176,15 @@ test("exterior photography keeps local lazy assets and original art fallback", (
   assert.match(storyCss, /object-fit: contain/);
 });
 
+test("reference photography is distinguished from the selected campaign city", () => {
+  const hero = read("apps/advertiser/components/landing/CityScene.tsx");
+  assert.match(hero, /CIUDAD ELEGIDA · \$\{CITIES\[city\]\.toUpperCase\(\)\}/);
+  assert.match(hero, /IMAGEN DE REFERENCIA · NO REPRESENTA UNA CAMPAÑA PUBLICADA/);
+  assert.match(story, /<span>IMAGEN DE REFERENCIA<\/span>/);
+  assert.match(story, /data-story-selected-city>\s*CIUDAD ELEGIDA · \{CITIES\[city\]\.toUpperCase\(\)\}/);
+  assert.match(story, /TAD · IMAGEN DE REFERENCIA/);
+});
+
 test("narrative cabin reuses hero V3 assets and measured screen geometry", () => {
   const heroCss = read("apps/advertiser/components/landing/cabin-hero.module.css");
   for (const name of ["tad-cabin-desktop-v3.webp", "tad-cabin-mobile-v3.webp"]) {

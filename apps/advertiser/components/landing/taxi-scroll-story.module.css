@@ -41,16 +41,21 @@
 .demoPill{font-size:8px;font-weight:850;border:1px solid #14141470;border-radius:30px;padding:7px 10px;margin-top:20px}
 .mount{position:absolute;bottom:12%;width:22%;height:60px;border-radius:8px;background:linear-gradient(90deg,#161717,#525355,#1d1d1d)}
 .deviceCaption{position:absolute;bottom:7%;font-size:9px;font-weight:800;letter-spacing:.1em;color:#6b6b63;text-align:center}
-.reportCard{width:83%;min-height:65%;border-radius:24px;background:#fff;border:1px solid #e0e0dc;box-shadow:0 25px 65px #17171720;padding:clamp(20px,3vw,38px)}
-.reportHeader{display:flex;align-items:center;justify-content:space-between;padding-bottom:18px;border-bottom:1px solid #e8e8e5}
+.reportCard{width:88%;max-width:480px;min-width:0;border-radius:24px;background:#fff;border:1px solid #e0e0dc;box-shadow:0 25px 65px #17171720;padding:clamp(14px,2vw,26px)}
+.reportHeader{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:10px;border-bottom:1px solid #e8e8e5}
 .reportHeader strong{font-size:25px;letter-spacing:-.08em}.reportHeader strong span{color:#e4bb00}
 .reportHeader small{font-size:9px;letter-spacing:.1em;font-weight:800;color:#777}
-.reportCard h3{margin:28px 0 9px;font-size:clamp(24px,3vw,38px);letter-spacing:-.05em;line-height:1}
-.reportCard p{font-size:12px;line-height:1.7;color:#696961;max-width:345px}
-.reportSteps{display:flex;justify-content:space-between;gap:5px;margin-top:28px;color:#4f4f4d;font-size:10px;font-weight:800}
-.progressRail{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}
-.progressRail i{height:8px;background:#f2cc10;border-radius:4px}.progressRail i:last-child{background:#171717}
-.reportNote{font-size:9px;letter-spacing:.07em;color:#777;margin-top:22px}
+.reportCard h3{margin:12px 0 6px;font-size:clamp(21px,2.4vw,32px);letter-spacing:-.05em;line-height:1.12}
+.reportCard p{font-size:12px;line-height:1.45;color:#525252;max-width:345px;margin:0}
+.reportMetrics{display:grid;gap:6px;margin:12px 0 0;padding:0;text-align:left}
+.reportMetrics > div{min-width:0;padding:6px 10px;border-left:3px solid #ffd400;border-radius:4px;background:#f5f5f5}
+.reportMetrics dt{font-size:12px;font-weight:800;line-height:1.25;color:#171717;overflow-wrap:anywhere}
+.reportMetrics dd{margin:2px 0 0;color:#525252;font-size:11px;line-height:1.3;overflow-wrap:anywhere}
+.reportNote{font-size:9px;letter-spacing:.06em;line-height:1.4;color:#525252;margin-top:10px;font-weight:700}
+.staticCard .reportMetrics{margin-top:16px}
+.staticCard .reportMetrics > div{background:#fff;padding:10px 12px}
+.staticCard .reportMetrics dt{font-size:14px}
+.staticCard .reportMetrics dd{font-size:12px}
 .progressTrack{width:100%;height:3px;background:#deded9;margin-top:12px}
 .progressTrack>div{background:#e5bf08;height:100%;transform-origin:left}
 .staticSequence{display:none}

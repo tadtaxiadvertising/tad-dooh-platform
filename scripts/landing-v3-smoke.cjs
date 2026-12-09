@@ -763,6 +763,12 @@ async function main() {
       assert.equal(await story.locator('article').count(), 3, 'All three chapters must remain in the DOM.');
       assert.equal(await story.locator('article').first().isVisible(), true,
         'Reduced-motion visitors must receive a readable static sequence.');
+      const reportGuide = story.locator('article').last().locator('[data-report-metrics]');
+      assert.equal(await reportGuide.isVisible(), true);
+      assert.deepEqual(await reportGuide.locator('dt').allTextContents(),
+        ['Reproducciones', 'Impresiones estimadas', 'Personas alcanzadas']);
+      assert.match(await story.locator('article').last().innerText(),
+        /SIN DATOS OPERATIVOS NI MÉTRICAS REALES/);
       const next = story.getByRole('link', { name: 'Ver la interacción QR', exact: true });
       assert.equal(await next.count(), 1, 'Only the visible narrative CTA is accessible.');
       assert.equal(await next.getAttribute('href'), '#interaccion-qr');
@@ -895,11 +901,17 @@ async function main() {
       assert.equal(await santiago.getAttribute('aria-pressed'), 'true');
       assert.equal(await santoDomingo.getAttribute('aria-pressed'), 'false');
       assert.equal(await page.locator('.landing-scene').getAttribute('data-city'), 'stgo');
+      assert.match(await page.locator('.landing-scene-label').innerText(), /CIUDAD ELEGIDA · SANTIAGO/);
+      assert.match(await page.locator('.landing-scene-caption').innerText(), /IMAGEN DE REFERENCIA/);
+      assert.match(await page.locator('[data-story-selected-city]').textContent(), /CIUDAD ELEGIDA · SANTIAGO/);
       assert.equal(await page.locator('#campaign-city').inputValue(), 'stgo');
       assert.ok((await santiago.evaluate(element => element.getBoundingClientRect().height)) >= 44);
       await santoDomingo.click();
       assert.equal(await santoDomingo.getAttribute('aria-pressed'), 'true');
       assert.equal(await page.locator('.landing-scene').getAttribute('data-city'), 'sd');
+      assert.match(await page.locator('.landing-scene-label').innerText(), /CIUDAD ELEGIDA · SANTO DOMINGO/);
+      assert.match(await page.locator('[data-story-selected-city]').textContent(), /CIUDAD ELEGIDA · SANTO DOMINGO/);
+      assert.match(await page.locator('#motion-story [data-static-art="0"]').innerText(), /IMAGEN DE REFERENCIA/);
       assert.equal(await page.locator('#campaign-city').inputValue(), 'sd');
     });
 
@@ -1561,7 +1573,28 @@ async function main() {
           } else if (dominant === 'tablet') {
             await assertStoryCabin(normalPage.locator('[data-tad-stage="tablet"]'),
               'Animated cabin ' + fraction, false, 'TU MARCA');
+          } else if (dominant === 'report') {
+            const report = normalPage.locator('[data-tad-stage="report"]');
+            const guide = report.locator('[data-report-metrics]');
+            assert.deepEqual(await guide.locator('dt').allTextContents(),
+              ['Reproducciones', 'Impresiones estimadas', 'Personas alcanzadas']);
+            assert.match(await report.innerText(), /SIN DATOS OPERATIVOS NI MÉTRICAS REALES/);
+            const fits = await guide.evaluate(el => {
+              const scene = el.closest('[data-tad-stage="report"]').getBoundingClientRect();
+              const rect = el.getBoundingClientRect();
+              return rect.top >= scene.top && rect.bottom <= scene.bottom &&
+                rect.left >= scene.left && rect.right <= scene.right;
+            });
+            assert.equal(fits, true, 'Report metric guide must fit inside the cinematic scene');
           }
+        }
+        // Sample both former text-overlap regions, in both scroll directions.
+        for (const [fraction, chapter] of [[0.31, 0], [0.35, 1], [0.70, 1], [0.76, 2], [0.70, 1], [0.35, 1], [0.31, 0]]) {
+          await motionOpacityAt(fraction, 'taxi');
+          const captions = await motionStory.locator('[data-story-caption]').evaluateAll(
+            elements => elements.map(element => Number.parseFloat(getComputedStyle(element).opacity)));
+          assert.deepEqual(captions, [0, 1, 2].map(index => index === chapter ? 1 : 0),
+            'Exactly one caption must be fully visible at scroll progress ' + fraction);
         }
         const stickyTop = await normalPage.locator('#motion-story > div:first-child')
           .evaluate(element => Number.parseFloat(getComputedStyle(element).top));

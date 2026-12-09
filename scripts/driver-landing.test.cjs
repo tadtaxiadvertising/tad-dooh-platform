@@ -257,6 +257,35 @@ test('driver hero renders the local approved PNG through next/image with intrins
     'The checked-in PNG must include its final chunk.');
 });
 
+test('driver opportunity journeys show three readable steps with decorative icons', () => {
+  const { tree } = landingHarness();
+  const hero = tree.find(node => node.type === 'section' && node.props['aria-labelledby'] === 'hero-title');
+  const journey = nodes(hero).find(node => typeof node.type === 'function' && node.props.channel === 'screen');
+  assert.ok(journey);
+  for (const [channel, labels] of [
+    ['screen', ['Pantalla en el taxi', 'Campañas elegibles', 'Actividad validada']],
+    ['sales', ['Contactas una marca', 'Venta aprobada', 'Comisión validada']],
+    ['referrals', ['Invitas a un taxista', 'Conductor activado', 'Bono validado']],
+  ]) {
+    const list = journey.type({ channel });
+    assert.equal(list.type, 'ol');
+    assert.equal(list.props['data-channel'], channel);
+    const steps = nodes(list).filter(node => node.type === 'li');
+    assert.equal(steps.length, 3);
+    assert.deepEqual(steps.map(step => step.props.children[1].props.children), labels);
+    for (const step of steps) {
+      const top = step.props.children[0];
+      assert.equal(top.props['aria-hidden'], 'true');
+      assert.equal(typeof top.props.children[0].type, 'function');
+    }
+  }
+  const css = fs.readFileSync(path.resolve(__dirname, '../apps/driver/components/landing/driver-landing.module.css'), 'utf8');
+  assert.match(css, /@media \(prefers-reduced-motion: no-preference\)\s*\{\s*\.heroVisualSteps li\s*\{ animation: tadJourneyStepIn 180ms ease-out; /);
+  const animation = css.match(/@keyframes tadJourneyStepIn \{[\s\S]*?\n\}/);
+  assert.ok(animation);
+  assert.doesNotMatch(animation[0], /opacity/);
+});
+
 test('driver landing gates canonical registration links and preserves disabled-mode destinations', () => {
   for (const [value, enabled] of [[undefined, false], ['false', false], ['true', true]]) {
     const { tree, EarningsLab } = landingHarness({ NEXT_PUBLIC_LANDING_SIGNUP_ENABLED: value });
@@ -270,6 +299,22 @@ test('driver landing gates canonical registration links and preserves disabled-m
     assert.equal(closingLinks[0].props.href, enabled ? '/register' : '#como-participar');
     assert.equal(closingLinks[1].props.href, '/driver/login');
   }
+});
+
+test('driver benefit chapters lead to the existing calculator without extra registration links', () => {
+  const { tree, EarningsLab } = landingHarness();
+  const benefits = tree.find(node => node.type === 'section' && node.props['aria-labelledby'] === 'benefits-title');
+  const cards = nodes(benefits).filter(node => node.type === 'article');
+  assert.equal(cards.length, 3);
+  const labels = cards.map(card => nodes(card).find(node => node.props.className === 'benefitChapter').props.children);
+  assert.deepEqual(labels, ['01 · TU RECORRIDO', '02 · PUBLICIDAD A BORDO', '03 · DECIDE CON INFORMACIÓN']);
+  assert.deepEqual(nodes(benefits).filter(node => node.type === 'a').map(node => node.props.href), ['#calculadora']);
+  assert.ok(tree.indexOf(benefits) < tree.findIndex(node => node.type === EarningsLab));
+  const css = fs.readFileSync(path.resolve(__dirname, '../apps/driver/components/landing/driver-landing.module.css'), 'utf8');
+  assert.match(css, /@supports \(animation-timeline: view\(\)\) \{\s*@media \(prefers-reduced-motion: no-preference\)/);
+  const animation = css.match(/@keyframes tadBenefitScrollIn \{[\s\S]*?\n\}/);
+  assert.ok(animation);
+  assert.doesNotMatch(animation[0], /opacity|visibility/);
 });
 
 test('driver preview applies the absolute 15-ad cap and models three streams separately', () => {

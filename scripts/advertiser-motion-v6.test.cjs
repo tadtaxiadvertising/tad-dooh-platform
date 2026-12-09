@@ -58,6 +58,16 @@ test("all cinematic stage/caption visual transforms derive from the same JS scro
   assert.match(story, /interpolateScrollProgress\(\s*scrollYProgress\.get\(\),\s*\[0,\s*0\.24,\s*0\.39\],\s*\[1,\s*1,\s*0\],?\s*\)/);
 });
 
+test("cinematic caption transforms select exactly one chapter without overlapping text", () => {
+  assert.match(story, /function activeCaptionIndex\(progress: number\): number/);
+  for (const [name, index] of [["firstCaption", 0], ["secondCaption", 1], ["thirdCaption", 2]]) {
+    assert.ok(story.includes(
+      "const " + name + " = useTransform(() =>\n    activeCaptionIndex(scrollYProgress.get()) === " + index + " ? 1 : 0,"
+    ), name + " must select the exclusive chapter using shared scroll progress");
+  }
+  assert.match(story, /data-story-caption=\{index\}/);
+});
+
 test("hero entrance keeps no-JS headings opaque from the first frame", () => {
   const entry = css.match(/@keyframes advertiserHeroIn\s*\{([\s\S]*?)\n\}/)?.[1];
   assert.ok(entry, "The cinematic hero entrance should remain defined.");

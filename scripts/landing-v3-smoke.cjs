@@ -1557,6 +1557,14 @@ async function main() {
               'Animated cabin ' + fraction, false, 'TU MARCA');
           }
         }
+        // Sample both former text-overlap regions, in both scroll directions.
+        for (const [fraction, chapter] of [[0.31, 0], [0.35, 1], [0.70, 1], [0.76, 2], [0.70, 1], [0.35, 1], [0.31, 0]]) {
+          await motionOpacityAt(fraction, 'taxi');
+          const captions = await motionStory.locator('[data-story-caption]').evaluateAll(
+            elements => elements.map(element => Number.parseFloat(getComputedStyle(element).opacity)));
+          assert.deepEqual(captions, [0, 1, 2].map(index => index === chapter ? 1 : 0),
+            'Exactly one caption must be fully visible at scroll progress ' + fraction);
+        }
         const stickyTop = await normalPage.locator('#motion-story > div:first-child')
           .evaluate(element => Number.parseFloat(getComputedStyle(element).top));
         assert.ok(stickyTop >= 88 && stickyTop <= 92,

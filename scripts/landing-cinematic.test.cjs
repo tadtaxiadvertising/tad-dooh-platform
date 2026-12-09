@@ -250,3 +250,48 @@ test("Motion Play branding uses identical vector geometry on every web surface",
   assert.match(component, /variant === 'light' \? '#101010'/);
   assert.match(read("apps/driver/components/register/DriverRegistrationWizard.tsx"), /^"use client";/);
 });
+
+test("QR editorial photo reuses the V3 geometry and has a two-layer fallback", () => {
+  const story = read("apps/advertiser/components/landing/PassengerQrStory.tsx");
+  const css = read("apps/advertiser/components/landing/passenger-qr-story.module.css");
+  const heroCss = read("apps/advertiser/components/landing/cabin-hero.module.css");
+  const middleware = read("apps/advertiser/middleware.ts");
+  const bytes = fs.readFileSync(path.join(root, "apps/advertiser/public/tad-phone-hand-v1.webp"));
+  assert.ok(bytes.length <= 150 * 1024);
+  assert.equal(bytes.toString("ascii", 0, 4), "RIFF");
+  assert.equal(bytes.toString("ascii", 8, 12), "WEBP");
+  assert.ok(middleware.includes('"/tad-phone-hand-v1.webp"'));
+  for (const name of ["tad-cabin-desktop-v3.webp", "tad-cabin-mobile-v3.webp", "tad-phone-hand-v1.webp"]) {
+    assert.ok(story.includes("/" + name));
+  }
+  for (const coordinate of ["44.53665284%", "17.21991701%", "29.66804979%",
+    "27.07468880%", "20.44444444%", "18.44444444%", "47.66666667%", "29%"]) {
+    assert.ok(css.includes(coordinate) && heroCss.includes(coordinate));
+  }
+  assert.match(story, /<QrEditorialPhoto brand=\{displayBrand\} action=\{example.action\} \/>/);
+  assert.match(story, /onError=\{\(\) => setRendition\(null\)\}/);
+  assert.match(story, /onError=\{\(\) => setHandReady\(false\)\}/);
+  assert.match(css, /data-qr-photo-ready="desktop"\]\[data-qr-hand-ready="true"\]/);
+  assert.match(css, /data-qr-photo-ready="mobile"\]\[data-qr-hand-ready="true"\]/);
+  assert.match(story, /src="\/qr-passenger-journey\.svg"/);
+  assert.doesNotMatch(story, /getUserMedia|mediaDevices|navigator\.sendBeacon/);
+});
+
+test("QR narrative uses neutral TAD chrome instead of ochre and brown", () => {
+  const css = read("apps/advertiser/components/landing/passenger-qr-story.module.css");
+  assert.doesNotMatch(css, /#765c00|#494019|#291a0a|#44311c/i);
+  assert.match(css, /\.visual\s*\{[^}]*background:\s*#171717;/);
+  assert.match(css, /\.intro h2 span\s*\{[^}]*color:\s*#171717;[^}]*text-decoration-color:\s*#ffd400;/);
+  const palettes = [...css.matchAll(/\.visual\[data-promotion="[^"]+"\] \.ad \{ background: (#[a-f0-9]{6});/g)];
+  assert.equal(palettes.length, 6);
+  assert.equal(new Set(palettes.map(match => match[1])).size, 6);
+});
+
+test("QR editorial plate has a network-independent underlay before any image", () => {
+  const story = read("apps/advertiser/components/landing/PassengerQrStory.tsx");
+  const css = read("apps/advertiser/components/landing/passenger-qr-story.module.css");
+  assert.match(story, /data-qr-photo-plate>[\s\S]*?data-qr-photo-placeholder[\s\S]*?aria-hidden="true"[\s\S]*?De la pantalla al celular[\s\S]*?<img\s+src="\/qr-passenger-journey\.svg"/);
+  assert.match(css, /\.editorialPlaceholder\s*\{[^}]*position:\s*absolute;[^}]*inset:\s*0;[^}]*background:\s*#171717;[^}]*color:\s*#ffffff;/);
+  assert.match(css, /\.editorialPlate > img\s*\{\s*background:\s*transparent;\s*color:\s*transparent;/);
+  assert.match(story, /src="\/qr-passenger-journey\.svg"[\s\S]*?loading="lazy"[\s\S]*?alt="Ilustración del interior de un taxi/);
+});

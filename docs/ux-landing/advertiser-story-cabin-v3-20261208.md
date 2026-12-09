@@ -1,0 +1,13 @@
+# ADV-V02-B — V3 cabin in the cinematic narrative
+
+Date 2026-12-08. Main `13ba9cb58878fd9ddbed33826eb05a5abcdc6b70`. PR #706 integrated with green exact-head CI. Main CI 48107256624 attempt 1 failed native payment fixture exit 139; attempt 2 completed green on same SHA including TAD_PAYMENT_PRISMA_INTEGRATION_PASS. Issue #707 remains open, no root cause confirmed. No financial code changed.
+
+## Decision
+
+Reuse both existing V3 WebP files unchanged in the second narrative chapter (desktop animated stage and static editorial card). Maintain the hero's exact active display coordinates and 960px breakpoint. One plate per presentation moves with existing Framer Motion transforms; change chapter scale from .78–1.04 to .97–1.02 for a subtle camera reveal. Read current decoded rendition and show the photographic layer only when it matches the viewport; original CSS device and SVG remain underneath on error, no hydration or mismatch. Fit the entire plate to available width/height; fixed mobile/desktop aspect ratios prevent distortion. Lazy load; no new media, routes or dependencies. Static brand caption and existing three chapters, reporting copy, accessible summary and CTA retained. Live creative uses the existing sanitized 24-character brand, text rendering only, no new state beyond photo readiness. Brand title size adjusts for longer names. TAD simulation label, not a claim of published advertising or official logo artwork. Photo is synthetic and not verified real hardware or a trip. No commercial, consent, telemetry, signup, database, offline or financial changes.
+
+## Evidence and gate
+
+Local Chromium fixture used identical V3 WebP hashes, exact candidate CSS and representative animated stage/static dimensions, not full React/Next/Framer runtime. 48 geometry cases across ten widths (320, 390, 768, 900, 901, 960, 961, 1024, 1440, 1920), three names including 24 W, and ten mismatch/readiness fallback cases passed. Checks: ratio, overlay coordinates, containment and text overflow. Inspected 1440 screenshot and increased short-title font; reran fixture successfully. No real image request failure, cache, LCP, field conversion or full accessibility verification claimed.
+
+Add source geometry/asset/fallback regression and real Chromium checks for long brand in static narrative at 390/960/961/1440, animated forward/reverse tablet at .52, no-JS SVG fallback. Existing tests retained; full exact-head CI and screenshot comparison required before merge. Test real decode error and native zoom in application and compare lab transfer/CLS/LCP. No merge/deploy. Rollback isolated PR; QR scene next after green gates. Independent Supabase audit gap remains.

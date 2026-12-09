@@ -141,6 +141,7 @@
 
 /* V5: the advertiser experience has one audience and one genuinely optional addon. */
 .landing :global(.landing-campaign-panel) { align-items:start; }
+.landing :global(.landing-campaign-panel > .landing-panel-copy) { min-width: 0; overflow-wrap: anywhere; }
 .landing :global(.landing-production-option) { align-items:center; justify-content:flex-start; padding:14px; border:1px solid #FFD40044; border-radius:12px; background:#FFD4000a; cursor:pointer; min-height:52px; gap:13px; }
 .landing :global(.landing-production-option input[type=checkbox]) { width:22px; height:22px; flex-shrink:0; accent-color:#FFD400; cursor:pointer; }
 .landing :global(.landing-production-option span) { font-weight:600; font-size:14px; line-height:1.5; color:#f1f3e9; }
@@ -386,7 +387,7 @@
   .landing :global(.landing-scene) { min-height: 375px; border-radius: 23px; }
   .landing :global(.landing-story-wrap) { margin-top: 44px; border-radius: 23px; padding: 25px 17px !important; }
   .landing :global(.landing-experience) { padding-block: 70px 43px; }
-  .landing :global(.landing-campaign-panel) { grid-template-columns: 1fr; gap: 24px; padding: 22px; border-radius: 24px; }
+  .landing :global(.landing-campaign-panel) { grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 22px; border-radius: 24px; }
   .landing :global(.landing-preview) { border-radius: 20px; }
   .landing :global(.landing-steps) { grid-template-columns: 1fr; }
   .landing :global(.landing-faq) { grid-template-columns: 1fr; gap: 22px; }
@@ -824,3 +825,56 @@
 .landing :global(.landing-hero-editor) { align-self: start; min-width: 0; }
 .landing :global(.landing-hero-context .landing-hero-cities) { margin-top: 0; }
 .landing :global(.landing-hero-editor) { display: grid; gap: 12px; }
+
+/* Keep the commercial introduction compact on the existing single-column layout.
+   Preserve all text, typography, button dimensions and desktop spacing. */
+@media (max-width: 760px) {
+  .landing :global(.landing-campaign-panel > .landing-panel-copy h3) { margin-block: 10px; }
+  .landing :global(.landing-campaign-panel > .landing-panel-copy ul) { gap: 6px; margin-block: 14px; }
+  .landing :global(.landing-campaign-panel > .landing-panel-copy > .landing-disclaimer) { margin-top: 12px; padding-top: 10px; }
+}
+
+/* Compact the illustrative creative, preserving its copy and typography.
+   A zero-minimum track and wrapping prevent overflow at narrow zoom widths. */
+.landing :global(.landing-campaign-panel > .landing-preview > .landing-creative) { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.landing :global(.landing-campaign-panel > .landing-preview > .landing-creative > *) { min-width: 0; overflow-wrap: anywhere; }
+@container (max-width: 140px) {
+  .landing :global(.landing-campaign-panel > .landing-preview > .landing-creative) { padding-inline: 10px; }
+}
+@media (max-width: 760px) {
+  .landing :global(.landing-campaign-panel > .landing-preview > .landing-creative) { padding-block: 18px; gap: 10px; }
+  .landing :global(.landing-campaign-panel > .landing-preview > .landing-creative > span) { padding-top: 8px; }
+}
+
+/* Keep the journey-to-estimate transition concise on mobile without changing
+   the section order, typography, anchor offsets or desktop layout. */
+@media (max-width: 760px) {
+  .landing :global(#como-funciona.landing-story-wrap) { margin-top: 36px; }
+  .landing :global(#experiencia.landing-experience) { padding-top: 48px; }
+}
+
+/* Compact only the mobile result spacing; retain every commercial disclosure
+   before the CTA, its text size, and the referral announcement's own spacing. */
+@media (max-width: 760px) {
+  .landing :global(.landing-campaign-panel > .landing-preview > .landing-estimate-detail) { padding-block: 12px; }
+  .landing :global(.landing-campaign-panel > .landing-preview > .landing-disclaimer) { margin-top: 14px; padding-top: 10px; }
+  .landing :global(.landing-campaign-panel > .landing-preview > .landing-rate-summary) { margin-top: 16px; padding-block: 14px; }
+  .landing :global(.landing-campaign-panel > .landing-preview > .landing-budget-next) { margin-top: 16px; }
+}
+
+/* Commercial disclosures must reflow at narrow CSS zoom widths.
+   Preserve copy, type size, color and the normal-width padding. */
+.landing :global(.landing-campaign-panel > .landing-preview > .landing-estimate-detail),
+.landing :global(.landing-campaign-panel > .landing-preview > .landing-disclaimer),
+.landing :global(.landing-campaign-panel > .landing-preview > .landing-rate-summary),
+.landing :global(.landing-campaign-panel > .landing-preview > .landing-referral-status) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@container (max-width: 140px) {
+  .landing :global(.landing-campaign-panel > .landing-preview > .landing-estimate-detail),
+  .landing :global(.landing-campaign-panel > .landing-preview > .landing-rate-summary),
+  .landing :global(.landing-campaign-panel > .landing-preview > .landing-referral-status:not(:empty)) {
+    padding-inline: 8px;
+  }
+}

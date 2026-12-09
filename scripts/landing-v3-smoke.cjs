@@ -210,6 +210,376 @@ async function assertExteriorPhoto(scope, label, mobile) {
   assert.deepEqual([info.width, info.height], mobile ? [960, 720] : [1200, 675], label);
 }
 
+async function assertStoryCabin(scope, label, mobile, brand) {
+  const plate = scope.locator('[data-story-cabin-plate]');
+  assert.equal(await plate.count(), 1, label);
+  await plate.locator('img').evaluate(img => img.decode());
+  await plate.locator('img').waitFor({ state: 'visible' });
+  const info = await plate.evaluate(element => {
+    const photo = element.querySelector('img');
+    const ad = element.querySelector('[data-story-cabin-ad]');
+    const layer = element.parentElement;
+    const frame = element.getBoundingClientRect();
+    const box = ad.getBoundingClientRect();
+    return {
+      source: photo.currentSrc, ready: layer.dataset.storyCabinReady,
+      actual: [(box.left-frame.left)/frame.width, (box.top-frame.top)/frame.height,
+        box.width/frame.width, box.height/frame.height],
+      ratio: frame.width/frame.height,
+      fits: ad.scrollHeight <= ad.clientHeight + 1 && ad.scrollWidth <= ad.clientWidth + 1,
+      brand: ad.querySelector('strong').textContent,
+    };
+  });
+  assert.equal(info.ready, mobile ? 'mobile' : 'desktop', label);
+  assert.ok(info.source.endsWith(mobile ? '/tad-cabin-mobile-v3.webp' : '/tad-cabin-desktop-v3.webp'), label);
+  assert.ok(Math.abs(info.ratio - (mobile ? 1 : 1.5)) < .01, label);
+  const expected = mobile ? [.2044444444,.1844444444,.4766666667,.29]
+    : [.4453665284,.1721991701,.2966804979,.270746888];
+  for (let i=0;i<4;i++) assert.ok(Math.abs(info.actual[i]-expected[i]) < .005, label);
+  assert.ok(info.fits, label + ': creative fits the V3 screen');
+  assert.equal(info.brand, brand, label + ': same local brand');
+}
+
+async function assertQrEditorial(page, width, brand, action) {
+  const plate = page.locator('#interaccion-qr [data-qr-photo-plate]');
+  const layer = plate.locator('[data-qr-photo-ad]').locator('..');
+  await plate.scrollIntoViewIfNeeded();
+  await layer.locator('img').evaluateAll(images => Promise.all(images.map(img => img.decode())));
+  await layer.waitFor({ state: 'visible' });
+  const info = await plate.evaluate(element => {
+    const ad = element.querySelector('[data-qr-photo-ad]');
+    const phone = element.querySelector('[data-qr-photo-phone]');
+    const layer = ad.parentElement;
+    const photo = layer.querySelector('picture img');
+    const rect = element.getBoundingClientRect();
+    const a = ad.getBoundingClientRect();
+    const p = phone.getBoundingClientRect();
+    return {
+      rendition: layer.dataset.qrPhotoReady, handReady: layer.dataset.qrHandReady,
+      source: photo.currentSrc, ratio: rect.width / rect.height,
+      coordinates: [(a.left-rect.left)/rect.width, (a.top-rect.top)/rect.height,
+        a.width/rect.width, a.height/rect.height],
+      overlap: a.left<p.right && a.right>p.left && a.top<p.bottom && a.bottom>p.top,
+      fits: ad.scrollWidth<=ad.clientWidth+1 && ad.scrollHeight<=ad.clientHeight+1,
+      brand: ad.querySelector('strong').textContent, action: ad.querySelector('small:last-child').textContent,
+    };
+  });
+  const mobile = width <= 960;
+  const expected = mobile ? [.2044444444,.1844444444,.4766666667,.29]
+    : [.4453665284,.1721991701,.2966804979,.270746888];
+  assert.equal(info.rendition, mobile ? 'mobile' : 'desktop');
+  assert.equal(info.handReady, 'true');
+  assert.ok(info.source.endsWith(mobile ? '/tad-cabin-mobile-v3.webp' : '/tad-cabin-desktop-v3.webp'));
+  assert.ok(Math.abs(info.ratio-(mobile?1:1.5))<.01);
+  for (let i=0;i<4;i++) assert.ok(Math.abs(info.coordinates[i]-expected[i])<.005);
+  assert.ok(info.fits && !info.overlap, 'QR editorial ad and phone geometry: ' + JSON.stringify(info));
+  assert.equal(info.brand, brand);
+  assert.equal(info.action, action);
+}
+
+async function assertQrUnderlay(page, label) {
+  const plate = page.locator('#interaccion-qr [data-qr-photo-plate]');
+  const info = await plate.evaluate(element => {
+    const underlay = element.querySelector('[data-qr-photo-placeholder]');
+    const svg = element.querySelector('img[src="/qr-passenger-journey.svg"]');
+    const photo = element.querySelector('[data-qr-photo-ad]').parentElement;
+    const frame = element.getBoundingClientRect();
+    const box = underlay.getBoundingClientRect();
+    const style = getComputedStyle(underlay);
+    return {
+      width: frame.width, height: frame.height,
+      sameSize: Math.abs(frame.width-box.width)<1 && Math.abs(frame.height-box.height)<1,
+      text: underlay.textContent.trim(), hidden: underlay.getAttribute('aria-hidden'),
+      visible: style.visibility, background: style.backgroundColor, color: style.color,
+      svgBackground: getComputedStyle(svg).backgroundColor,
+      svgReady: svg.complete && svg.naturalWidth > 0,
+      photoVisible: getComputedStyle(photo).visibility,
+    };
+  });
+  assert.ok(info.width > 0 && info.height > 0 && info.sameSize, label);
+  assert.equal(info.text, 'De la pantalla al celular', label);
+  assert.equal(info.hidden, 'true', label);
+  assert.equal(info.visible, 'visible', label);
+  assert.equal(info.background, 'rgb(23, 23, 23)', label);
+  assert.equal(info.color, 'rgb(255, 255, 255)', label);
+  assert.equal(info.svgBackground, 'rgba(0, 0, 0, 0)', label);
+  assert.equal(info.photoVisible, 'hidden', label);
+  return info;
+}
+
+async function assertCinematicNext(page, label) {
+  const story = page.locator('#motion-story');
+  const next = story.getByRole('link', { name: 'Ver la interacción QR', exact: true });
+  assert.equal(await next.count(), 1, label + ': one accessible next action');
+  assert.equal(await next.getAttribute('href'), '#interaccion-qr', label);
+  const before = await page.locator('#hero-brand-name').inputValue();
+  const price = await page.locator('#budget-total').innerText();
+  await next.focus();
+  await next.press('Enter');
+  await page.waitForURL(url => url.hash === '#interaccion-qr');
+  await page.waitForFunction(() => {
+    const target = document.querySelector('#interaccion-qr');
+    const heading = document.querySelector('#qr-story-title');
+    if (!target || !heading) return false;
+    const top = target.getBoundingClientRect().top;
+    const nav = document.querySelector('.landing-header');
+    const headerBottom = nav ? nav.getBoundingClientRect().bottom : 0;
+    const rect = heading.getBoundingClientRect();
+    return top >= Math.max(0, headerBottom) - 2 && rect.top >= 0 && rect.top < innerHeight;
+  });
+  assert.equal(await page.locator('#hero-brand-name').inputValue(), before, label + ': brand preserved');
+  assert.equal(await page.locator('#budget-total').innerText(), price, label + ': budget unchanged');
+  const direct = page.locator('#interaccion-qr a[href="#experiencia"]');
+  assert.equal(await direct.count(), 1, label + ': direct simulator path preserved');
+  assert.equal(await direct.isVisible(), true, label);
+}
+
+// Browser-only geometry: no text, brand, price, identity or analytics payloads.
+function readScrollGeometry() {
+  const selectors = {
+    hero: '.landing-hero',
+    cinematic: '#motion-story',
+    qr: '#interaccion-qr',
+    creative: 'section[aria-labelledby="creative-preview-title"]',
+    journey: '#como-funciona',
+    simulator: '#experiencia',
+    measurement: '#medicion',
+    faq: '#preguntas',
+    final: 'section[aria-labelledby="final-title"]',
+    footer: 'footer',
+  };
+  const rect = selector => {
+    const elements = document.querySelectorAll(selector);
+    if (elements.length !== 1) throw new Error('Expected exactly one scroll landmark: ' + selector);
+    const box = elements[0].getBoundingClientRect();
+    return { top: Math.round(box.top + scrollY), bottom: Math.round(box.bottom + scrollY), height: Math.round(box.height) };
+  };
+  const sections = Object.entries(selectors).map(([name, selector]) => ({ name, ...rect(selector) }));
+  const landmarks = {
+    simulatorStart: rect('#experiencia'),
+    simulatorHeading: rect('#experiencia > .landing-section-heading'),
+    simulatorIntro: rect('#experiencia .landing-panel-copy'),
+    simulatorPreview: rect('#experiencia .landing-preview'),
+    simulatorCreative: rect('#experiencia .landing-preview > .landing-creative'),
+    firstControl: rect('#campaign-city'),
+    budget: rect('#budget-total'),
+    resultAction: rect('#campaign-next'),
+  };
+  return {
+    viewport: { width: innerWidth, height: innerHeight },
+    documentHeight: document.documentElement.scrollHeight,
+    reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
+    sections, landmarks,
+  };
+}
+
+async function assertSimulatorCreative(page, label) {
+  const creative = page.locator('#experiencia .landing-preview > .landing-creative');
+  assert.equal(await creative.count(), 1, label);
+  const info = await creative.evaluate(element => {
+    const rect = element.getBoundingClientRect();
+    const style = getComputedStyle(element);
+    const children = [...element.children];
+    return {
+      hidden: element.getAttribute('aria-hidden'),
+      compact: matchMedia('(max-width: 760px)').matches,
+      spacing: [style.paddingTop, style.paddingBottom, style.rowGap, getComputedStyle(children[2]).paddingTop],
+      copy: children.map(child => child.textContent.trim()),
+      fits: children.every(child => {
+        const box = child.getBoundingClientRect();
+        return box.left >= rect.left - 1 && box.right <= rect.right + 1
+          && child.scrollWidth <= child.clientWidth + 1 && box.height > 0;
+      }),
+    };
+  });
+  assert.equal(info.hidden, 'true', label + ': illustrative creative semantics');
+  assert.deepEqual(info.spacing, info.compact ? ['18px', '18px', '10px', '8px']
+    : ['25px', '25px', '16px', '12px'], label + ': creative spacing');
+  assert.equal(info.copy.length, 3, label);
+  assert.equal(info.copy[0], 'TAD · CREATIVIDAD DE EJEMPLO', label);
+  assert.ok(['Algo nuevo llega a tu recorrido.', 'Cerca de tu ciudad. Cerca de tu gente.',
+    'Tu marca tiene un nuevo destino.'].includes(info.copy[1]), label + ': objective copy');
+  assert.match(info.copy[2], /^(Santo Domingo|Santiago) ↗$/, label + ': city copy');
+  assert.ok(info.fits, label + ': creative content must fit: ' + JSON.stringify(info));
+}
+
+// Geometry only: do not include customer text, amounts, referral codes or URLs.
+function readCommercialResultReflow() {
+  const preview = document.querySelector('#experiencia .landing-preview');
+  if (!preview) throw new Error('Missing commercial preview');
+  const bounds = preview.getBoundingClientRect();
+  const selectors = {
+    estimate: ':scope > .landing-estimate-detail',
+    disclaimer: ':scope > .landing-disclaimer',
+    termsHeading: ':scope > .landing-rate-summary > strong',
+    termsCopy: ':scope > .landing-rate-summary > p',
+    referral: '#campaign-referral-status',
+    action: '#campaign-next',
+    actionHint: ':scope > .landing-budget-next > p',
+  };
+  const entries = Object.entries(selectors).map(([name, selector]) => {
+    const node = preview.querySelector(selector);
+    if (!node) throw new Error('Missing commercial landmark: ' + name);
+    if (name === 'referral' && !node.textContent.trim()) return { name, present: false };
+    const rect = node.getBoundingClientRect();
+    const style = getComputedStyle(node);
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    let textNode;
+    const fragments = [];
+    while ((textNode = walker.nextNode())) {
+      if (!textNode.textContent.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(textNode);
+      fragments.push(...Array.from(range.getClientRects()).filter(box => box.width > 0 && box.height > 0));
+    }
+    const overflow = Math.max(0, bounds.left - rect.left, rect.right - bounds.right,
+      -rect.left, rect.right - innerWidth,
+      ...fragments.map(box => Math.max(rect.left - box.left, box.right - rect.right)));
+    return { name, present: true, font: parseFloat(style.fontSize),
+      visible: style.visibility === 'visible' && rect.height > 0 && fragments.length > 0,
+      overflow: Math.round(overflow * 100) / 100,
+      scrollOverflow: Math.max(0, node.scrollWidth - node.clientWidth) };
+  });
+  return { viewport: { width: innerWidth, height: innerHeight },
+    zoom: Number(getComputedStyle(document.documentElement).zoom), entries };
+}
+
+async function recordCommercialResultReflow(page, label, reports, expectedReferral) {
+  const report = { label, ...await page.evaluate(readCommercialResultReflow) };
+  reports.push(report);
+  // Keep geometry evidence even when a regression fails the gate.
+  process.stdout.write('COMMERCIAL_REFLOW ' + JSON.stringify(report) + '\n');
+  assert.equal(report.entries.find(entry => entry.name === 'referral').present, expectedReferral,
+    label + ': expected referral state');
+  for (const entry of report.entries.filter(entry => entry.present)) {
+    assert.ok(entry.visible && entry.font >= 13, label + ': visible readable ' + entry.name);
+    assert.ok(entry.overflow <= 2 && entry.scrollOverflow <= 1,
+      label + ': commercial text must reflow: ' + JSON.stringify(entry));
+  }
+}
+
+async function collectScrollGeometry(page, mode) {
+  await assertSimulatorCreative(page, mode);
+  const geometry = await page.evaluate(readScrollGeometry);
+  const result = await page.locator('#experiencia .landing-preview').evaluate(element => {
+    const estimate = element.querySelector(':scope > .landing-estimate-detail');
+    const disclaimer = element.querySelector(':scope > .landing-disclaimer');
+    const terms = element.querySelector(':scope > .landing-rate-summary');
+    const next = element.querySelector(':scope > .landing-budget-next');
+    const cta = next.querySelector('#campaign-next');
+    const [e, d, t, n] = [estimate, disclaimer, terms, next].map(node => getComputedStyle(node));
+    return {
+      compact: matchMedia('(max-width: 760px)').matches,
+      spacing: [e.paddingTop, e.paddingBottom, d.marginTop, d.paddingTop,
+        t.marginTop, t.paddingTop, t.paddingBottom, n.marginTop],
+      fonts: [estimate, disclaimer, terms.querySelector('strong'), terms.querySelector('p')]
+        .map(node => parseFloat(getComputedStyle(node).fontSize)),
+      visibleBeforeCta: [estimate, disclaimer, terms].every(node =>
+        node.getBoundingClientRect().height > 0 && getComputedStyle(node).visibility === 'visible'
+        && node.getBoundingClientRect().bottom <= cta.getBoundingClientRect().top + 1),
+      ctaHeight: cta.getBoundingClientRect().height,
+    };
+  });
+  assert.deepEqual(result.spacing, result.compact
+    ? ['12px', '12px', '14px', '10px', '16px', '14px', '14px', '16px']
+    : ['14px', '14px', '20px', '14px', '22px', '20px', '20px', '22px'],
+  mode + ': result spacing');
+  assert.ok(result.fonts.every(font => font >= 13) && result.visibleBeforeCta && result.ctaHeight >= 51,
+    mode + ': commercial disclosures and full-size CTA');
+  const transition = await page.evaluate(() => {
+    const journey = document.querySelector('#como-funciona.landing-story-wrap');
+    const simulator = document.querySelector('#experiencia.landing-experience');
+    return {
+      compact: matchMedia('(max-width: 760px)').matches,
+      journeyMargin: parseFloat(getComputedStyle(journey).marginTop),
+      simulatorPadding: parseFloat(getComputedStyle(simulator).paddingTop),
+    };
+  });
+  assert.equal(transition.simulatorPadding, transition.compact ? 48 : 105,
+    mode + ': simulator section padding');
+  if (transition.compact) {
+    assert.equal(transition.journeyMargin, 36, mode + ': mobile journey spacing');
+  } else {
+    assert.ok(transition.journeyMargin >= 50 && transition.journeyMargin <= 85,
+      mode + ': desktop journey spacing');
+  }
+  const intro = await page.locator('#experiencia .landing-panel-copy').evaluate(element => {
+    const heading = getComputedStyle(element.querySelector('h3'));
+    const benefits = getComputedStyle(element.querySelector('ul'));
+    const notice = getComputedStyle(element.querySelector('.landing-disclaimer'));
+    const cta = element.querySelector('#campaign-intro-next');
+    return {
+      compact: matchMedia('(max-width: 760px)').matches,
+      spacing: [heading.marginTop, heading.marginBottom, benefits.marginTop,
+        benefits.marginBottom, benefits.rowGap, notice.marginTop, notice.paddingTop],
+      benefits: [...element.querySelectorAll('li')].map(li => li.textContent.trim()),
+      noticeFont: parseFloat(notice.fontSize),
+      ctaHeight: cta.getBoundingClientRect().height,
+    };
+  });
+  assert.deepEqual(intro.spacing, intro.compact
+    ? ['10px', '10px', '14px', '14px', '6px', '12px', '10px']
+    : ['17px', '17px', '24px', '24px', '9px', '20px', '14px'], mode + ': simulator intro spacing');
+  assert.deepEqual(intro.benefits, ['Presupuesto bajo tu control', 'Contenido sujeto a revisión',
+    'Actividad y estimaciones con contexto'], mode + ': simulator benefits preserved');
+  assert.ok(intro.noticeFont >= 13 && intro.ctaHeight >= 51,
+    mode + ': readable notice and full-size CTA');
+  assert.ok(geometry.documentHeight > 0, 'Scroll geometry requires a rendered document');
+  for (const section of geometry.sections) {
+    assert.ok(Number.isFinite(section.top) && section.height > 0,
+      'Scroll geometry requires a rendered landmark: ' + section.name);
+  }
+  for (const [name, landmark] of Object.entries(geometry.landmarks)) {
+    assert.ok(Number.isFinite(landmark.top) && landmark.height > 0,
+      'Scroll geometry requires a rendered landmark: ' + name);
+  }
+  const { simulatorStart, firstControl, budget, resultAction } = geometry.landmarks;
+  assert.ok(simulatorStart.top <= firstControl.top && firstControl.top < budget.top
+    && budget.top < resultAction.top, 'Simulator landmarks must follow the existing decision flow');
+  return { mode, ...geometry };
+}
+
+async function assertQrSteps(page, label) {
+  const list = page.locator('#interaccion-qr > ol');
+  assert.equal(await list.count(), 1, label);
+  const info = await list.evaluate(element => {
+    const bounds = element.getBoundingClientRect();
+    const items = [...element.children].map(li => {
+      const heading = li.querySelector('h3');
+      const copy = li.querySelector('p');
+      const rect = li.getBoundingClientRect();
+      const fits = [li, heading, copy, heading.parentElement].every(node => {
+        const box = node.getBoundingClientRect();
+        return box.left >= bounds.left - 1 && box.right <= bounds.right + 1
+          && node.scrollWidth <= node.clientWidth + 1;
+      });
+      return { heading: heading.textContent.trim(), copy: copy.textContent.trim(),
+        top: rect.top, bottom: rect.bottom, fits, font: parseFloat(getComputedStyle(copy).fontSize),
+        visible: getComputedStyle(copy).visibility === 'visible' && copy.getBoundingClientRect().height > 0 };
+    });
+    return { items, available: element.parentElement.clientWidth,
+      gap: getComputedStyle(element).rowGap, columns: getComputedStyle(element).gridTemplateColumns,
+      left: bounds.left, right: bounds.right, viewport: innerWidth };
+  });
+  assert.equal(info.items.length, 3, label);
+  assert.deepEqual(info.items.map(item => item.heading), [
+    'El pasajero descubre la promoción', 'Decide escanear el QR', 'Explora la oferta de la marca',
+  ], label);
+  assert.match(info.items[0].copy, /reposacabezas del copiloto/);
+  assert.match(info.items[1].copy, /voluntariamente/);
+  assert.match(info.items[2].copy, /no implica una compra garantizada/);
+  assert.ok(info.left >= -1 && info.right <= info.viewport + 1, label + ': list bounds');
+  for (const item of info.items) assert.ok(item.visible && item.fits && item.font >= 13,
+    label + ': step text must fit and remain readable: ' + JSON.stringify(item));
+  if (info.available <= 924) {
+    assert.equal(info.gap, '0px', label + ': compact list');
+    for (let i = 1; i < info.items.length; i++) assert.ok(info.items[i].top >= info.items[i - 1].bottom - 1,
+      label + ': sequential list rows');
+  } else {
+    assert.equal(info.gap, '18px', label + ': desktop cards');
+  }
+}
+
 async function assertAdvertiserProductFirst(page, scenario) {
   const hero = page.locator('.landing-hero');
   const geometry = await hero.evaluate(element => {
@@ -318,6 +688,8 @@ async function main() {
   const screenshots = outsideDirectory(process.env.LANDING_SCREENSHOT_DIR, 'LANDING_SCREENSHOT_DIR');
   const browser = await loadChromium().launch({ headless: true });
   const results = [];
+  const scrollGeometry = [];
+  const commercialResultReflow = [];
   const check = async (name, action) => {
     await action();
     results.push({ check: name, result: 'PASS' });
@@ -391,8 +763,10 @@ async function main() {
       assert.equal(await story.locator('article').count(), 3, 'All three chapters must remain in the DOM.');
       assert.equal(await story.locator('article').first().isVisible(), true,
         'Reduced-motion visitors must receive a readable static sequence.');
-      assert.equal(await story.locator('a[href="#creative-preview-title"]').last().isVisible(), true,
-        'The static sequence must retain its CTA.');
+      const next = story.getByRole('link', { name: 'Ver la interacción QR', exact: true });
+      assert.equal(await next.count(), 1, 'Only the visible narrative CTA is accessible.');
+      assert.equal(await next.getAttribute('href'), '#interaccion-qr');
+      assert.equal(await next.isVisible(), true, 'The static sequence must retain its CTA.');
     });
 
     await check('Fresh visitor may reject optional cookies', async () => {
@@ -425,6 +799,25 @@ async function main() {
         }
       } finally {
         if (original) await page.setViewportSize(original);
+        await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+      }
+    });
+
+    await check('Static story cabin retains V3 geometry and local brand across renditions', async () => {
+      const original = page.viewportSize();
+      const brand = page.locator('#hero-brand-name');
+      try {
+        await brand.fill('W'.repeat(24));
+        for (const width of [390, 960, 961, 1440]) {
+          await page.setViewportSize({ width, height: 844 });
+          const scene = page.locator('#motion-story [data-static-art="1"]');
+          await scene.scrollIntoViewIfNeeded();
+          await assertStoryCabin(scene, 'Static cabin ' + width, width <= 960, 'W'.repeat(24));
+          await assertNoHorizontalOverflow(page, 'Static cabin ' + width);
+        }
+      } finally {
+        if (original) await page.setViewportSize(original);
+        await brand.fill('');
         await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
       }
     });
@@ -587,6 +980,22 @@ async function main() {
         return image && image.complete && image.naturalWidth > 0;
       });
 
+      const handResponse = await page.request.get(new URL('/tad-phone-hand-v1.webp', base).href, { maxRedirects: 0 });
+      assert.equal(handResponse.status(), 200);
+      assert.equal((handResponse.headers()['content-type'] || '').split(';')[0].trim(), 'image/webp');
+      await assertQrEditorial(page, page.viewportSize().width, 'TU RESTAURANTE', 'VER EL MENÚ');
+
+      const accent = await story.locator('h2 span').evaluate(el => {
+        const style = getComputedStyle(el);
+        return [style.color, style.textDecorationColor, style.textDecorationLine];
+      });
+      assert.deepEqual(accent, ['rgb(23, 23, 23)', 'rgb(255, 212, 0)', 'underline']);
+      const surface = await story.locator('[data-promotion]').evaluate(el => {
+        const style = getComputedStyle(el);
+        return [style.backgroundColor, style.backgroundImage];
+      });
+      assert.deepEqual(surface, ['rgb(23, 23, 23)', 'none']);
+
       // Measure rendered text against its actual solid background, not token names.
       const contrast = await story.evaluate(section => {
         const luminance = color => {
@@ -611,6 +1020,7 @@ async function main() {
       assert.ok(contrast.length >= 10, 'Measure actual QR section text');
       for (const entry of contrast) assert.ok(entry.ratio >= 4.5, 'QR contrast: ' + JSON.stringify(entry));
 
+      await assertQrSteps(page, 'QR desktop steps');
       const brand = page.locator('#hero-brand-name');
       await brand.fill('Café TAD');
       assert.ok((await story.innerText()).includes('Café TAD'),
@@ -624,6 +1034,7 @@ async function main() {
       const destination = story.locator('#qr-demo-destination');
       const scan = story.getByRole('button', { name: 'Simular escaneo del QR', exact: true });
       assert.equal(await visual.getAttribute('data-scanned'), 'false');
+      await assertQrEditorial(page, page.viewportSize().width, 'Café TAD', 'VER PRODUCTOS');
       assert.match(await destination.innerText(), /Tu oferta, a un escaneo/);
       assert.ok((await scan.boundingBox()).height >= 44);
       const originalViewport = page.viewportSize();
@@ -631,6 +1042,8 @@ async function main() {
       try {
         for (const width of [320, 390, 800]) {
           await page.setViewportSize({ width, height: 844 });
+          await assertQrEditorial(page, width, 'Café TAD', 'VER PRODUCTOS');
+          await assertQrSteps(page, 'QR steps ' + width);
           const action = await scan.boundingBox();
           const offer = await destination.boundingBox();
           assert.ok(action && offer, 'QR action and offer must be rendered');
@@ -672,6 +1085,8 @@ async function main() {
         await scan.click();
         assert.match(await destination.innerText(), copy);
       }
+      await brand.fill('W'.repeat(24));
+      await assertQrEditorial(page, page.viewportSize().width, 'W'.repeat(24), 'VER SERVICIOS');
       assert.equal(await story.locator('a[href^="http"]').count(), 0,
         'The QR demo must not redirect to a fabricated advertiser URL.');
       assert.match(await story.innerText(), /no son escaneables/i);
@@ -679,6 +1094,28 @@ async function main() {
       await restaurant.click();
       assert.equal(await story.locator('[data-promotion]').getAttribute('data-promotion'), 'restaurante');
       assert.equal(await visual.getAttribute('data-scanned'), 'false');
+    });
+
+    await check('Cinematic next action leads to the QR demo on mobile and reduced-motion desktop', async () => {
+      const original = page.viewportSize();
+      try {
+        for (const width of [390, 1440]) {
+          await page.setViewportSize({ width, height: width >= 1440 ? 1000 : 844 });
+          await page.evaluate(() => {
+            history.replaceState(history.state, '', location.pathname + location.search);
+            document.documentElement.style.scrollBehavior = 'auto';
+          });
+          await assertCinematicNext(page, 'Static narrative ' + width);
+          await assertNoHorizontalOverflow(page, 'Narrative next ' + width);
+        }
+      } finally {
+        if (original) await page.setViewportSize(original);
+        await page.evaluate(() => {
+          history.replaceState(history.state, '', location.pathname + location.search);
+          document.documentElement.style.removeProperty('scroll-behavior');
+          window.scrollTo({ top: 0, behavior: 'instant' });
+        });
+      }
     });
 
     await check('Campaign story has four controllable keyboard steps', async () => {
@@ -764,6 +1201,18 @@ async function main() {
       assert.equal(await screens.getAttribute('max'), '15');
       assert.equal(await months.getAttribute('max'), '12');
       assert.equal(await production.isChecked(), false);
+      const terms = panel.locator('.landing-preview > .landing-disclaimer');
+      const conditions = panel.getByRole('complementary', { name: 'Cómo interpretar esta estimación' });
+      assert.equal(await terms.count(), 1);
+      assert.equal(await terms.isVisible(), true);
+      assert.equal(await conditions.isVisible(), true);
+      assert.match((await terms.innerText()).replace(/\s+/g, ' '),
+        /No sustituyen las tarifas aprobadas, no son una cotización, no reservan inventario ni garantizan alcance\./);
+      assert.match((await conditions.innerText()).replace(/\s+/g, ' '),
+        /Los impuestos y la disponibilidad se confirman antes de contratar\. La producción creativa es opcional y empieza desactivada\./);
+      assert.ok(await terms.evaluate(el => parseFloat(getComputedStyle(el).fontSize) >= 13));
+      assert.ok(await terms.evaluate(el => !!(el.compareDocumentPosition(document.querySelector('#campaign-next')) & Node.DOCUMENT_POSITION_FOLLOWING)),
+        'Commercial boundaries remain visible before the result CTA');
       assert.equal(amount(await panel.locator('#budget-total').innerText()), 15000);
       await production.check();
       assert.equal(amount(await panel.locator('#budget-total').innerText()), 17500);
@@ -930,22 +1379,50 @@ async function main() {
         await assertAdvertiserProductFirst(page, `Advertiser ${width}px`);
         await assertCabinPhoto(page, `Advertiser ${width}px`);
         if (screenshots) {
+          // A full-page screenshot alone does not guarantee lazy images loaded.
+          await assertQrEditorial(page, width, 'TU RESTAURANTE', 'VER EL MENÚ');
+          await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
           await page.screenshot({ path: path.join(screenshots, `landing-v5-${width}-advertiser.png`), fullPage: true });
         }
+        scrollGeometry.push(await collectScrollGeometry(page, 'reduced-motion'));
       }
     });
 
     await check('Advertiser CSS zoom200% stress preserves reflow and keyboard controls in portrait, landscape and desktop', async () => {
       await assertCssZoomReflow(page, {
         label: 'Advertiser',
-        essentialSelectors: ['#hero-title', '#budget-total', '#campaign-city', '#campaign-objective',
+        essentialSelectors: ['#hero-title', '#experiencia .landing-panel-copy h3', '#budget-total', '#campaign-city', '#campaign-objective',
           '#campaign-screens', '#campaign-months', '#campaign-production'],
         controlSelectors: ['.landing-hero-actions a[href="#experiencia"]', 'header a[href="/advertiser/login"]',
           '#campaign-city', '#campaign-objective', '#campaign-screens', '#campaign-months', '#campaign-production'],
         exerciseControls: async scenario => {
           await assertAdvertiserHeaderFlow(page, scenario);
           await assertAdvertiserProductFirst(page, scenario);
+          await assertQrSteps(page, scenario);
+          await assertSimulatorCreative(page, scenario);
+          await recordCommercialResultReflow(page, scenario + ' before controls', commercialResultReflow, false);
           const assertNarrowPreviewFlow = async () => {
+            const layout = await panel.evaluate(element => {
+              const campaign = element.querySelector('.landing-campaign-panel');
+              const preview = campaign.querySelector('.landing-preview');
+              const heading = campaign.querySelector('.landing-panel-copy h3');
+              const output = preview.querySelector('#budget-total');
+              const box = node => {
+                const r = node.getBoundingClientRect();
+                return { left: r.left, right: r.right, content: node.scrollWidth, width: node.clientWidth };
+              };
+              return { campaign: box(campaign), preview: box(preview), heading: box(heading),
+                output: box(output), viewport: innerWidth };
+            });
+            for (const [name, rect] of Object.entries({ heading: layout.heading, preview: layout.preview, output: layout.output })) {
+              assert.ok(rect.left >= layout.campaign.left - 1 && rect.right <= layout.campaign.right + 1
+                && rect.left >= -1 && rect.right <= layout.viewport + 1,
+              scenario + ': ' + name + ' must fit within the campaign panel and viewport: ' + JSON.stringify(layout));
+            }
+            for (const name of ['heading', 'output']) {
+              assert.ok(layout[name].content <= layout[name].width + 1,
+                scenario + ': ' + name + ' content must not clip: ' + JSON.stringify(layout));
+            }
             const summary = await page.locator('.landing-preview-summary').evaluate(element => {
               const entries = Array.from(element.children);
               const box = node => {
@@ -1006,6 +1483,7 @@ async function main() {
           assert.notEqual(amount(await page.locator('#budget-total').innerText()), before);
           assert.equal(await production.evaluate(element => document.activeElement === element), true);
           await assertNarrowPreviewFlow();
+          await recordCommercialResultReflow(page, scenario + ' production toggled', commercialResultReflow, false);
           await production.press('Space');
           assert.equal(await production.isChecked(), checked);
           assert.equal(amount(await page.locator('#budget-total').innerText()), before);
@@ -1066,7 +1544,7 @@ async function main() {
           return normalPage.locator('[data-tad-stage="' + stage + '"]').evaluate(
             element => Number.parseFloat(getComputedStyle(element).opacity));
         };
-        for (const [fraction, dominant] of [[0.07, 'taxi'], [0.52, 'tablet'], [0.92, 'report'], [0.07, 'taxi']]) {
+        for (const [fraction, dominant] of [[0.07, 'taxi'], [0.52, 'tablet'], [0.92, 'report'], [0.52, 'tablet'], [0.07, 'taxi']]) {
           const opacity = await motionOpacityAt(fraction, dominant);
           assert.ok(opacity >= 0.7, dominant + ' should be the visible stage at progress ' + fraction + ': ' + opacity);
           if (dominant === 'taxi') {
@@ -1074,6 +1552,9 @@ async function main() {
             await exterior.locator('img').evaluate(img => img.decode());
             await exterior.locator('img').waitFor({ state: 'visible' });
             assert.equal(await exterior.getAttribute('data-exterior-ready'), 'true');
+          } else if (dominant === 'tablet') {
+            await assertStoryCabin(normalPage.locator('[data-tad-stage="tablet"]'),
+              'Animated cabin ' + fraction, false, 'TU MARCA');
           }
         }
         const stickyTop = await normalPage.locator('#motion-story > div:first-child')
@@ -1081,6 +1562,8 @@ async function main() {
         assert.ok(stickyTop >= 88 && stickyTop <= 92,
           'Pinned narrative must respect the 90px sticky navigation.');
 
+        scrollGeometry.push(await collectScrollGeometry(normalPage, 'animated-desktop'));
+        await assertCinematicNext(normalPage, 'Animated desktop narrative');
         await assertNoSideEffects(normal, normalEvidence);
       } finally { await normal.close(); }
     });
@@ -1112,6 +1595,14 @@ async function main() {
           const exterior = chapters.locator('[data-static-art="0"] picture');
           assert.equal(await exterior.getAttribute('data-exterior-ready'), null);
           assert.equal(await exterior.evaluate(el => getComputedStyle(el).visibility), 'hidden');
+          const qrPlate = staticPage.locator('#interaccion-qr [data-qr-photo-plate]');
+          assert.equal(await qrPlate.locator('img[src="/qr-passenger-journey.svg"]').count(), 1);
+          assert.equal(await qrPlate.locator('[data-qr-photo-ad]').evaluate(el => getComputedStyle(el).visibility), 'hidden');
+          await assertQrUnderlay(staticPage, `QR no-JS ${width}px`);
+          await assertQrSteps(staticPage, `QR steps no-JS ${width}px`);
+          const cabin = chapters.locator('[data-static-art="1"] [data-story-cabin-plate]');
+          assert.equal(await cabin.count(), 1);
+          assert.equal(await cabin.evaluate(el => getComputedStyle(el).visibility), 'hidden');
           const art = chapters.locator('[data-static-art] svg');
           assert.equal(await art.count(), 3, 'Each static chapter must retain its editorial illustration');
           for (const illustration of await art.all()) {
@@ -1125,11 +1616,125 @@ async function main() {
           assert.equal(await chapters.first().isVisible(), true,
             'No-JS narrative may not disappear on any supported viewport.');
           await assertNoHorizontalOverflow(staticPage, `Advertiser no-JS ${width}px`);
-          if (screenshots) await staticPage.screenshot({
-            path: path.join(screenshots, `landing-v5-${width}-advertiser-no-js.png`), fullPage: true });
+          if (screenshots) {
+            await qrPlate.scrollIntoViewIfNeeded();
+            await qrPlate.locator('img[src="/qr-passenger-journey.svg"]').evaluate(image => image.decode());
+            await staticPage.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+            await staticPage.screenshot({
+              path: path.join(screenshots, `landing-v5-${width}-advertiser-no-js.png`), fullPage: true });
+          }
+          scrollGeometry.push(await collectScrollGeometry(staticPage, 'no-js'));
         }
+        await staticPage.evaluate(() => {
+          document.documentElement.style.scrollBehavior = 'auto';
+        });
+        await assertCinematicNext(staticPage, 'No-JS narrative');
         await assertNoSideEffects(noJs, noJsEvidence);
       } finally { await noJs.close(); }
+    });
+
+    await check('QR editorial retains a painted underlay while local SVG and phone requests are pending', async () => {
+      const delayed = await browser.newContext({ viewport: { width: 390, height: 844 },
+        reducedMotion: 'reduce', serviceWorkers: 'block' });
+      const delayedEvidence = evidenceCollector();
+      await guardContext(delayed, base, delayedEvidence);
+      const delayedPage = await delayed.newPage();
+      recordErrors(delayedPage, delayedEvidence);
+      const assets = ['/qr-passenger-journey.svg', '/tad-phone-hand-v1.webp']
+        .map(asset => new URL(asset, base).href);
+      let release;
+      const gate = new Promise(resolve => { release = resolve; });
+      const held = new Set();
+      let allHeldResolve;
+      const allHeld = new Promise(resolve => { allHeldResolve = resolve; });
+      let interceptionTimeout;
+      await delayedPage.route(url => assets.includes(url.href), async route => {
+        assert.equal(route.request().method(), 'GET');
+        held.add(route.request().url());
+        if (held.size === assets.length) allHeldResolve();
+        await gate;
+        await route.continue();
+      });
+      try {
+        const observed = Promise.all(assets.map(url => delayedPage.waitForRequest(request => request.url() === url)));
+        await Promise.all([observed, (async () => {
+          const response = await delayedPage.goto(base.href, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+          assert.equal(response.status(), 200);
+          await rejectCookies(delayedPage);
+          await delayedPage.locator('[data-qr-photo-plate]').scrollIntoViewIfNeeded();
+        })()]);
+        // A request event can precede the route callback. Wait for the actual
+        // interception acknowledgements, not just request initiation.
+        await Promise.race([allHeld, new Promise((_, reject) => {
+          interceptionTimeout = setTimeout(() => reject(new Error(
+            'QR requests not intercepted: ' + assets.filter(url => !held.has(url)).join(', '),
+          )), 30_000);
+        })]);
+        assert.deepEqual([...held].sort(), [...assets].sort(), 'Both QR requests must be held');
+        const before = await assertQrUnderlay(delayedPage, 'Pending QR assets');
+        assert.equal(before.svgReady, false);
+        if (screenshots) await delayedPage.locator('[data-qr-photo-plate]').screenshot({
+          path: path.join(screenshots, 'landing-qr-pending-390.png') });
+        release();
+        // Require natural load and readiness, without forcing img.decode().
+        await delayedPage.locator('[data-qr-photo-ad]').waitFor({ state: 'visible' });
+        await assertQrEditorial(delayedPage, 390, 'TU RESTAURANTE', 'VER EL MENÚ');
+        if (screenshots) await delayedPage.locator('[data-qr-photo-plate]').screenshot({
+          path: path.join(screenshots, 'landing-qr-loaded-390.png') });
+        await assertNoSideEffects(delayed, delayedEvidence);
+      } finally {
+        clearTimeout(interceptionTimeout);
+        release();
+        await delayed.close();
+      }
+    });
+
+    await check('QR editorial falls back after real image decode errors, including without JS', async () => {
+      for (const [width, mode, js] of [[320, 'hand', true], [960, 'cabin', true],
+        [961, 'all', true], [390, 'all', false]]) {
+        const scenario = await browser.newContext({ viewport: { width, height: 844 },
+          javaScriptEnabled: js, reducedMotion: 'reduce', serviceWorkers: 'block' });
+        const failureEvidence = evidenceCollector();
+        await guardContext(scenario, base, failureEvidence);
+        const failurePage = await scenario.newPage();
+        recordErrors(failurePage, failureEvidence);
+        const svg = '/qr-passenger-journey.svg';
+        const cabin = width <= 960 ? '/tad-cabin-mobile-v3.webp' : '/tad-cabin-desktop-v3.webp';
+        const hand = '/tad-phone-hand-v1.webp';
+        const broken = mode === 'hand' ? [hand] : mode === 'cabin' ? [cabin] : [svg, cabin, hand];
+        const intercepted = new Set();
+        // Exact same-origin image URLs only. HTTP 200 corrupt bytes exercise
+        // actual browser image decoding without weakening console/error guards.
+        await failurePage.route(url => broken.some(asset => new URL(asset, base).href === url.href), async route => {
+          assert.equal(route.request().method(), 'GET');
+          const pathname = new URL(route.request().url()).pathname;
+          intercepted.add(pathname);
+          await route.fulfill({ status: 200,
+            contentType: pathname.endsWith('.svg') ? 'image/svg+xml' : 'image/webp',
+            body: 'not an image' });
+        });
+        try {
+          const response = await failurePage.goto(base.href, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+          assert.equal(response.status(), 200);
+          if (js) await rejectCookies(failurePage);
+          const plate = failurePage.locator('[data-qr-photo-plate]');
+          await plate.scrollIntoViewIfNeeded();
+          await failurePage.waitForFunction(() => [...document.querySelectorAll('[data-qr-photo-plate] img')].every(image => image.complete));
+          const images = await plate.locator('img').evaluateAll(elements => elements.map(image => ({
+            pathname: new URL(image.currentSrc || image.src).pathname, width: image.naturalWidth,
+          })));
+          assert.equal(images.length, 3);
+          for (const image of images) assert.equal(image.width > 0, !broken.includes(image.pathname),
+            'Unexpected image decode state: ' + JSON.stringify(image));
+          assert.deepEqual([...intercepted].sort(), [...broken].sort());
+          const info = await assertQrUnderlay(failurePage, `QR decode failure ${width} ${mode} JS=${js}`);
+          assert.equal(info.svgReady, mode !== 'all');
+          await assertNoHorizontalOverflow(failurePage, `QR decode failure ${width}`);
+          if (screenshots) await plate.screenshot({
+            path: path.join(screenshots, `landing-qr-fallback-${width}-${mode}-${js ? 'js' : 'nojs'}.png`) });
+          await assertNoSideEffects(scenario, failureEvidence);
+        } finally { await scenario.close(); }
+      }
     });
 
     await check('Slow 3G preserves content and readable simulation', async () => {
@@ -1179,6 +1784,16 @@ async function main() {
           const href = await referralPage.locator('#campaign-next').getAttribute('href');
           assert.equal(new URL(href, base).searchParams.get('ref'), received ? 'DRIVER_FIXTURE' : null);
           await assertNoHorizontalOverflow(referralPage, 'Referral receipt at 390px');
+          await recordCommercialResultReflow(referralPage, 'Referral fixture normal zoom', commercialResultReflow, received);
+          if (received) {
+            const originalZoom = await referralPage.evaluate(() => document.documentElement.style.zoom);
+            try {
+              await referralPage.evaluate(() => { document.documentElement.style.zoom = '2'; });
+              await recordCommercialResultReflow(referralPage, 'Active referral fixture CSS zoom200%', commercialResultReflow, true);
+            } finally {
+              await referralPage.evaluate(zoom => { document.documentElement.style.zoom = zoom; }, originalZoom);
+            }
+          }
         }
         await assertNoSideEffects(referralContext, referralEvidence);
       } finally { await referralContext.close(); }
@@ -1187,6 +1802,16 @@ async function main() {
     await check('No private, remote or service worker side effects occurred', async () => {
       await assertNoSideEffects(context, evidence);
     });
+    const geometryReport = {
+      schemaVersion: 1, sha: gitSha(), utc: new Date().toISOString(),
+      dirtyWorkingTree: execFileSync('git', ['status', '--porcelain'],
+        { cwd: ROOT, encoding: 'utf8' }).trim().length > 0,
+      units: 'CSS pixels, document coordinates, zoom 100%',
+      cases: scrollGeometry,
+    };
+    assert.equal(scrollGeometry.length, 2 * VIEWPORT_WIDTHS.length + 1);
+    if (screenshots) fs.writeFileSync(path.join(screenshots, 'landing-scroll-geometry.json'),
+      JSON.stringify(geometryReport, null, 2) + '\n');
     process.stdout.write(JSON.stringify({ result: 'PASS', utc: new Date().toISOString(),
       sha: gitSha(), dirtyWorkingTree: execFileSync('git', ['status', '--porcelain'],
         { cwd: ROOT, encoding: 'utf8' }).trim().length > 0,
@@ -1194,6 +1819,10 @@ async function main() {
       developmentHmrAllowed: process.env.LANDING_ALLOW_DEV_HMR === 'true',
       allowedDevelopmentHmrConnections: evidence.devHmr.length,
       checksRun: results,
+      scrollGeometry: geometryReport,
+      commercialResultReflow: { schemaVersion: 1, diagnosticOnly: false,
+        overflowThresholdPaintedPx: 2, scrollOverflowThresholdCssPx: 1,
+        cases: commercialResultReflow },
       omitted: ['Authenticated portal sessions and RBAC backend execution', 'Real signup or payment',
         'Production and staging hosts', 'Full WCAG audit and assistive technology',
         'Native browser zoom certification', 'Lighthouse and field Core Web Vitals', 'Player offline licensing'] }, null, 2) + '\n');

@@ -16,7 +16,7 @@
 }
 
 .eyebrow {
-  color: #765c00;
+  color: #171717;
   font-size: 12px;
   font-weight: 750;
   letter-spacing: 0.14em;
@@ -33,7 +33,7 @@
   max-width: 760px;
 }
 
-.section .intro h2 span { color: #765c00; }
+.section .intro h2 span { color: #171717; text-decoration: underline; text-decoration-color: #ffd400; text-decoration-thickness: .09em; text-underline-offset: .12em; text-decoration-skip-ink: auto; }
 
 .lead {
   margin: 25px 0 0;
@@ -106,7 +106,7 @@
   padding: 32px 30px;
   border: 1px solid #ffffff2e;
   border-radius: 22px;
-  background: radial-gradient(circle at 17% 25%, #494019 0%, transparent 45%), #151512;
+  background: #171717;
 }
 
 .scene {
@@ -240,8 +240,8 @@
   align-items: center;
   height: 100%;
   padding: 34px 11px 15px;
-  background: #f5f2e8;
-  color: #171714;
+  background: #f5f5f5;
+  color: #171717;
   text-align: center;
 }
 .destination small {
@@ -393,18 +393,86 @@
 /* Distinct creative palettes preserve TAD's yellow frame and use solid readable surfaces. */
 .adIdentity { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
 .adIdentity svg { flex-shrink: 0; }
-.visual[data-promotion="restaurante"] .ad { background: #ffcf55; color: #291a0a; }
+.visual[data-promotion="restaurante"] .ad { background: #ffd400; color: #171717; }
 .visual[data-promotion="comercio"] .ad { background: #e4e7fa; color: #27264c; }
 .visual[data-promotion="evento"] .ad { background: #efd5f0; color: #39213d; }
 .visual[data-promotion="inmobiliaria"] .ad { background: #d9eadb; color: #193d28; }
 .visual[data-promotion="hotel"] .ad { background: #d6ebf2; color: #153c4c; }
-.visual[data-promotion="servicios"] .ad { background: #f4e7d6; color: #44311c; }
-.visual[data-promotion="restaurante"] .offerIcon { background: #ffcf55; color: #291a0a; }
+.visual[data-promotion="servicios"] .ad { background: #e8e8e8; color: #171717; }
+.visual[data-promotion="restaurante"] .offerIcon { background: #ffd400; color: #171717; }
 .visual[data-promotion="comercio"] .offerIcon { background: #e4e7fa; color: #27264c; }
 .visual[data-promotion="evento"] .offerIcon { background: #efd5f0; color: #39213d; }
 .visual[data-promotion="inmobiliaria"] .offerIcon { background: #d9eadb; color: #193d28; }
 .visual[data-promotion="hotel"] .offerIcon { background: #d6ebf2; color: #153c4c; }
-.visual[data-promotion="servicios"] .offerIcon { background: #f4e7d6; color: #44311c; }
+.visual[data-promotion="servicios"] .offerIcon { background: #e8e8e8; color: #171717; }
 /* Longer sector copy may scroll inside the mock phone rather than clipping. */
 .destination { overflow-y: auto; }
 .destination strong, .destination p, .destination small, .offerLabel { flex-shrink: 0; }
+
+/* The existing SVG remains the fallback until both photo layers are ready. */
+.editorialPlate {
+  position: relative; aspect-ratio: 3 / 2; overflow: hidden;
+  isolation: isolate; border-radius: 18px; background: #171717;
+  container-type: inline-size;
+}
+.editorialPlate > img, .editorialPhoto picture, .editorialPhoto picture img {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  display: block; object-fit: contain; aspect-ratio: auto;
+  border: 0; border-radius: 0;
+}
+.editorialPhoto { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
+.editorialAd {
+  position: absolute; left: 44.53665284%; top: 17.21991701%;
+  width: 29.66804979%; height: 27.07468880%;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center; gap: 1cqi; padding: 1.2cqi; box-sizing: border-box;
+  overflow: hidden; background: #ffd400; color: #171717; line-height: 1.1;
+}
+.editorialAd small { display: block; font-size: clamp(6px, 1.15cqi, 11px); font-weight: 800; overflow-wrap: anywhere; }
+.editorialAd strong { display: block; font-size: clamp(7px, 1.65cqi, 18px); font-weight: 850; overflow-wrap: anywhere; margin: .7cqi 0; }
+.editorialAd > svg { width: 4.8cqi; height: 4.8cqi; }
+.editorialHand { position: absolute; left: 69%; top: 37%; width: 34%; aspect-ratio: 440 / 570; }
+.editorialHand img {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain;
+  aspect-ratio: auto; background: transparent; border: 0; border-radius: 0;
+}
+.editorialPhone { position: absolute; left: 19%; top: 10%; width: 38%; height: 55%; display: grid; place-items: center; color: #ffd400; }
+.editorialPhone svg { width: 55%; height: auto; aspect-ratio: 1; }
+@media (width > 960px) {
+  .editorialPhoto[data-qr-photo-ready="desktop"][data-qr-hand-ready="true"] { visibility: visible; }
+}
+@media (max-width: 960px) {
+  .editorialPlate { aspect-ratio: 1; }
+  .editorialPhoto[data-qr-photo-ready="mobile"][data-qr-hand-ready="true"] { visibility: visible; }
+  .editorialAd { left: 20.44444444%; top: 18.44444444%; width: 47.66666667%; height: 29%; padding: 1.6cqi; }
+  .editorialAd strong { font-size: clamp(9px, 2.5cqi, 25px); }
+  .editorialAd small { font-size: clamp(6px, 1.6cqi, 12px); }
+  .editorialAd > svg { width: 8cqi; height: 8cqi; }
+  .editorialHand { left: 62%; top: 49%; width: 40%; }
+}
+
+/* Immediate, network-independent underlay. Do not let an unloaded SVG's
+   background obscure it; the decoded SVG/photo naturally paints above it. */
+.editorialPlaceholder {
+  position: absolute; inset: 0; display: grid; align-content: center;
+  justify-items: center; gap: 8px; padding: 16px; text-align: center;
+  background: #171717; color: #ffffff;
+  font-size: clamp(12px, 3cqi, 18px); font-weight: 750;
+  pointer-events: none;
+}
+.editorialPlaceholder svg { width: 36px; height: 36px; color: #ffd400; }
+.editorialPlate > img { background: transparent; color: transparent; }
+
+/* Preserve all three explanatory steps while compacting the editorial list
+   according to its actual available width, including CSS zoom reflow. */
+.section { container: qr-steps / inline-size; }
+.steps li > div { min-width: 0; overflow-wrap: anywhere; }
+@container qr-steps (max-width: 924px) {
+  .steps { grid-template-columns: minmax(0, 1fr); gap: 0; margin: 18px 0; background: #1b1b18; border: 1px solid #ffffff26; border-radius: 15px; }
+  .steps li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; padding: 14px 16px; border: 0; border-radius: 0; background: transparent; }
+  .steps li + li { border-top: 1px solid #ffffff26; }
+  .steps li > div { min-width: 0; overflow-wrap: anywhere; }
+  .steps h3 { margin-bottom: 4px; }
+}
+@container qr-steps (max-width: 564px) { .steps li { padding: 12px 10px; gap: 8px; } }
+@container qr-steps (max-width: 240px) { .steps li { grid-template-columns: minmax(0, 1fr); gap: 4px; } .steps li > svg { display: none; } }

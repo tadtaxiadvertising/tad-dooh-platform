@@ -17,7 +17,9 @@ test("advertiser motion narrative is connected to its public landing without rep
   assert.match(landing, /<CampaignJourney/);
   assert.match(landing, /href="#motion-story"/);
   assert.match(story, /id="motion-story"/);
-  assert.match(story, /href="#creative-preview-title"/);
+  assert.equal((story.match(/href="#interaccion-qr"/g) || []).length, 2);
+  assert.equal((story.match(/Ver la interacción QR/g) || []).length, 2);
+  assert.doesNotMatch(story, /href="#creative-preview-title"/);
   assert.match(landing, /estimateCampaignDetailed\(config\)/);
   assert.match(landing, /setIncludeProduction\] = useState\(false\)/);
 });
@@ -147,4 +149,38 @@ test("exterior photography keeps local lazy assets and original art fallback", (
   assert.match(story, /<StoryChapterArt chapter=\{index\} \/>/);
   assert.match(storyCss, /\.exteriorPhoto\[data-exterior-ready="true"\] \{ visibility: visible; \}/);
   assert.match(storyCss, /object-fit: contain/);
+});
+
+test("narrative cabin reuses hero V3 assets and measured screen geometry", () => {
+  const heroCss = read("apps/advertiser/components/landing/cabin-hero.module.css");
+  for (const name of ["tad-cabin-desktop-v3.webp", "tad-cabin-mobile-v3.webp"]) {
+    assert.ok(story.includes("/" + name));
+    assert.ok(fs.statSync(path.join(root, "apps/advertiser/public", name)).size <= 200 * 1024);
+  }
+  for (const position of ["44.53665284%", "17.21991701%", "29.66804979%",
+    "27.07468880%", "20.44444444%", "18.44444444%", "47.66666667%", "29%"]) {
+    assert.ok(heroCss.includes(position) && storyCss.includes(position), position);
+  }
+  assert.equal((story.match(/<StoryCabinPhoto brand=\{displayBrand\} \/>/g) || []).length, 2);
+  assert.match(story, /onError=\{\(\) => setRendition\(null\)\}/);
+  assert.match(storyCss, /storyCabin\[data-story-cabin-ready="desktop"\] \{ visibility: visible; \}/);
+  assert.match(storyCss, /storyCabin\[data-story-cabin-ready="mobile"\] \{ visibility: visible; \}/);
+  assert.match(story, /<div className=\{styles\.headrest\} \/>/);
+  assert.match(story, /<StoryChapterArt chapter=\{index\} \/>/);
+});
+
+test("cinematic narrative leads into QR before the optional creative studio and calculator", () => {
+  const qr = read("apps/advertiser/components/landing/PassengerQrStory.tsx");
+  const studio = read("apps/advertiser/components/landing/CreativePreview.tsx");
+  const ordered = ["<TaxiScrollStory ", "<PassengerQrStory ", "<CreativePreview ", "<CampaignJourney", 'id="experiencia"'];
+  let previous = -1;
+  for (const marker of ordered) {
+    const index = landing.indexOf(marker);
+    assert.ok(index > previous, marker + " must follow the preceding stage");
+    previous = index;
+  }
+  assert.match(qr, /id="interaccion-qr"/);
+  assert.match(qr, /href="#experiencia"/);
+  assert.match(studio, /href="#experiencia"/);
+  assert.match(landing, /href="#experiencia"[\s\S]*?cta\("advertiser_lab", "hero"\)/);
 });

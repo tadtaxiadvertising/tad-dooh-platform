@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   CalendarDays,
@@ -94,6 +94,85 @@ const steps = [
   },
 ] as const;
 
+function qrCabinRendition(
+  image: HTMLImageElement,
+): "desktop" | "mobile" | null {
+  if (!image.complete || !image.naturalWidth) return null;
+  if (image.currentSrc.endsWith("/tad-cabin-desktop-v3.webp")) return "desktop";
+  if (image.currentSrc.endsWith("/tad-cabin-mobile-v3.webp")) return "mobile";
+  return null;
+}
+
+/** Editorial only: the accessible illustration and existing demo stay intact. */
+function QrEditorialPhoto({
+  brand,
+  action,
+}: {
+  brand: string;
+  action: string;
+}) {
+  const cabinRef = useRef<HTMLImageElement>(null);
+  const handRef = useRef<HTMLImageElement>(null);
+  const [rendition, setRendition] = useState<"desktop" | "mobile" | null>(null);
+  const [handReady, setHandReady] = useState(false);
+
+  useEffect(() => {
+    if (cabinRef.current) setRendition(qrCabinRendition(cabinRef.current));
+    const hand = handRef.current;
+    if (hand?.complete && hand.naturalWidth > 0) setHandReady(true);
+  }, []);
+
+  return (
+    <div
+      className={styles.editorialPhoto}
+      data-qr-photo-ready={rendition ?? undefined}
+      data-qr-hand-ready={handReady ? "true" : undefined}
+      aria-hidden="true"
+    >
+      <picture>
+        <source media="(max-width: 960px)" srcSet="/tad-cabin-mobile-v3.webp" />
+        <img
+          ref={cabinRef}
+          src="/tad-cabin-desktop-v3.webp"
+          width={1200}
+          height={800}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          onLoad={(event) =>
+            setRendition(qrCabinRendition(event.currentTarget))
+          }
+          onError={() => setRendition(null)}
+        />
+      </picture>
+      <div className={styles.editorialAd} data-qr-photo-ad>
+        <div>
+          <small>TAD · DEMO</small>
+          <strong>{brand}</strong>
+          <small>{action}</small>
+        </div>
+        <ScanLine aria-hidden="true" />
+      </div>
+      <div className={styles.editorialHand}>
+        <img
+          ref={handRef}
+          src="/tad-phone-hand-v1.webp"
+          width={440}
+          height={570}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          onLoad={(event) => setHandReady(event.currentTarget.naturalWidth > 0)}
+          onError={() => setHandReady(false)}
+        />
+        <div className={styles.editorialPhone} data-qr-photo-phone>
+          <ScanLine aria-hidden="true" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function PassengerQrStory({ brandName = "" }: Props) {
   const [selected, setSelected] = useState<Example>("restaurante");
   const [scanned, setScanned] = useState(false);
@@ -124,16 +203,28 @@ export default function PassengerQrStory({ brandName = "" }: Props) {
           </p>
         </div>
         <figure className={styles.editorial}>
-          <img
-            src="/qr-passenger-journey.svg"
-            width={1024}
-            height={576}
-            loading="lazy"
-            decoding="async"
-            alt="Ilustración del interior de un taxi: un pasajero apunta su celular a la promoción TAD mostrada detrás del reposacabezas del copiloto."
-          />
+          <div className={styles.editorialPlate} data-qr-photo-plate>
+            <div
+              className={styles.editorialPlaceholder}
+              data-qr-photo-placeholder
+              aria-hidden="true"
+            >
+              <ScanLine aria-hidden="true" />
+              <span>De la pantalla al celular</span>
+            </div>
+            <img
+              src="/qr-passenger-journey.svg"
+              width={1024}
+              height={576}
+              loading="lazy"
+              decoding="async"
+              alt="Ilustración del interior de un taxi: un pasajero apunta su celular a la promoción TAD mostrada detrás del reposacabezas del copiloto."
+            />
+            <QrEditorialPhoto brand={displayBrand} action={example.action} />
+          </div>
           <figcaption>
-            Así puede comenzar una interacción con tu marca. Imagen conceptual.
+            Composición conceptual de ejemplo. No representa una instalación
+            real ni un escaneo registrado.
           </figcaption>
         </figure>
       </div>

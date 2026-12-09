@@ -403,6 +403,60 @@ async function assertSimulatorCreative(page, label) {
   assert.ok(info.fits, label + ': creative content must fit: ' + JSON.stringify(info));
 }
 
+// Geometry only: do not include customer text, amounts, referral codes or URLs.
+function readCommercialResultReflow() {
+  const preview = document.querySelector('#experiencia .landing-preview');
+  if (!preview) throw new Error('Missing commercial preview');
+  const bounds = preview.getBoundingClientRect();
+  const selectors = {
+    estimate: ':scope > .landing-estimate-detail',
+    disclaimer: ':scope > .landing-disclaimer',
+    termsHeading: ':scope > .landing-rate-summary > strong',
+    termsCopy: ':scope > .landing-rate-summary > p',
+    referral: '#campaign-referral-status',
+    action: '#campaign-next',
+    actionHint: ':scope > .landing-budget-next > p',
+  };
+  const entries = Object.entries(selectors).map(([name, selector]) => {
+    const node = preview.querySelector(selector);
+    if (!node) throw new Error('Missing commercial landmark: ' + name);
+    if (name === 'referral' && !node.textContent.trim()) return { name, present: false };
+    const rect = node.getBoundingClientRect();
+    const style = getComputedStyle(node);
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    let textNode;
+    const fragments = [];
+    while ((textNode = walker.nextNode())) {
+      if (!textNode.textContent.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(textNode);
+      fragments.push(...Array.from(range.getClientRects()).filter(box => box.width > 0 && box.height > 0));
+    }
+    const overflow = Math.max(0, bounds.left - rect.left, rect.right - bounds.right,
+      -rect.left, rect.right - innerWidth,
+      ...fragments.map(box => Math.max(rect.left - box.left, box.right - rect.right)));
+    return { name, present: true, font: parseFloat(style.fontSize),
+      visible: style.visibility === 'visible' && rect.height > 0 && fragments.length > 0,
+      overflow: Math.round(overflow * 100) / 100,
+      scrollOverflow: Math.max(0, node.scrollWidth - node.clientWidth) };
+  });
+  return { viewport: { width: innerWidth, height: innerHeight },
+    zoom: Number(getComputedStyle(document.documentElement).zoom), entries };
+}
+
+async function recordCommercialResultReflow(page, label, reports, expectedReferral) {
+  const report = { label, ...await page.evaluate(readCommercialResultReflow) };
+  reports.push(report);
+  // Diagnostic until actual application overflow has been characterized.
+  // Preserve the existing hard gates; do not silently discard any flags.
+  process.stdout.write('COMMERCIAL_REFLOW ' + JSON.stringify(report) + '\n');
+  assert.equal(report.entries.find(entry => entry.name === 'referral').present, expectedReferral,
+    label + ': expected referral state');
+  for (const entry of report.entries.filter(entry => entry.present)) {
+    assert.ok(entry.visible && entry.font >= 13, label + ': visible readable ' + entry.name);
+  }
+}
+
 async function collectScrollGeometry(page, mode) {
   await assertSimulatorCreative(page, mode);
   const geometry = await page.evaluate(readScrollGeometry);
@@ -634,6 +688,7 @@ async function main() {
   const browser = await loadChromium().launch({ headless: true });
   const results = [];
   const scrollGeometry = [];
+  const commercialResultReflow = [];
   const check = async (name, action) => {
     await action();
     results.push({ check: name, result: 'PASS' });
@@ -1344,6 +1399,7 @@ async function main() {
           await assertAdvertiserProductFirst(page, scenario);
           await assertQrSteps(page, scenario);
           await assertSimulatorCreative(page, scenario);
+          await recordCommercialResultReflow(page, scenario + ' before controls', commercialResultReflow, false);
           const assertNarrowPreviewFlow = async () => {
             const layout = await panel.evaluate(element => {
               const campaign = element.querySelector('.landing-campaign-panel');
@@ -1426,6 +1482,7 @@ async function main() {
           assert.notEqual(amount(await page.locator('#budget-total').innerText()), before);
           assert.equal(await production.evaluate(element => document.activeElement === element), true);
           await assertNarrowPreviewFlow();
+          await recordCommercialResultReflow(page, scenario + ' production toggled', commercialResultReflow, false);
           await production.press('Space');
           assert.equal(await production.isChecked(), checked);
           assert.equal(amount(await page.locator('#budget-total').innerText()), before);
@@ -1726,6 +1783,16 @@ async function main() {
           const href = await referralPage.locator('#campaign-next').getAttribute('href');
           assert.equal(new URL(href, base).searchParams.get('ref'), received ? 'DRIVER_FIXTURE' : null);
           await assertNoHorizontalOverflow(referralPage, 'Referral receipt at 390px');
+          await recordCommercialResultReflow(referralPage, 'Referral fixture normal zoom', commercialResultReflow, received);
+          if (received) {
+            const originalZoom = await referralPage.evaluate(() => document.documentElement.style.zoom);
+            try {
+              await referralPage.evaluate(() => { document.documentElement.style.zoom = '2'; });
+              await recordCommercialResultReflow(referralPage, 'Active referral fixture CSS zoom200%', commercialResultReflow, true);
+            } finally {
+              await referralPage.evaluate(zoom => { document.documentElement.style.zoom = zoom; }, originalZoom);
+            }
+          }
         }
         await assertNoSideEffects(referralContext, referralEvidence);
       } finally { await referralContext.close(); }
@@ -1752,6 +1819,9 @@ async function main() {
       allowedDevelopmentHmrConnections: evidence.devHmr.length,
       checksRun: results,
       scrollGeometry: geometryReport,
+      commercialResultReflow: { schemaVersion: 1, diagnosticOnly: true,
+        overflowThresholdPaintedPx: 2, scrollOverflowThresholdCssPx: 1,
+        cases: commercialResultReflow },
       omitted: ['Authenticated portal sessions and RBAC backend execution', 'Real signup or payment',
         'Production and staging hosts', 'Full WCAG audit and assistive technology',
         'Native browser zoom certification', 'Lighthouse and field Core Web Vitals', 'Player offline licensing'] }, null, 2) + '\n');

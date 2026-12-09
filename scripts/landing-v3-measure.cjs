@@ -5,6 +5,7 @@
 // This script never builds, starts a server, installs tools, or calls a remote host.
 // LANDING_MEASURE_BUNDLE_ONLY=true node scripts/landing-v3-measure.cjs
 // LANDING_BASE_URL=http://127.0.0.1:3003 node scripts/landing-v3-measure.cjs
+// LANDING_MEASURE_PORTAL=driver LANDING_BASE_URL=http://127.0.0.1:3004 node scripts/landing-v3-measure.cjs
 // Optional report: LANDING_MEASURE_REPORT=absolute/outside/repo/report.json
 // Optional comparison: LANDING_BASELINE_REPORT=.../earlier-report.json
 const assert = require('node:assert/strict');
@@ -17,12 +18,39 @@ const { localBaseUrl, loadChromium, outsideDirectory, gitSha, guardContext,
   evidenceCollector, recordErrors, assertNoSideEffects } = require('./landing-v3-smoke.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
-const suppliedBuild = process.env.LANDING_BUILD_DIR;
-if (suppliedBuild) {
-  assert.ok(path.isAbsolute(suppliedBuild), 'LANDING_BUILD_DIR must be absolute.');
-  assert.ok(!/^(\\\\|\/\/)/.test(suppliedBuild), 'LANDING_BUILD_DIR must use a local disk, not a network share.');
+function measurementPortal(value = 'advertiser') {
+  assert.ok(['advertiser', 'driver'].includes(value), 'LANDING_MEASURE_PORTAL must be advertiser or driver.');
+  return value;
 }
-const BUILD = suppliedBuild ? path.resolve(suppliedBuild) : path.join(ROOT, 'apps', 'advertiser', '.next');
+
+function resolveBuildDirectory(root, portal, suppliedBuild) {
+  measurementPortal(portal);
+  if (suppliedBuild) {
+    assert.ok(path.isAbsolute(suppliedBuild), 'LANDING_BUILD_DIR must be absolute.');
+    assert.ok(!/^(\\\\|\/\/)/.test(suppliedBuild), 'LANDING_BUILD_DIR must use a local disk, not a network share.');
+  }
+  const selected = suppliedBuild ? path.resolve(suppliedBuild) : path.join(root, 'apps', portal, '.next');
+  const other = portal === 'driver' ? 'advertiser' : 'driver';
+  assert.notEqual(selected, path.join(root, 'apps', other, '.next'), 'Build directory belongs to the other portal.');
+  return selected;
+}
+
+function assertPortalLinks(portal, links) {
+  measurementPortal(portal);
+  const other = portal === 'driver' ? 'advertiser' : 'driver';
+  assert.ok(links.includes('/' + portal + '/login') && !links.includes('/' + other + '/login'),
+    'Running root does not match the selected portal.');
+}
+
+function assertBaselinePortal(portal, baseline) {
+  // Legacy reports from the default advertiser build predate the portal field.
+  const directory = baseline.bundle?.buildDirectory?.replaceAll('\\', '/');
+  const recorded = baseline.portal ?? (directory?.endsWith('/apps/advertiser/.next') ? 'advertiser' : null);
+  assert.equal(recorded, portal, 'Baseline must identify the same portal.');
+}
+
+const PORTAL = measurementPortal(process.env.LANDING_MEASURE_PORTAL);
+const BUILD = resolveBuildDirectory(ROOT, PORTAL, process.env.LANDING_BUILD_DIR);
 
 function readJson(filename) {
   assert.ok(fs.existsSync(filename), `Missing build artifact: ${path.relative(ROOT, filename)}`);
@@ -69,9 +97,10 @@ function bundleMeasurement() {
   const router = appRoot ? 'App Router' : 'Pages Router';
   const prerender = appRoot ? readJson(path.join(BUILD, 'prerender-manifest.json')) : null;
   const staticRoot = prerender?.routes?.['/']?.initialRevalidateSeconds === false;
-  const rootHtmlSha256 = staticRoot
-    ? sha256(fs.readFileSync(path.join(BUILD, 'server', 'app', 'index.html')))
-    : null;
+  const pagesHtml = path.join(BUILD, 'server', 'pages', 'index.html');
+  const staticHtml = appRoot ? (staticRoot ? path.join(BUILD, 'server', 'app', 'index.html') : null)
+    : (fs.existsSync(pagesHtml) ? pagesHtml : null);
+  const rootHtmlSha256 = staticHtml ? sha256(fs.readFileSync(staticHtml)) : null;
   const shellFiles = appRoot ? appManifest.pages['/layout'] || [] : buildManifest.pages['/_app'] || [];
   const rootFiles = appRoot || pagesRoot;
   const allInitial = [...new Set([...shellFiles, ...rootFiles,
@@ -113,6 +142,7 @@ function compareBaseline(current) {
     targetAdditionalGzipBytes: 60 * 1024 };
   assert.ok(path.isAbsolute(filename), 'LANDING_BASELINE_REPORT must be absolute.');
   const baseline = readJson(filename);
+  assertBaselinePortal(PORTAL, baseline);
   assert.ok(Number.isFinite(baseline.bundle?.initialJs?.gzipBytes), 'Baseline needs a matching bundle report.');
   const delta = current.initialJs.gzipBytes - baseline.bundle.initialJs.gzipBytes;
   return { status: delta <= 60 * 1024 ? 'WITHIN TARGET' : 'EXCEEDS TARGET',
@@ -185,6 +215,8 @@ async function browserSamples(base, bundle) {
       assert.equal(response.status(), 200);
       assert.equal(new URL(page.url()).pathname, '/');
       await page.getByRole('heading', { level: 1 }).waitFor({ state: 'visible' });
+      assertPortalLinks(PORTAL, await page.locator('header a[href]').evaluateAll(elements =>
+        elements.map(element => element.getAttribute('href'))));
       const scriptPaths = await page.locator('script[src]').evaluateAll(elements =>
         elements.map(element => new URL(element.src).pathname));
       // Two rendered frames flush entries already delivered by the browser; no arbitrary sleep.
@@ -251,7 +283,7 @@ async function main() {
   const bundleOnly = process.env.LANDING_MEASURE_BUNDLE_ONLY === 'true';
   const base = bundleOnly ? null : localBaseUrl(process.env.LANDING_BASE_URL);
   const bundle = bundleMeasurement();
-  const report = { utc: new Date().toISOString(), sha: gitSha(),
+  const report = { utc: new Date().toISOString(), sha: gitSha(), portal: PORTAL,
     dirtyWorkingTree: execFileSync('git', ['status', '--porcelain'], { cwd: ROOT, encoding: 'utf8' }).trim().length > 0,
     environment: { node: process.version, platform: process.platform, architecture: process.arch },
     baseUrl: base?.href || null, bundle, comparison: compareBaseline(bundle),
@@ -265,7 +297,8 @@ async function main() {
   process.stdout.write(JSON.stringify(report, null, 2) + '\n');
 }
 
-module.exports = { computeCls, medianFinite, runtimeIdentity };
+module.exports = { computeCls, medianFinite, runtimeIdentity, measurementPortal, resolveBuildDirectory,
+  assertPortalLinks, assertBaselinePortal };
 
 if (require.main === module) main().catch(error => {
   process.stderr.write(`FAIL ${error.message}\n`);

@@ -1,6 +1,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { computeCls, medianFinite, runtimeIdentity } = require('./landing-v3-measure.cjs');
+const { computeCls, medianFinite, runtimeIdentity, measurementPortal, resolveBuildDirectory,
+  assertPortalLinks, assertBaselinePortal } = require('./landing-v3-measure.cjs');
+const path = require('node:path');
 
 const shift = (startTime, value, hadRecentInput = false) => ({ startTime, value, hadRecentInput });
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} != ${expected}`);
@@ -64,4 +66,37 @@ test('non-static fallback requires a nonempty complete manifest match', () => {
   const result = identity({ rootHtmlSha256: null, scriptPaths: routeExclusiveJs.map(asset => '/_next/' + asset.file) });
   assert.equal(result.matches, true);
   assert.equal(result.method, 'manifest-script-paths');
+});
+
+test('measurement portal defaults to advertiser and accepts only the two public portals', () => {
+  assert.equal(measurementPortal(), 'advertiser');
+  assert.equal(measurementPortal('driver'), 'driver');
+  for (const value of ['', 'admin', '../driver']) assert.throws(() => measurementPortal(value));
+});
+
+test('portal selects its build and rejects the other canonical build or relative override', () => {
+  const root = path.resolve('fixture-root');
+  const driver = path.join(root, 'apps', 'driver', '.next');
+  const advertiser = path.join(root, 'apps', 'advertiser', '.next');
+  assert.equal(resolveBuildDirectory(root, 'driver'), driver);
+  assert.equal(resolveBuildDirectory(root, 'advertiser'), advertiser);
+  assert.equal(resolveBuildDirectory(root, 'driver', driver), driver);
+  assert.throws(() => resolveBuildDirectory(root, 'driver', advertiser), /other portal/);
+  assert.throws(() => resolveBuildDirectory(root, 'driver', 'relative'), /absolute/);
+});
+
+test('portal marker rejects a wrong or ambiguous local landing', () => {
+  assert.doesNotThrow(() => assertPortalLinks('driver', ['/driver/login']));
+  assert.doesNotThrow(() => assertPortalLinks('advertiser', ['/advertiser/login']));
+  assert.throws(() => assertPortalLinks('driver', ['/advertiser/login']), /selected portal/);
+  assert.throws(() => assertPortalLinks('driver', ['/driver/login', '/advertiser/login']), /selected portal/);
+  assert.throws(() => assertPortalLinks('driver', []), /selected portal/);
+});
+
+test('baseline comparison refuses another portal or an unidentified legacy build', () => {
+  assert.doesNotThrow(() => assertBaselinePortal('driver', { portal: 'driver' }));
+  assert.doesNotThrow(() => assertBaselinePortal('advertiser', { bundle: { buildDirectory: '/fixture/apps/advertiser/.next' } }));
+  assert.throws(() => assertBaselinePortal('driver', { portal: 'advertiser' }), /same portal/);
+  assert.throws(() => assertBaselinePortal('driver', { bundle: { buildDirectory: '/fixture/apps/advertiser/.next' } }), /same portal/);
+  assert.throws(() => assertBaselinePortal('advertiser', {}), /same portal/);
 });

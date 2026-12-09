@@ -825,3 +825,11 @@
 .landing :global(.landing-hero-editor) { align-self: start; min-width: 0; }
 .landing :global(.landing-hero-context .landing-hero-cities) { margin-top: 0; }
 .landing :global(.landing-hero-editor) { display: grid; gap: 12px; }
+
+/* Keep the commercial introduction compact on the existing single-column layout.
+   Preserve all text, typography, button dimensions and desktop spacing. */
+@media (max-width: 760px) {
+  .landing :global(.landing-campaign-panel > .landing-panel-copy h3) { margin-block: 10px; }
+  .landing :global(.landing-campaign-panel > .landing-panel-copy ul) { gap: 6px; margin-block: 14px; }
+  .landing :global(.landing-campaign-panel > .landing-panel-copy > .landing-disclaimer) { margin-top: 12px; padding-top: 10px; }
+}

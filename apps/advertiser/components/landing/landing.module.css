@@ -833,3 +833,15 @@
   .landing :global(.landing-campaign-panel > .landing-panel-copy ul) { gap: 6px; margin-block: 14px; }
   .landing :global(.landing-campaign-panel > .landing-panel-copy > .landing-disclaimer) { margin-top: 12px; padding-top: 10px; }
 }
+
+/* Compact the illustrative creative, preserving its copy and typography.
+   A zero-minimum track and wrapping prevent overflow at narrow zoom widths. */
+.landing :global(.landing-campaign-panel > .landing-preview > .landing-creative) { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.landing :global(.landing-campaign-panel > .landing-preview > .landing-creative > *) { min-width: 0; overflow-wrap: anywhere; }
+@container (max-width: 140px) {
+  .landing :global(.landing-campaign-panel > .landing-preview > .landing-creative) { padding-inline: 10px; }
+}
+@media (max-width: 760px) {
+  .landing :global(.landing-campaign-panel > .landing-preview > .landing-creative) { padding-block: 18px; gap: 10px; }
+  .landing :global(.landing-campaign-panel > .landing-preview > .landing-creative > span) { padding-top: 8px; }
+}

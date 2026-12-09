@@ -373,7 +373,38 @@ function readScrollGeometry() {
   };
 }
 
+async function assertSimulatorCreative(page, label) {
+  const creative = page.locator('#experiencia .landing-preview > .landing-creative');
+  assert.equal(await creative.count(), 1, label);
+  const info = await creative.evaluate(element => {
+    const rect = element.getBoundingClientRect();
+    const style = getComputedStyle(element);
+    const children = [...element.children];
+    return {
+      hidden: element.getAttribute('aria-hidden'),
+      compact: matchMedia('(max-width: 760px)').matches,
+      spacing: [style.paddingTop, style.paddingBottom, style.rowGap, getComputedStyle(children[2]).paddingTop],
+      copy: children.map(child => child.textContent.trim()),
+      fits: children.every(child => {
+        const box = child.getBoundingClientRect();
+        return box.left >= rect.left - 1 && box.right <= rect.right + 1
+          && child.scrollWidth <= child.clientWidth + 1 && box.height > 0;
+      }),
+    };
+  });
+  assert.equal(info.hidden, 'true', label + ': illustrative creative semantics');
+  assert.deepEqual(info.spacing, info.compact ? ['18px', '18px', '10px', '8px']
+    : ['25px', '25px', '16px', '12px'], label + ': creative spacing');
+  assert.equal(info.copy.length, 3, label);
+  assert.equal(info.copy[0], 'TAD · CREATIVIDAD DE EJEMPLO', label);
+  assert.ok(['Algo nuevo llega a tu recorrido.', 'Cerca de tu ciudad. Cerca de tu gente.',
+    'Tu marca tiene un nuevo destino.'].includes(info.copy[1]), label + ': objective copy');
+  assert.match(info.copy[2], /^(Santo Domingo|Santiago) ↗$/, label + ': city copy');
+  assert.ok(info.fits, label + ': creative content must fit: ' + JSON.stringify(info));
+}
+
 async function collectScrollGeometry(page, mode) {
+  await assertSimulatorCreative(page, mode);
   const geometry = await page.evaluate(readScrollGeometry);
   const intro = await page.locator('#experiencia .landing-panel-copy').evaluate(element => {
     const heading = getComputedStyle(element.querySelector('h3'));
@@ -1270,6 +1301,7 @@ async function main() {
           await assertAdvertiserHeaderFlow(page, scenario);
           await assertAdvertiserProductFirst(page, scenario);
           await assertQrSteps(page, scenario);
+          await assertSimulatorCreative(page, scenario);
           const assertNarrowPreviewFlow = async () => {
             const layout = await panel.evaluate(element => {
               const campaign = element.querySelector('.landing-campaign-panel');

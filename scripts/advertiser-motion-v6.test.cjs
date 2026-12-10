@@ -50,7 +50,7 @@ test("all cinematic stage/caption visual transforms derive from the same JS scro
     "reportOpacity", "reportY", "firstCaption", "secondCaption", "thirdCaption",
   ]) {
     assert.ok(
-      story.includes("const " + name + " = useTransform(() =>"),
+      new RegExp("const " + name + " = useTransform\\(\\s*\\(\\) =>").test(story),
       name + " must be sampled with the function-based transform",
     );
   }

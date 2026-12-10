@@ -818,3 +818,13 @@
   .nav { gap: 2px; }
   .login { padding-inline: 8px; }
 }
+
+/* Bring the approved product into the first narrow mobile viewport without
+   changing copy, type sizes, touch targets, asset proportions or DOM order. */
+@media (max-width: 370px) {
+  .hero { padding-top: 24px; row-gap: 10px; }
+  .hero h1 { margin-top: 14px; }
+  .heroDescription { margin-top: 16px !important; line-height: 1.6; }
+  .heroCopy .actions { margin-top: 16px; row-gap: 6px; }
+  .heroNote { margin-top: 10px !important; }
+}

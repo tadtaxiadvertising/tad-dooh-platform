@@ -149,6 +149,32 @@ async function assertDriverMobileHeader(page, label) {
   process.stdout.write('DRIVER_MOBILE_HEADER ' + detail + '\n');
 }
 
+// Narrow normal-zoom first viewport only; full image and zoom contracts remain separate.
+async function assertDriverNarrowHeroViewport(page, label) {
+  if (![320, 360].includes(page.viewportSize().width)) return;
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  });
+  const geometry = await page.locator('section[aria-labelledby="hero-title"]').evaluate(hero => {
+    const image = hero.querySelector('figure img').getBoundingClientRect();
+    const cta = hero.querySelector('a[href="#calculadora"]').getBoundingClientRect();
+    const targets = [...hero.querySelectorAll('a[href="#calculadora"], a[href="#condiciones"], a[href="/register"]')]
+      .map(node => node.getBoundingClientRect().height);
+    return { imageTop: image.top, imageBottom: image.bottom, imageHeight: image.height,
+      visibleRatio: Math.max(0, Math.min(innerHeight, image.bottom) - Math.max(0, image.top)) / image.height,
+      ctaTop: cta.top, ctaBottom: cta.bottom, viewportHeight: innerHeight, targets };
+  });
+  const detail = label + ': ' + JSON.stringify(geometry);
+  assert.ok(geometry.imageHeight > 0 && geometry.visibleRatio >= 0.95,
+    'Narrow mobile first viewport should show at least 95% of the product image: ' + detail);
+  assert.ok(geometry.ctaTop >= 0 && geometry.ctaBottom <= geometry.viewportHeight,
+    'Primary CTA must remain within the first viewport: ' + detail);
+  assert.equal(geometry.targets.length, 2, 'Both hero actions must remain available: ' + detail);
+  assert.ok(geometry.targets.every(height => height >= 44), 'Hero actions remain touch accessible: ' + detail);
+  process.stdout.write('DRIVER_NARROW_HERO ' + detail + '\n');
+}
+
 async function assertHeroImage(page, base, label) {
   const image = page.locator('section[aria-labelledby="hero-title"] figure img');
   await assertOpaque(image, `${label}: approved taxi image`);
@@ -518,6 +544,7 @@ async function main() {
         await assertDriverMobileHeader(page, `Driver ${width}px`);
         await assertLabGeometry(page, `Driver ${width}px`);
         await assertHeroImage(page, base, `Driver ${width}px`);
+        await assertDriverNarrowHeroViewport(page, `Driver ${width}px`);
         const chapterGeometry = await page.locator('ul[aria-label="Explora las tres oportunidades para conductores"] button').evaluateAll(buttons =>
           buttons.map(button => {
             const rect = button.getBoundingClientRect();
@@ -647,6 +674,7 @@ async function main() {
           await assertNoHorizontalOverflow(staticPage, `Driver no-JS ${width}px`);
           await assertDriverMobileHeader(staticPage, `Driver no-JS ${width}px`);
           await assertHeroImage(staticPage, base, `Driver no-JS ${width}px`);
+          await assertDriverNarrowHeroViewport(staticPage, `Driver no-JS ${width}px`);
           await staticPage.evaluate(() => scrollTo(0, 0));
           assert.equal(await staticPage.locator('header a[href="/driver/login"]').count(), 1);
           assert.equal(await staticPage.locator('a[href="/register"]').count(), signupExpected ? 3 : 0);

@@ -7,8 +7,10 @@
 .overline{font-weight:800;font-size:10px;letter-spacing:.18em;color:#65655c;margin:0 0 18px}
 .words h2,.staticSequence h2{font-size:clamp(44px,5.4vw,88px);font-weight:800;letter-spacing:-.07em;line-height:.99;max-width:600px;margin:0;color:#131313}
 .words h2 em,.staticSequence h2 em{font-style:normal;color:#171717}
-.chapterWindow{position:relative;height:238px;margin-top:25px;overflow:hidden}
-.chapter{position:absolute;inset:0;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;pointer-events:none}
+/* Overlay chapters in one intrinsic grid track: the longest caption reserves
+   enough space at every scroll position without clipping or layout jumps. */
+.chapterWindow{position:relative;display:grid;grid-template-columns:minmax(0,1fr);min-height:238px;margin-top:25px}
+.chapter{grid-area:1/1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;pointer-events:none}
 .chapterNumber{font-weight:800;color:#525252;font-size:11px;letter-spacing:.12em}
 .chapterEyebrow{font-size:10px;letter-spacing:.12em;color:#73736e;font-weight:800;margin:14px 0}
 .chapter h3{font-size:clamp(24px,2.65vw,37px);font-weight:750;letter-spacing:-.035em;line-height:1.14;max-width:450px;margin:0;color:#151515}

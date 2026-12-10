@@ -117,6 +117,38 @@ function recordErrors(page, errors, failedRequests) {
   });
 }
 
+// Normal-width mobile navigation. The separate zoom contract permits wrapping.
+async function assertDriverMobileHeader(page, label) {
+  const width = page.viewportSize().width;
+  if (width > 580) return;
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  });
+  const geometry = await page.locator('header').evaluate(header => {
+    const rect = node => {
+      const box = node.getBoundingClientRect();
+      return { top: box.top, bottom: box.bottom, left: box.left, right: box.right,
+        height: box.height, centerY: (box.top + box.bottom) / 2 };
+    };
+    return { header: rect(header), targets: [
+      header.querySelector('a[href="/"]'), header.querySelector('details summary'),
+      header.querySelector('a[href="/driver/login"]'),
+    ].map(rect) };
+  });
+  const detail = label + ': ' + JSON.stringify(geometry);
+  assert.ok(geometry.header.height <= 88, 'Mobile header must remain compact: ' + detail);
+  for (const target of geometry.targets) {
+    assert.ok(target.height >= 44, 'Mobile header target must remain touch accessible: ' + detail);
+    assert.ok(target.top >= geometry.header.top + 6 && target.bottom <= geometry.header.bottom - 6,
+      'Mobile header must preserve vertical padding: ' + detail);
+    assert.ok(target.left >= -1 && target.right <= width + 1, 'Mobile header target must fit: ' + detail);
+    assert.ok(Math.abs(target.centerY - geometry.targets[0].centerY) <= 2,
+      'Normal-width mobile header targets should share one row: ' + detail);
+  }
+  process.stdout.write('DRIVER_MOBILE_HEADER ' + detail + '\n');
+}
+
 async function assertHeroImage(page, base, label) {
   const image = page.locator('section[aria-labelledby="hero-title"] figure img');
   await assertOpaque(image, `${label}: approved taxi image`);
@@ -483,6 +515,7 @@ async function main() {
         await page.setViewportSize({ width, height: width >= 1440 ? 1000 : 844 });
         await page.evaluate(() => { document.activeElement?.blur(); scrollTo(0, 0); });
         await assertNoHorizontalOverflow(page, `Driver ${width}px`);
+        await assertDriverMobileHeader(page, `Driver ${width}px`);
         await assertLabGeometry(page, `Driver ${width}px`);
         await assertHeroImage(page, base, `Driver ${width}px`);
         const chapterGeometry = await page.locator('ul[aria-label="Explora las tres oportunidades para conductores"] button').evaluateAll(buttons =>
@@ -515,7 +548,10 @@ async function main() {
             `Driver ${width}px: earning chapters must follow the taxi image.`);
         }
         await page.evaluate(() => scrollTo(0, 0));
-        if (screenshots) await page.screenshot({ path: path.join(screenshots, `driver-landing-${width}.png`), fullPage: true });
+        if (screenshots) {
+          if ([320, 390].includes(width)) await page.screenshot({ path: path.join(screenshots, `driver-landing-${width}-first-viewport.png`) });
+          await page.screenshot({ path: path.join(screenshots, `driver-landing-${width}.png`), fullPage: true });
+        }
       }
     });
 
@@ -609,6 +645,7 @@ async function main() {
             await assertOpaque(card, `Driver benefit no-JS ${width}px`);
           }
           await assertNoHorizontalOverflow(staticPage, `Driver no-JS ${width}px`);
+          await assertDriverMobileHeader(staticPage, `Driver no-JS ${width}px`);
           await assertHeroImage(staticPage, base, `Driver no-JS ${width}px`);
           await staticPage.evaluate(() => scrollTo(0, 0));
           assert.equal(await staticPage.locator('header a[href="/driver/login"]').count(), 1);

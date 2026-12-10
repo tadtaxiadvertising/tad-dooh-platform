@@ -1230,6 +1230,9 @@ async function main() {
         assert.equal(focus.style, 'solid');
         assert.ok(focus.width >= 3, 'Focus indicator must remain clearly visible');
       };
+      const simulatorLink = story.getByRole('link', { name: 'Simula tu presupuesto', exact: true });
+      assert.equal(await simulatorLink.getAttribute('href'), '#experiencia');
+      assert.equal(await page.locator('#experiencia').count(), 1);
       const stageTitles = new Set();
       for (let index = 0; index < 4; index += 1) {
         const step = steps.nth(index);
@@ -1239,6 +1242,7 @@ async function main() {
         assert.equal(await step.getAttribute('aria-pressed'), 'true');
         assert.equal(await story.locator('button[aria-pressed="true"]').count(), 1);
         stageTitles.add(await story.getByRole('heading', { level: 3 }).innerText());
+        assert.equal(await simulatorLink.isVisible(), true, 'Budget link is available at every step');
       }
       assert.equal(stageTitles.size, 4, 'Each story step must explain a distinct stage.');
       await steps.nth(3).press('Home');
@@ -1253,6 +1257,25 @@ async function main() {
       await next.press('Enter');
       assert.equal(await steps.nth(2).getAttribute('aria-pressed'), 'true');
       await assertJourneyFocus(steps.nth(2));
+      await steps.nth(3).focus();
+      await steps.nth(3).press('Enter');
+      assert.equal(await next.isDisabled(), true);
+      const original = page.viewportSize();
+      try {
+        for (const width of [320, 390, 768, 1440]) {
+          await page.setViewportSize({ width, height: 844 });
+          const link = await simulatorLink.boundingBox();
+          assert.ok(link && link.height >= 44 && link.x >= 0 && link.x + link.width <= width + 1,
+            'Journey budget link fits viewport at ' + width);
+        }
+      } finally {
+        if (original) await page.setViewportSize(original);
+      }
+      await simulatorLink.focus();
+      await assertJourneyFocus(simulatorLink);
+      await simulatorLink.press('Enter');
+      await page.waitForFunction(() => location.hash === '#experiencia');
+      assert.equal(await steps.nth(3).getAttribute('aria-pressed'), 'true');
     });
 
     await check('Creative Studio keeps keyboard focus and previews a local image', async () => {

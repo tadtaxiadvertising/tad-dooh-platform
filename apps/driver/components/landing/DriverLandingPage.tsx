@@ -24,21 +24,21 @@ const signupEnabled = process.env.NEXT_PUBLIC_LANDING_SIGNUP_ENABLED === "true";
 const benefits = [
   {
     icon: CarFront,
-    chapter: "01 · TU RECORRIDO",
-    title: "Tu taxi, conectado a nuevas oportunidades",
-    text: "Una pantalla TAD detrás del reposacabezas del copiloto, orientada hacia tus pasajeros, muestra campañas elegibles según disponibilidad, revisión y condiciones del programa.",
+    chapter: "01 · TU TAXI",
+    title: "La publicidad viaja contigo",
+    text: "Una pantalla TAD detrás del reposacabezas del copiloto muestra publicidad a tus pasajeros durante los viajes, según disponibilidad y condiciones del programa.",
   },
   {
     icon: MonitorPlay,
-    chapter: "02 · PUBLICIDAD A BORDO",
-    title: "Tu operación, con una nueva fuente de ingresos",
-    text: "Al tener una cuenta aprobada, accede al portal de conductor para usar las herramientas habilitadas para tu perfil.",
+    chapter: "02 · TRES OPORTUNIDADES",
+    title: "Tres formas de generar ingresos",
+    text: "Explora compensaciones por campañas elegibles, comisiones por ventas aprobadas y bonos por referidos activados. Cada vía tiene sus propias condiciones.",
   },
   {
     icon: ShieldCheck,
-    chapter: "03 · DECIDE CON INFORMACIÓN",
-    title: "Todo claro, desde el inicio",
-    text: "Revisa las condiciones, simula escenarios y solicita tu incorporación cuando el registro esté habilitado. Sin letras pequeñas.",
+    chapter: "03 · TU DECISIÓN",
+    title: "Simula antes de participar",
+    text: "Estima tus ingresos potenciales, revisa los requisitos y decide si TAD encaja contigo. La simulación no garantiza ganancias ni aprobación.",
   },
 ];
 
@@ -372,7 +372,7 @@ export default function DriverLandingPage() {
             aria-labelledby="benefits-title"
           >
             <div className={styles.sectionHeading}>
-              <p className={styles.eyebrow}>UNA FORMA DE CONECTAR</p>
+              <p className={styles.eyebrow}>DE TU TAXI A TU PRÓXIMO PASO</p>
               <h2 id="benefits-title">
                 Tu taxi ya se mueve.
                 <br />

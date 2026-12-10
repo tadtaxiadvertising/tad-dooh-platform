@@ -88,32 +88,32 @@
 
 /* Advertiser Motion V6 — light campaign journey on the public landing. */
 .journey { color:#181818; }
-.journey .eyebrow { color:#80700f; }
+.journey .eyebrow { color:#525252; }
 .journey .title { color:#171717; }
-.title span { color:#947600; }
+.title span { color:#171717; text-decoration: underline; text-decoration-color: var(--journey-yellow); text-decoration-thickness: .09em; text-underline-offset: .12em; }
 .journey .introduction { color:#64645e; }
 .step { background:#fff; border-color:#dcdcd4; color:#1b1b1b; border-radius:17px; }
-.step:hover { background:#fff7d6; border-color:#d3bb55; }
-.step[aria-pressed="true"] { background:#fcebb1; border-color:#be9c19; }
+.step:hover { background:#f5f5f5; border-color:#737373; }
+.step[aria-pressed="true"] { background:var(--journey-yellow); border-color:#171717; box-shadow: inset 0 0 0 1px #171717; }
 .stepTop { color:#68665d; }
-.step[aria-pressed="true"] .stepTop { color:#5e4b00; }
-.stepSummary { color:#64635d; }
+.step[aria-pressed="true"] .stepTop { color:#171717; }
+.stepSummary { color:#525252; }
 .stage { background:#fff; border-color:#deded6; border-radius:23px; }
-.visual { background: radial-gradient(ellipse at 50% 75%,#fdcb0138,transparent 66%),#ecece5; }
+.visual { background: radial-gradient(ellipse at 50% 38%,#fff, #e5e5e5 100%); }
 .visualTop>span:first-child { color:#171717; }
 .example { color:#585850; border-color:#c6c6bb; }
 .tablet { border-color:#666b60; }
-.tabletContent { background:#fdcb01; color:#141414; }
-.sceneLabel { color:#383326; }
-.journey .sceneDetail { color:#4e4219; }
-.routeLine::before { background:#6f5c14; }
-.routeLine span { background:#f6d847; border-color:#4b421d; }
+.tabletContent { background:var(--journey-yellow); color:#141414; }
+.sceneLabel { color:#171717; }
+.journey .sceneDetail { color:#171717; }
+.routeLine::before { background:#171717; }
+.routeLine span { background:var(--journey-yellow); border-color:#171717; }
 .journey .visualNote { color:#64645a; }
-.journey .detailNumber { color:#8f7100; }
+.journey .detailNumber { color:#525252; }
 .journey .detailTitle { color:#161616; }
 .journey .description { color:#62625c; }
-.context { border-color:#deded6; background:#f7f7f2; }
-.context > svg { color:#806500; }
+.context { border-color:#dedede; background:#f5f5f5; }
+.context > svg { color:#171717; }
 .journey .context h4 { color:#171717; }
 .journey .context p { color:#66665e; }
 .navigation button { background:#181818; color:#fff; border-color:#181818; border-radius:999px; }

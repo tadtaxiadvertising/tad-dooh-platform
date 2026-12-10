@@ -223,3 +223,14 @@ test("cinematic narrative leads into QR before the optional creative studio and 
   assert.match(studio, /href="#experiencia"/);
   assert.match(landing, /href="#experiencia"[\s\S]*?cta\("advertiser_lab", "hero"\)/);
 });
+
+test("cinematic captions reserve intrinsic space for the longest chapter without scroll jumps", () => {
+  const windowRule = storyCss.match(/\.chapterWindow\s*\{([^}]+)\}/)?.[1];
+  const chapterRule = storyCss.match(/\.chapter\s*\{([^}]+)\}/)?.[1];
+  assert.ok(windowRule && chapterRule);
+  assert.match(windowRule, /display\s*:\s*grid/);
+  assert.match(windowRule, /min-height\s*:\s*238px/);
+  assert.doesNotMatch(windowRule, /(?:^|;)\s*height\s*:/);
+  assert.match(chapterRule, /grid-area\s*:\s*1\s*\/\s*1/);
+  assert.doesNotMatch(chapterRule, /position\s*:\s*absolute/);
+});

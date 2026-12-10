@@ -87,6 +87,13 @@ function runtimeIdentity({ rootHtmlSha256, responseBody, routeExclusiveJs, scrip
     observedHtmlSha256, missingManifestScripts };
 }
 
+function workingTreeObservation(root) {
+  const status = execFileSync('git', ['-C', root, '-c', 'core.quotePath=true',
+    'status', '--porcelain=v1', '--untracked-files=all'], { encoding: 'utf8' })
+    .split('\n').filter(Boolean);
+  return { dirtyWorkingTree: status.length > 0, workingTreeStatus: status };
+}
+
 function bundleMeasurement() {
   const buildManifest = readJson(path.join(BUILD, 'build-manifest.json'));
   const appManifestPath = path.join(BUILD, 'app-build-manifest.json');
@@ -118,8 +125,7 @@ function bundleMeasurement() {
     sourceObservation: {
       utc: new Date().toISOString(), root: sourceRoot,
       sha: execFileSync('git', ['-C', sourceRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-      dirtyWorkingTree: execFileSync('git', ['-C', sourceRoot, 'status', '--porcelain'],
-        { encoding: 'utf8' }).trim().length > 0,
+      ...workingTreeObservation(sourceRoot),
       limitation: 'Working tree observed when measuring. A dirty tree is not a reproducible clean release revision.',
     },
     buildId: fs.readFileSync(path.join(BUILD, 'BUILD_ID'), 'utf8').trim(),
@@ -284,7 +290,7 @@ async function main() {
   const base = bundleOnly ? null : localBaseUrl(process.env.LANDING_BASE_URL);
   const bundle = bundleMeasurement();
   const report = { utc: new Date().toISOString(), sha: gitSha(), portal: PORTAL,
-    dirtyWorkingTree: execFileSync('git', ['status', '--porcelain'], { cwd: ROOT, encoding: 'utf8' }).trim().length > 0,
+    ...workingTreeObservation(ROOT),
     environment: { node: process.version, platform: process.platform, architecture: process.arch },
     baseUrl: base?.href || null, bundle, comparison: compareBaseline(bundle),
     performance: bundleOnly ? { status: 'NOT RUN', reason: 'Bundle-only snapshot requested.' } : await browserSamples(base, bundle) };
@@ -298,7 +304,7 @@ async function main() {
 }
 
 module.exports = { computeCls, medianFinite, runtimeIdentity, measurementPortal, resolveBuildDirectory,
-  assertPortalLinks, assertBaselinePortal };
+  assertPortalLinks, assertBaselinePortal, workingTreeObservation };
 
 if (require.main === module) main().catch(error => {
   process.stderr.write(`FAIL ${error.message}\n`);

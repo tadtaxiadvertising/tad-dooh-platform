@@ -145,7 +145,7 @@
   height: 170px;
   border: 12px solid #292a29;
   border-radius: 46px 46px 20px 20px;
-  background: #464740;
+  background: #464646;
 }
 .tablet {
   position: relative;
@@ -228,7 +228,7 @@
   justify-content: center;
   gap: 12px;
   height: 100%;
-  background: linear-gradient(145deg, #282d2a, #111711);
+  background: linear-gradient(145deg, #292929, #141414);
   color: #fff;
 }
 .camera small { font-size: 10px; color: #f1f1e9; }
@@ -320,7 +320,8 @@
   to { transform: scale(1); }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .scanCorner[data-qr-scan-state="complete"] svg {
+  .scanCorner[data-qr-scan-state="complete"] svg,
+  .visual[data-scanned="true"] .offerIcon svg {
     animation: qrScanConfirmed 180ms ease-out both;
   }
 }

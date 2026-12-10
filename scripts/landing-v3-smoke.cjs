@@ -1667,6 +1667,48 @@ async function main() {
         assert.ok(stickyTop >= 88 && stickyTop <= 92,
           'Pinned narrative must respect the 90px sticky navigation.');
 
+        // Laptop-height viewports must retain the artwork, caption and next CTA.
+        for (const [width, height] of [[1024, 720], [1366, 768], [1440, 800]]) {
+          await normalPage.setViewportSize({ width, height });
+          for (const [fraction, chapter, stage] of [[0.07, 0, 'taxi'], [0.52, 1, 'tablet'], [0.92, 2, 'report']]) {
+            await motionOpacityAt(fraction, stage);
+            await normalPage.waitForFunction(index => {
+              const caption = document.querySelector('[data-story-caption="' + index + '"]');
+              return caption && Number(getComputedStyle(caption).opacity) === 1;
+            }, chapter);
+            const geometry = await motionStory.evaluate((section, index) => {
+              const sticky = section.firstElementChild;
+              const [topline, layout, progress] = sticky.children;
+              const [words, art] = layout.children;
+              const caption = section.querySelector('[data-story-caption="' + index + '"]');
+              const link = words.querySelector('a[href="#interaccion-qr"]');
+              const r = el => el.getBoundingClientRect();
+              const t = r(topline), p = r(progress), a = r(art), w = r(words);
+              const c = r(caption), k = r(link), s = r(sticky);
+              return {
+                pinned: getComputedStyle(sticky).position === 'sticky',
+                headerOverlap: Math.max(0, t.bottom - Math.min(w.top, a.top)),
+                progressOverlap: Math.max(0, Math.max(w.bottom, a.bottom) - p.top),
+                ctaClip: Math.max(0, s.top - k.top, k.bottom - s.bottom, k.right - s.right, s.left - k.left),
+                captionClip: Math.max(0, ...Array.from(caption.children, child => {
+                  const b = r(child);
+                  return Math.max(c.top - b.top, b.bottom - c.bottom, c.left - b.left, b.right - c.right);
+                })),
+                artHeight: a.height,
+              };
+            }, chapter);
+            const label = width + 'x' + height + ' chapter ' + (chapter + 1);
+            if (screenshots) await normalPage.screenshot({ path: path.join(screenshots,
+              'advertiser-cinematic-' + width + 'x' + height + '-' + stage + '.png') });
+            assert.equal(geometry.pinned, true, label + ': pinned story');
+            assert.ok(geometry.artHeight > 0, label + ': artwork visible');
+            for (const metric of ['headerOverlap', 'progressOverlap', 'ctaClip', 'captionClip']) {
+              assert.ok(geometry[metric] <= 2, label + ': ' + metric + ' ' + JSON.stringify(geometry));
+            }
+          }
+          await assertNoHorizontalOverflow(normalPage, 'Advertiser cinematic ' + width + 'x' + height);
+        }
+        await normalPage.setViewportSize({ width: 1440, height: 1000 });
         scrollGeometry.push(await collectScrollGeometry(normalPage, 'animated-desktop'));
         await assertCinematicNext(normalPage, 'Animated desktop narrative');
         for (const width of [320, 360, 390, 430]) {

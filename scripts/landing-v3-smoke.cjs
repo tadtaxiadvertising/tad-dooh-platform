@@ -1659,9 +1659,26 @@ async function main() {
             await exterior.locator('img').evaluate(img => img.decode());
             await exterior.locator('img').waitFor({ state: 'visible' });
             assert.equal(await exterior.getAttribute('data-exterior-ready'), 'true');
+            const photoSurface = await exterior.evaluate(element => {
+              const style = getComputedStyle(element);
+              return { shadow: style.boxShadow, filter: style.filter,
+                fit: getComputedStyle(element.querySelector('img')).objectFit };
+            });
+            assert.notEqual(photoSurface.shadow, 'none', 'Exterior photo has editorial depth');
+            assert.equal(photoSurface.filter, 'none');
+            assert.equal(photoSurface.fit, 'contain', 'Keep the complete approved taxi');
           } else if (dominant === 'tablet') {
             await assertStoryCabin(normalPage.locator('[data-tad-stage="tablet"]'),
               'Animated cabin ' + fraction, false, 'TU MARCA');
+            const cabinSurface = await motionStory.locator('[data-tad-stage="tablet"] [data-story-cabin-plate]').evaluate(element => {
+              const style = getComputedStyle(element);
+              return { shadow: style.boxShadow, filter: style.filter,
+                transform: style.transform, fit: getComputedStyle(element.querySelector('img')).objectFit };
+            });
+            assert.notEqual(cabinSurface.shadow, 'none', 'Cabin plate has editorial depth');
+            assert.equal(cabinSurface.filter, 'none');
+            assert.equal(cabinSurface.transform, 'none', 'Keep calibrated overlay on the same plate');
+            assert.equal(cabinSurface.fit, 'contain');
           } else if (dominant === 'report') {
             const report = normalPage.locator('[data-tad-stage="report"]');
             const guide = report.locator('[data-report-metrics]');

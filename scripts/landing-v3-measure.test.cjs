@@ -1,8 +1,11 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { computeCls, medianFinite, runtimeIdentity, measurementPortal, resolveBuildDirectory,
-  assertPortalLinks, assertBaselinePortal } = require('./landing-v3-measure.cjs');
+  assertPortalLinks, assertBaselinePortal, workingTreeObservation } = require('./landing-v3-measure.cjs');
 const path = require('node:path');
+const fs = require('node:fs');
+const os = require('node:os');
+const { execFileSync } = require('node:child_process');
 
 const shift = (startTime, value, hadRecentInput = false) => ({ startTime, value, hadRecentInput });
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} != ${expected}`);
@@ -99,4 +102,34 @@ test('baseline comparison refuses another portal or an unidentified legacy build
   assert.throws(() => assertBaselinePortal('driver', { portal: 'advertiser' }), /same portal/);
   assert.throws(() => assertBaselinePortal('driver', { bundle: { buildDirectory: '/fixture/apps/advertiser/.next' } }), /same portal/);
   assert.throws(() => assertBaselinePortal('advertiser', {}), /same portal/);
+});
+
+test('working tree observation preserves status and paths without reading contents or changing files', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tad-landing-status-'));
+  const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    git('init', '-q');
+    fs.writeFileSync(path.join(root, '.gitignore'), 'ignored.txt\n');
+    fs.writeFileSync(path.join(root, 'tracked.js'), 'original');
+    git('add', '.');
+    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture');
+    assert.deepEqual(workingTreeObservation(root), { dirtyWorkingTree: false, workingTreeStatus: [] });
+    fs.writeFileSync(path.join(root, 'tracked.js'), 'synthetic-content-not-in-report');
+    fs.mkdirSync(path.join(root, 'nested'));
+    fs.writeFileSync(path.join(root, 'nested', 'new.js'), 'fixture');
+    fs.writeFileSync(path.join(root, 'ignored.txt'), 'fixture');
+    const result = workingTreeObservation(root);
+    assert.equal(result.dirtyWorkingTree, true);
+    assert.deepEqual(result.workingTreeStatus, [' M tracked.js', '?? nested/new.js']);
+    assert.ok(!JSON.stringify(result).includes('synthetic-content-not-in-report'));
+    assert.equal(fs.readFileSync(path.join(root, 'tracked.js'), 'utf8'), 'synthetic-content-not-in-report');
+    if (process.platform !== 'win32') {
+      fs.writeFileSync(path.join(root, 'line\nbreak.js'), 'fixture');
+      const quoted = workingTreeObservation(root).workingTreeStatus;
+      assert.ok(quoted.includes('?? "line\\nbreak.js"'));
+      assert.equal(quoted.length, 3);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

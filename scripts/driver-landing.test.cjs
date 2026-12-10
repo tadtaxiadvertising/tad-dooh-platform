@@ -307,7 +307,7 @@ test('driver benefit chapters lead to the existing calculator without extra regi
   const cards = nodes(benefits).filter(node => node.type === 'article');
   assert.equal(cards.length, 3);
   const labels = cards.map(card => nodes(card).find(node => node.props.className === 'benefitChapter').props.children);
-  assert.deepEqual(labels, ['01 · TU RECORRIDO', '02 · PUBLICIDAD A BORDO', '03 · DECIDE CON INFORMACIÓN']);
+  assert.deepEqual(labels, ['01 · TU TAXI', '02 · TRES OPORTUNIDADES', '03 · TU DECISIÓN']);
   assert.deepEqual(nodes(benefits).filter(node => node.type === 'a').map(node => node.props.href), ['#calculadora']);
   assert.ok(tree.indexOf(benefits) < tree.findIndex(node => node.type === EarningsLab));
   const css = fs.readFileSync(path.resolve(__dirname, '../apps/driver/components/landing/driver-landing.module.css'), 'utf8');

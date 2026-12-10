@@ -1241,6 +1241,16 @@ async function main() {
         await assertJourneyFocus(step);
         assert.equal(await step.getAttribute('aria-pressed'), 'true');
         assert.equal(await story.locator('button[aria-pressed="true"]').count(), 1);
+        const selectedPalette = await step.evaluate(el => {
+          const style = getComputedStyle(el);
+          const summary = getComputedStyle(el.lastElementChild);
+          return { background: style.backgroundColor, border: style.borderTopColor,
+            text: style.color, summary: summary.color, shadow: style.boxShadow };
+        });
+        assert.equal(selectedPalette.background, 'rgb(255, 212, 0)', 'Selected step uses TAD yellow');
+        assert.equal(selectedPalette.border, 'rgb(23, 23, 23)', 'Selected step has a dark outline');
+        assert.equal(selectedPalette.summary, 'rgb(82, 82, 82)', 'Readable neutral summary on yellow');
+        assert.notEqual(selectedPalette.shadow, 'none', 'Selected step is distinguished by an additional outline');
         stageTitles.add(await story.getByRole('heading', { level: 3 }).innerText());
         assert.equal(await simulatorLink.isVisible(), true, 'Budget link is available at every step');
       }

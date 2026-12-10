@@ -608,6 +608,36 @@ async function main() {
         } else {
           assert.equal(route.background, 'none', 'No misleading connector across wrapped tablet rows');
         }
+        const processSteps = await page.locator('#como-participar ol > li').evaluateAll(items =>
+          items.map(item => {
+            const marker = item.firstElementChild;
+            const rect = marker.getBoundingClientRect();
+            const connector = getComputedStyle(item, '::before');
+            return { top: rect.top, bottom: rect.bottom, center: rect.left + rect.width / 2,
+              markerSize: rect.width, markerColor: getComputedStyle(marker).backgroundColor,
+              markerText: getComputedStyle(marker).color, connector: connector.content,
+              connectorWidth: parseFloat(connector.width), connectorLeft: parseFloat(connector.left),
+              connectorTop: parseFloat(connector.top), connectorHeight: parseFloat(connector.height),
+              itemLeft: item.getBoundingClientRect().left, connectorColor: connector.backgroundColor };
+          }));
+        assert.equal(processSteps.length, 3);
+        for (const [index, step] of processSteps.entries()) {
+          assert.equal(step.markerColor, 'rgb(255, 212, 0)');
+          assert.equal(step.markerText, 'rgb(23, 23, 23)');
+          assert.equal(step.markerSize, width <= 580 ? 36 : 42);
+          if (index === 2) {
+            assert.equal(step.connector, 'none', 'No connector after the final explanatory step');
+          } else {
+            const next = processSteps[index + 1];
+            assert.equal(step.connectorWidth, 2);
+            assert.equal(step.connectorColor, 'rgb(255, 212, 0)');
+            assert.ok(Math.abs(step.itemLeft + step.connectorLeft + 1 - step.center) <= 1);
+            assert.ok(Math.abs(step.center - next.center) <= 1);
+            assert.ok(Math.abs(step.connectorTop + step.connectorHeight + step.top - next.top) <= 1,
+              'Connector reaches the next marker without extending beyond it at ' + width);
+            assert.ok(next.top > step.bottom);
+          }
+        }
         const chapterGeometry = await page.locator('ul[aria-label="Explora las tres oportunidades para conductores"] button').evaluateAll(buttons =>
           buttons.map(button => {
             const rect = button.getBoundingClientRect();

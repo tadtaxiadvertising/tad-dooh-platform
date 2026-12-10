@@ -235,20 +235,21 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
     target: sectionRef,
     offset: ["start start", "end end"],
   });
-  const taxiOpacity = useTransform(() =>
-    1 - sceneBlend(scrollYProgress.get(), ...TAXI_TO_TABLET),
-  );
+  const taxiOpacity = useTransform(() => {
+    return 1 - sceneBlend(scrollYProgress.get(), ...TAXI_TO_TABLET);
+  });
   const taxiX = useTransform(() =>
     interpolateScrollProgress(scrollYProgress.get(), [0, 0.34], [0, 8]),
   );
   const taxiScale = useTransform(() =>
     interpolateScrollProgress(scrollYProgress.get(), [0, 0.36], [1, 1.045]),
   );
-  const tabletOpacity = useTransform(
-    () =>
+  const tabletOpacity = useTransform(() => {
+    return (
       sceneBlend(scrollYProgress.get(), ...TAXI_TO_TABLET) -
-      sceneBlend(scrollYProgress.get(), ...TABLET_TO_REPORT),
-  );
+      sceneBlend(scrollYProgress.get(), ...TABLET_TO_REPORT)
+    );
+  });
   const tabletScale = useTransform(() =>
     interpolateScrollProgress(
       scrollYProgress.get(),

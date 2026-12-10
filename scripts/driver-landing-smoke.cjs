@@ -440,6 +440,14 @@ async function main() {
       const benefits = page.locator('section[aria-labelledby="benefits-title"]');
       const chapters = benefits.locator('[data-driver-benefit-chapter]');
       assert.equal(await chapters.count(), 3);
+      assert.deepEqual(await chapters.locator('h3').allTextContents(), [
+        'La publicidad viaja contigo',
+        'Tres formas de generar ingresos',
+        'Simula antes de participar',
+      ]);
+      assert.match(await chapters.nth(0).locator('p').innerText(), /detrás del reposacabezas del copiloto/);
+      assert.match(await chapters.nth(1).locator('p').innerText(), /campañas elegibles, comisiones por ventas aprobadas y bonos por referidos activados/);
+      assert.match(await chapters.nth(2).locator('p').innerText(), /no garantiza ganancias ni aprobación/);
       for (const card of await chapters.all()) {
         assert.equal(await card.isVisible(), true);
         assert.equal(await card.evaluate(el => getComputedStyle(el).animationName), 'none');

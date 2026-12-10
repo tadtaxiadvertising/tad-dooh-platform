@@ -553,6 +553,21 @@ async function main() {
         await assertLabGeometry(page, `Driver ${width}px`);
         await assertHeroImage(page, base, `Driver ${width}px`);
         await assertDriverNarrowHeroViewport(page, `Driver ${width}px`);
+        const route = await page.locator('[data-driver-benefit-chapter]').first().evaluate(card => {
+          const grid = card.parentElement;
+          const paint = getComputedStyle(grid);
+          const cards = Array.from(grid.children, element => element.getBoundingClientRect());
+          return { background: paint.backgroundImage, size: paint.backgroundSize,
+            gap: parseFloat(paint.gap), ordered: cards.every((rect, index) => !index ||
+              rect.top > cards[index - 1].top || rect.left > cards[index - 1].left) };
+        });
+        assert.ok(route.ordered && route.gap > 0, 'Driver benefits retain readable sequence at ' + width);
+        if (width <= 580 || width >= 801) {
+          assert.match(route.background, /rgb\(255, 212, 0\)/, 'TAD route accent at ' + width);
+          assert.match(route.size, width <= 580 ? /^2px / : / 2px$/, 'Route follows card direction at ' + width);
+        } else {
+          assert.equal(route.background, 'none', 'No misleading connector across wrapped tablet rows');
+        }
         const chapterGeometry = await page.locator('ul[aria-label="Explora las tres oportunidades para conductores"] button').evaluateAll(buttons =>
           buttons.map(button => {
             const rect = button.getBoundingClientRect();

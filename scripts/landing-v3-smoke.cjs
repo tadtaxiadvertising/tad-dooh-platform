@@ -1304,11 +1304,31 @@ async function main() {
         return image && image.complete && image.naturalWidth > 0;
       });
       assert.match(await status.innerText(), /Archivo seleccionado/);
+      const complete = studio.getByRole('button', { name: 'Mostrar completa', exact: true });
+      const assertCreativePalette = async (active, inactive) => {
+        const palette = await active.evaluate(element => {
+          const style = getComputedStyle(element);
+          return { background: style.backgroundColor, border: style.borderTopColor,
+            color: style.color, shadow: style.boxShadow };
+        });
+        assert.equal(await active.getAttribute('aria-pressed'), 'true');
+        assert.equal(await inactive.getAttribute('aria-pressed'), 'false');
+        assert.equal(palette.background, 'rgb(255, 212, 0)');
+        assert.equal(palette.border, 'rgb(23, 23, 23)');
+        assert.equal(palette.color, 'rgb(23, 23, 23)');
+        assert.notEqual(palette.shadow, 'none');
+      };
       const fill = studio.getByRole('button', { name: 'Llenar pantalla' });
+      await assertCreativePalette(complete, fill);
       await fill.focus();
       await fill.press('Enter');
       assert.equal(await fill.getAttribute('aria-pressed'), 'true');
       assert.equal(await preview.evaluate(image => getComputedStyle(image).objectFit), 'cover');
+      await assertCreativePalette(fill, complete);
+      await complete.focus();
+      await complete.press('Enter');
+      await assertCreativePalette(complete, fill);
+      assert.equal(await preview.evaluate(image => getComputedStyle(image).objectFit), 'contain');
       const remove = studio.getByRole('button', { name: 'Quitar', exact: true });
       assert.ok((await remove.boundingBox()).height >= 44, 'Remove control touch target');
       await remove.focus();

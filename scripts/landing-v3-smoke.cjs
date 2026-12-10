@@ -1661,6 +1661,12 @@ async function main() {
             elements => elements.map(element => Number.parseFloat(getComputedStyle(element).opacity)));
           assert.deepEqual(captions, [0, 1, 2].map(index => index === chapter ? 1 : 0),
             'Exactly one caption must be fully visible at scroll progress ' + fraction);
+          const indicators = await motionStory.locator('[data-story-progress]').evaluateAll(
+            elements => elements.map(element => Number.parseFloat(getComputedStyle(element).opacity)));
+          assert.deepEqual(indicators, captions, 'Chapter indicator must follow the visible caption in both scroll directions');
+          assert.deepEqual(await motionStory.locator('[data-story-progress]').evaluateAll(
+            elements => elements.map(element => element.parentElement.nextElementSibling.textContent)),
+            ['La ciudad', 'El pasajero', 'Los resultados']);
         }
         const stickyTop = await normalPage.locator('#motion-story > div:first-child')
           .evaluate(element => Number.parseFloat(getComputedStyle(element).top));

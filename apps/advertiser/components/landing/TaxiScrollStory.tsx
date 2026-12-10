@@ -268,8 +268,8 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
   const thirdCaption = useTransform(() =>
     activeCaptionIndex(scrollYProgress.get()) === 2 ? 1 : 0,
   );
-  const progressWidth = useTransform(scrollYProgress, [0, 1], ["0%", "100%"]);
   const captions = [firstCaption, secondCaption, thirdCaption];
+  const chapterLabels = ["La ciudad", "El pasajero", "Los resultados"] as const;
   const staticArtClasses = [
     styles.staticExterior,
     styles.staticCabin,
@@ -412,7 +412,17 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
           </div>
         </div>
         <div className={styles.progressTrack} aria-hidden="true">
-          <motion.div style={{ width: progressWidth }} />
+          {chapterLabels.map((label, index) => (
+            <div className={styles.progressChapter} key={label}>
+              <span className={styles.progressSegment}>
+                <motion.span
+                  data-story-progress={index}
+                  style={{ opacity: captions[index] }}
+                />
+              </span>
+              <span>{label}</span>
+            </div>
+          ))}
         </div>
       </div>
       <div className={styles.staticSequence}>

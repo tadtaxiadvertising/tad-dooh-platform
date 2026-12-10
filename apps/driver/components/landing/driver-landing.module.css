@@ -802,3 +802,18 @@
 @media (max-width: 580px) {
   .benefitNext .primaryButton { width: 100%; justify-content: center; }
 }
+
+/* Keep the mobile navigation compact and padded without forcing a single row
+   at narrow zoom widths. All three header targets retain at least 44px height. */
+@media (max-width: 580px) {
+  .headerInner { padding-block: 8px; gap: 4px 8px; }
+  .brand { min-height: 44px; }
+  .nav { gap: 4px; }
+  .mobileMenu summary { padding-inline: 6px; }
+  .login { padding-inline: 10px; gap: 6px; }
+}
+@media (max-width: 370px) {
+  .headerInner { width: calc(100% - 24px); }
+  .brand img { width: 104px; height: auto; }
+  .nav { gap: 2px; }
+}

@@ -311,14 +311,15 @@
 .landing :global(.landing-creative strong), .landing :global(.landing-creative > span) { color: #191914; }
 .landing :global(.landing-preview label) { color: #393c35; font-size: 14px; font-weight: 730; }
 .landing :global(.landing-preview label span) { color: #171717; }
-.landing :global(.landing-preview select) { background: #fffef9; color: #1a1a16; border: 1px solid #bdb9a8; border-radius: 11px; font-size: 14px; min-height: 48px; }
+.landing :global(.landing-preview select) { background: #ffffff; color: #171717; border: 1px solid #737373; border-radius: 11px; font-size: 14px; min-height: 48px; }
 .landing :global(.landing-preview input[type=range]) { accent-color: #171717; min-height: 44px; }
 .landing :global(.landing-range-labels) { color: #666456; font-size: 12px; }
-.landing :global(.landing-production-option) { background: #ffefae; border-color: #d4b42f; border-radius: 14px; min-height: 58px; }
+.landing :global(.landing-production-option) { background: #f5f5f5; border-color: #737373; border-radius: 14px; min-height: 58px; }
+.landing :global(.landing-production-option:has(input:checked)) { background: #ffd400; border-color: #171717; box-shadow: inset 0 0 0 1px #171717; }
 .landing :global(.landing-production-option input[type=checkbox]) { accent-color: #171717; }
 .landing :global(.landing-production-option span) { color: #171717; }
-.landing :global(.landing-preview-summary) { color: #555347; border-color: #d3cebc; font-size: 13px; }
-.landing :global(.landing-preview-summary strong) { color: #222117; font-weight: 800; }
+.landing :global(.landing-preview-summary) { color: #525252; border-color: #d6d6d6; font-size: 13px; }
+.landing :global(.landing-preview-summary strong) { color: #171717; font-weight: 800; }
 @container (max-width: 220px) {
   .landing :global(.landing-preview-summary) { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .landing :global(.landing-preview-summary strong) { text-align: left; }
@@ -326,11 +327,11 @@
   .landing :global(.landing-production-option) { flex-direction: column; align-items: flex-start; padding: 8px; gap: 8px; }
   .landing :global(.landing-production-option span) { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 }
-.landing :global(.landing-total-label) { color: #555247; }
+.landing :global(.landing-total-label) { color: #525252; }
 .landing :global(.landing-large-number) { color: #171717; font-size: min(clamp(36px, 4vw, 54px), 18cqi); }
-.landing :global(.landing-estimate-detail) { color: #554c28; background: #fff3c1; border-color: #e6d079; border-radius: 13px; font-size: 13px; }
-.landing :global(.landing-disclaimer) { color: #555247; border-color: #d0cbb6; }
-.landing :global(.landing-rate-summary) { border: 1px solid #d5c98e; border-radius: 15px; background: #faf2d7; color: #51452b; padding: 20px; margin-top: 22px; }
+.landing :global(.landing-estimate-detail) { color: #525252; background: #f5f5f5; border-color: #d6d6d6; border-radius: 13px; font-size: 13px; }
+.landing :global(.landing-disclaimer) { color: #525252; border-color: #d6d6d6; }
+.landing :global(.landing-rate-summary) { border: 1px solid #d6d6d6; border-radius: 15px; background: #f5f5f5; color: #525252; padding: 20px; margin-top: 22px; }
 .landing :global(.landing-rate-summary strong) { display: block; font-size: 13px; margin-bottom: 7px; }
 .landing :global(.landing-rate-summary p) { font-size: 13px; line-height: 1.7; }
 .landing :global(.landing-warning-details), .landing :global(.landing-warning-details summary) { color: #171717; }
@@ -815,7 +816,7 @@
 
 /* Keep the referral announcement mounted for assistive technology. */
 .landing :global(.landing-referral-status) { margin: 0; color: #4b4b45; font-size: 13px; line-height: 1.5; }
-.landing :global(.landing-referral-status:not(:empty)) { margin-top: 16px; padding: 12px 14px; border: 1px solid #c9b765; border-radius: 8px; background: #fff7d6; }
+.landing :global(.landing-referral-status:not(:empty)) { margin-top: 16px; padding: 12px 14px; border: 1px solid #737373; border-radius: 8px; background: #f5f5f5; }
 
 /* Product first: source order is also the mobile reading and keyboard order.
    The desktop grid keeps the introduction and scene side by side, followed

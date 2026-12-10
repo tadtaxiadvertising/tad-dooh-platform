@@ -244,9 +244,10 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
   const taxiScale = useTransform(() =>
     interpolateScrollProgress(scrollYProgress.get(), [0, 0.36], [1, 1.045]),
   );
-  const tabletOpacity = useTransform(() =>
-    sceneBlend(scrollYProgress.get(), ...TAXI_TO_TABLET) -
-    sceneBlend(scrollYProgress.get(), ...TABLET_TO_REPORT),
+  const tabletOpacity = useTransform(
+    () =>
+      sceneBlend(scrollYProgress.get(), ...TAXI_TO_TABLET) -
+      sceneBlend(scrollYProgress.get(), ...TABLET_TO_REPORT),
   );
   const tabletScale = useTransform(() =>
     interpolateScrollProgress(

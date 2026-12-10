@@ -250,3 +250,9 @@
 .reportScene .reportCard {
   box-shadow: 0 20px 42px #17171724, 0 2px 6px #17171712;
 }
+
+/* Give the product more room on narrow phones without changing the image
+   ratio, card order, text size, touch targets or no-JS/reduced-motion content. */
+@media (max-width: 480px) {
+  .section .staticSequence .staticCard { padding-inline: 16px; }
+}

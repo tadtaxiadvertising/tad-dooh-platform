@@ -1,7 +1,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { computeCls, medianFinite, runtimeIdentity, measurementPortal, resolveBuildDirectory,
-  assertPortalLinks, assertBaselinePortal, workingTreeObservation } = require('./landing-v3-measure.cjs');
+  assertPortalLinks, assertBaselinePortal, workingTreeObservation, installLabObservers } = require('./landing-v3-measure.cjs');
+const vm = require('node:vm');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -132,4 +133,42 @@ test('working tree observation preserves status and paths without reading conten
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('lab attribution keeps latest LCP and bounded local resource paths without query strings or text', () => {
+  const callbacks = new Map();
+  class Observer {
+    static supportedEntryTypes = ['largest-contentful-paint', 'layout-shift'];
+    constructor(callback) { this.callback = callback; }
+    observe({ type, buffered }) { assert.equal(buffered, true); callbacks.set(type, this.callback); }
+  }
+  const sandbox = { window: {}, URL, location: new URL('http://127.0.0.1:3003/'), PerformanceObserver: Observer };
+  vm.runInNewContext('(' + installLabObservers.toString() + ')()', sandbox);
+  const lab = sandbox.window.__landingLab;
+  const emit = (type, entries) => callbacks.get(type)({ getEntries: () => entries });
+  emit('largest-contentful-paint', [
+    { startTime: 1000, size: 100, element: { tagName: 'H1', textContent: 'private-fixture-text' }, url: '', loadTime: 0, renderTime: 1000 },
+    { startTime: 2200, size: 200, element: { tagName: 'IMG' }, url: 'http://127.0.0.1:3003/cabin.webp?fixture=private-query', loadTime: 2000, renderTime: 2200 },
+  ]);
+  emit('layout-shift', [{ value: 0.01, startTime: 2300, hadRecentInput: false }]);
+  assert.deepEqual(Array.from(lab.lcp), [1000, 2200]);
+  assert.equal(lab.lcpCandidate.tag, 'IMG');
+  assert.equal(lab.lcpCandidate.path, '/cabin.webp');
+  assert.equal(lab.lcpCandidate.renderMs, 2200);
+  assert.equal(lab.shifts.length, 1);
+  const resources = Array.from({ length: 7 }, (_, i) => ({
+    name: 'http://127.0.0.1:3003/a' + i + '.webp?fixture=private-query',
+    initiatorType: 'img', transferSize: 100 + i, encodedBodySize: 80, startTime: i, responseEnd: i + 1,
+  }));
+  resources.push({ name: 'https://remote.invalid/hidden-path', initiatorType: 'img', transferSize: 999,
+    encodedBodySize: 800, startTime: 0, responseEnd: 1 });
+  const evidence = lab.resourceEvidence(resources);
+  assert.equal(evidence.byInitiatorType[0].count, 8);
+  assert.equal(evidence.byInitiatorType[0].transferredBytes, 1720);
+  assert.equal(evidence.largestLocalResources.length, 5);
+  assert.equal(evidence.largestLocalResources[0].path, '/a6.webp');
+  assert.doesNotMatch(JSON.stringify({ candidate: lab.lcpCandidate, evidence }), /private-query|private-fixture-text|remote\.invalid|hidden-path/);
+  emit('largest-contentful-paint', [{ startTime: 2400, size: 300, url: 'https://remote.invalid/hidden-path' }]);
+  assert.equal(lab.lcpCandidate.path, null);
+  assert.equal(lab.lcpCandidate.tag, null);
 });

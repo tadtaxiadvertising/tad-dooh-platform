@@ -1359,11 +1359,25 @@ async function main() {
       assert.ok(await terms.evaluate(el => parseFloat(getComputedStyle(el).fontSize) >= 13));
       assert.ok(await terms.evaluate(el => !!(el.compareDocumentPosition(document.querySelector('#campaign-next')) & Node.DOCUMENT_POSITION_FOLLOWING)),
         'Commercial boundaries remain visible before the result CTA');
+      const productionPalette = async () => production.evaluate(input => {
+        const style = getComputedStyle(input.closest('label'));
+        return { background: style.backgroundColor, border: style.borderTopColor,
+          shadow: style.boxShadow };
+      });
+      assert.equal((await productionPalette()).background, 'rgb(245, 245, 245)');
+      assert.equal((await productionPalette()).border, 'rgb(115, 115, 115)');
       assert.equal(amount(await panel.locator('#budget-total').innerText()), 15000);
       await production.check();
       assert.equal(amount(await panel.locator('#budget-total').innerText()), 17500);
+      const selectedPalette = await productionPalette();
+      assert.equal(selectedPalette.background, 'rgb(255, 212, 0)');
+      assert.equal(selectedPalette.border, 'rgb(23, 23, 23)');
+      assert.notEqual(selectedPalette.shadow, 'none');
       await production.uncheck();
+      assert.equal((await productionPalette()).background, 'rgb(245, 245, 245)');
       assert.equal(amount(await panel.locator('#budget-total').innerText()), 15000);
+      assert.equal(await conditions.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(245, 245, 245)');
+      assert.equal(await terms.evaluate(el => getComputedStyle(el).color), 'rgb(82, 82, 82)');
       await pressRange(screens, 'End', 15);
       assert.equal(amount(await panel.locator('#budget-total').innerText()), 75000);
       await pressRange(months, 'Home', 1);

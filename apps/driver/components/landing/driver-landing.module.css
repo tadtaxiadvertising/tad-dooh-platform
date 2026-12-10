@@ -813,7 +813,8 @@
   .login { padding-inline: 10px; gap: 6px; }
 }
 @media (max-width: 370px) {
-  .headerInner { width: calc(100% - 24px); }
-  .brand img { width: 104px; height: auto; }
+  .headerInner { width: calc(100% - 24px); column-gap: 4px; }
+  .brand img { width: 100px; height: auto; }
   .nav { gap: 2px; }
+  .login { padding-inline: 8px; }
 }

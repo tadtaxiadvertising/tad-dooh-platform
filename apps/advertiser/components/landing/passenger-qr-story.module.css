@@ -320,7 +320,9 @@
   to { transform: scale(1); }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .scanCorner[data-qr-scan-state="complete"] svg,
+  .scanCorner[data-qr-scan-state="complete"] svg {
+    animation: qrScanConfirmed 180ms ease-out both;
+  }
   .visual[data-scanned="true"] .offerIcon svg {
     animation: qrScanConfirmed 180ms ease-out both;
   }

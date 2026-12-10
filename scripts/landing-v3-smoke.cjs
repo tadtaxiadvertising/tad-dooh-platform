@@ -224,10 +224,11 @@ async function assertCabinPhoto(page, scenario) {
 }
 
 async function assertExteriorPhoto(scope, label, mobile) {
-  const picture = scope.locator('picture:has(img[src="/tad-taxi-exterior-desktop-v1.webp"])');
+  const picture = scope.locator('picture[data-exterior-photo]');
   assert.equal(await picture.count(), 1, label + ': one exterior photo per scene');
-  // Scroll the scene rather than the initially hidden photo to trigger lazy loading.
+  // Scroll the scene to activate the proximity observer, then await the selected rendition.
   await scope.scrollIntoViewIfNeeded();
+  await picture.locator('img[src]').waitFor({ state: 'attached' });
   await picture.locator('img').evaluate(img => img.decode());
   await picture.locator('img').waitFor({ state: 'visible' });
   const info = await picture.evaluate(element => {
@@ -822,6 +823,33 @@ async function main() {
 
     await check('Public advertiser cookie settings stay in flow and remain keyboard accessible', async () => {
       await assertInlineCookieSettings(page, 'Advertiser');
+    });
+
+    await check('Exterior photo does not compete with a fresh mobile hero', async () => {
+      const fresh = await browser.newContext({ viewport: { width: 390, height: 844 },
+        reducedMotion: 'reduce', serviceWorkers: 'block' });
+      const freshEvidence = evidenceCollector();
+      await guardContext(fresh, base, freshEvidence);
+      const freshPage = await fresh.newPage();
+      recordErrors(freshPage, freshEvidence);
+      const requests = [];
+      freshPage.on('request', request => {
+        const pathname = new URL(request.url()).pathname;
+        if (/^\/tad-taxi-exterior-(mobile|desktop)-v1\.webp$/.test(pathname)) requests.push(pathname);
+      });
+      try {
+        const response = await freshPage.goto(base.href, { waitUntil: 'networkidle', timeout: 60_000 });
+        assert.equal(response.status(), 200);
+        await assertCabinPhoto(freshPage, 'Fresh mobile hero');
+        assert.equal(await freshPage.locator('picture[data-exterior-photo] img[src]').count(), 0,
+          'Below-fold exterior must not receive a source at initial navigation.');
+        assert.deepEqual(requests, [], 'No exterior transfer before approaching the story.');
+        await assertExteriorPhoto(freshPage.locator('#motion-story [data-static-art="0"]'),
+          'Exterior after approaching chapter', true);
+        assert.ok(requests.includes('/tad-taxi-exterior-mobile-v1.webp'));
+        assert.ok(!requests.includes('/tad-taxi-exterior-desktop-v1.webp'));
+        await assertNoSideEffects(fresh, freshEvidence);
+      } finally { await fresh.close(); }
     });
 
     await check('Exterior photography is public and adapts in static narrative', async () => {
@@ -1603,7 +1631,8 @@ async function main() {
           const opacity = await motionOpacityAt(fraction, dominant);
           assert.ok(opacity >= 0.7, dominant + ' should be the visible stage at progress ' + fraction + ': ' + opacity);
           if (dominant === 'taxi') {
-            const exterior = normalPage.locator('[data-tad-stage="taxi"] picture');
+            const exterior = normalPage.locator('[data-tad-stage="taxi"] picture[data-exterior-photo]');
+            await exterior.locator('img[src]').waitFor({ state: 'attached' });
             await exterior.locator('img').evaluate(img => img.decode());
             await exterior.locator('img').waitFor({ state: 'visible' });
             assert.equal(await exterior.getAttribute('data-exterior-ready'), 'true');
@@ -1679,6 +1708,8 @@ async function main() {
           const chapters = staticPage.locator('#motion-story article');
           const exterior = chapters.locator('[data-static-art="0"] picture');
           assert.equal(await exterior.getAttribute('data-exterior-ready'), null);
+          assert.equal(await exterior.locator('img[src], source[srcset]').count(), 0,
+            'No-JS retains editorial art without fetching the hidden exterior photo.');
           assert.equal(await exterior.evaluate(el => getComputedStyle(el).visibility), 'hidden');
           const qrPlate = staticPage.locator('#interaccion-qr [data-qr-photo-plate]');
           assert.equal(await qrPlate.locator('img[src="/qr-passenger-journey.svg"]').count(), 1);

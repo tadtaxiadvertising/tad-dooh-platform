@@ -64,7 +64,18 @@ function interpolateScrollProgress(
   return values[values.length - 1];
 }
 
-/** Artwork opacity crossovers: taxi → tablet ≈ .326, tablet → report ≈ .735. */
+/** Complementary smoothstep blends avoid both scenes fading out independently.
+ * The transition centers retain the existing chapter crossover points.
+ */
+function sceneBlend(progress: number, start: number, end: number): number {
+  const t = interpolateScrollProgress(progress, [start, end], [0, 1]);
+  return t * t * (3 - 2 * t);
+}
+
+const TAXI_TO_TABLET = [0.246, 0.406] as const;
+const TABLET_TO_REPORT = [0.66, 0.81] as const;
+
+/** Artwork opacity crossovers: taxi → tablet = .326, tablet → report = .735. */
 function activeCaptionIndex(progress: number): number {
   return progress < 0.326 ? 0 : progress < 0.735 ? 1 : 2;
 }
@@ -225,11 +236,7 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
     offset: ["start start", "end end"],
   });
   const taxiOpacity = useTransform(() =>
-    interpolateScrollProgress(
-      scrollYProgress.get(),
-      [0, 0.24, 0.39],
-      [1, 1, 0],
-    ),
+    1 - sceneBlend(scrollYProgress.get(), ...TAXI_TO_TABLET),
   );
   const taxiX = useTransform(() =>
     interpolateScrollProgress(scrollYProgress.get(), [0, 0.34], [0, 8]),
@@ -238,11 +245,8 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
     interpolateScrollProgress(scrollYProgress.get(), [0, 0.36], [1, 1.045]),
   );
   const tabletOpacity = useTransform(() =>
-    interpolateScrollProgress(
-      scrollYProgress.get(),
-      [0.27, 0.4, 0.66, 0.77],
-      [0, 1, 1, 0],
-    ),
+    sceneBlend(scrollYProgress.get(), ...TAXI_TO_TABLET) -
+    sceneBlend(scrollYProgress.get(), ...TABLET_TO_REPORT),
   );
   const tabletScale = useTransform(() =>
     interpolateScrollProgress(
@@ -252,7 +256,7 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
     ),
   );
   const reportOpacity = useTransform(() =>
-    interpolateScrollProgress(scrollYProgress.get(), [0.69, 0.83], [0, 1]),
+    sceneBlend(scrollYProgress.get(), ...TABLET_TO_REPORT),
   );
   const reportY = useTransform(() =>
     interpolateScrollProgress(scrollYProgress.get(), [0.67, 0.89], [44, 0]),

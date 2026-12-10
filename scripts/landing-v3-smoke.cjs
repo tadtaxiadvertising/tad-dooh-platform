@@ -1137,6 +1137,8 @@ async function main() {
       assert.equal(await scanState.getAttribute('data-qr-scan-state'), 'complete');
       assert.equal(await scanState.locator('svg').evaluate(el => getComputedStyle(el).animationName),
         'none', 'Reduced-motion QR confirmation must be immediate');
+      assert.equal(await destination.locator('svg').evaluate(el => getComputedStyle(el).animationName),
+        'none', 'Reduced-motion destination confirmation must be immediate');
       assert.match(await story.locator('[aria-live="polite"]').innerText(), /Escaneo simulado/);
       const reset = story.getByRole('button', { name: 'Reiniciar demostración', exact: true });
       assert.equal(await reset.evaluate(el => document.activeElement === el), true);
@@ -1607,6 +1609,27 @@ async function main() {
         await rejectCookies(normalPage);
         await assertAmountFeedback(normalPage, { outputSelector: '#budget-total',
           inputSelector: '#campaign-screens', nextValue: 4, nextAmount: 20000 });
+
+        // The QR confirmation carries the same short feedback to the destination.
+        const qrStory = normalPage.locator('#interaccion-qr');
+        const qrDestinationIcon = qrStory.locator('#qr-demo-destination svg');
+        const qrScanIcon = qrStory.locator('[data-qr-scan-state] svg');
+        const qrScan = qrStory.getByRole('button', { name: 'Simular escaneo del QR', exact: true });
+        assert.equal(await qrDestinationIcon.evaluate(el => getComputedStyle(el).animationName), 'none');
+        await qrScan.focus();
+        await qrScan.press('Enter');
+        const feedback = await Promise.all([qrScanIcon, qrDestinationIcon].map(icon =>
+          icon.evaluate(el => {
+            const style = getComputedStyle(el);
+            return { name: style.animationName, duration: style.animationDuration };
+          })));
+        assert.notEqual(feedback[0].name, 'none');
+        assert.equal(feedback[1].name, feedback[0].name, 'QR feedback connects scan and destination');
+        assert.deepEqual(feedback.map(item => item.duration), ['0.18s', '0.18s']);
+        const qrReset = qrStory.getByRole('button', { name: 'Reiniciar demostración', exact: true });
+        assert.equal(await qrReset.evaluate(el => el === document.activeElement), true);
+        await qrReset.press('Enter');
+        assert.equal(await qrDestinationIcon.evaluate(el => getComputedStyle(el).animationName), 'none');
 
         // Real scroll in both directions, not just source-level assertions.
         const motionStory = normalPage.locator('#motion-story');

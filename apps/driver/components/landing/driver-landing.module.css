@@ -803,6 +803,25 @@
   .benefitNext .primaryButton { width: 100%; justify-content: center; }
 }
 
+/* Connect the numbered benefit chapters without adding interactive elements.
+   Opaque card surfaces keep the route accent behind the content. */
+.benefitCard {
+  background: linear-gradient(145deg, #202020, #141414 86%);
+}
+.benefitCard:hover, .benefitCard:focus-within {
+  transform: none;
+}
+@media (min-width: 801px) {
+  .benefitGrid {
+    background: linear-gradient(#ffd400, #ffd400) center 59px / 70% 2px no-repeat;
+  }
+}
+@media (max-width: 580px) {
+  .benefitGrid {
+    background: linear-gradient(#ffd400, #ffd400) 50px center / 2px calc(100% - 100px) no-repeat;
+  }
+}
+
 /* Keep the mobile navigation compact and padded without forcing a single row
    at narrow zoom widths. All three header targets retain at least 44px height. */
 @media (max-width: 580px) {

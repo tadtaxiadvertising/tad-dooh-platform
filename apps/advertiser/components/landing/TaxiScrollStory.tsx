@@ -238,31 +238,33 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
   const taxiOpacity = useTransform(() => {
     return 1 - sceneBlend(scrollYProgress.get(), ...TAXI_TO_TABLET);
   });
-  const taxiX = useTransform(() =>
-    interpolateScrollProgress(scrollYProgress.get(), [0, 0.34], [0, 8]),
-  );
-  const taxiScale = useTransform(() =>
-    interpolateScrollProgress(scrollYProgress.get(), [0, 0.36], [1, 1.045]),
-  );
+  // Ease camera travel without changing the approved product framing.
+  const taxiX = useTransform(() => {
+    return 8 * sceneBlend(scrollYProgress.get(), 0, 0.34);
+  });
+  const taxiScale = useTransform(() => {
+    return 1 + 0.045 * sceneBlend(scrollYProgress.get(), 0, 0.36);
+  });
   const tabletOpacity = useTransform(() => {
     return (
       sceneBlend(scrollYProgress.get(), ...TAXI_TO_TABLET) -
       sceneBlend(scrollYProgress.get(), ...TABLET_TO_REPORT)
     );
   });
-  const tabletScale = useTransform(() =>
-    interpolateScrollProgress(
-      scrollYProgress.get(),
-      [0.26, 0.44, 0.66],
-      [0.97, 1, 1.02],
-    ),
-  );
+  const tabletScale = useTransform(() => {
+    const progress = scrollYProgress.get();
+    return (
+      0.97 +
+      0.03 * sceneBlend(progress, 0.26, 0.44) +
+      0.02 * sceneBlend(progress, 0.44, 0.66)
+    );
+  });
   const reportOpacity = useTransform(() =>
     sceneBlend(scrollYProgress.get(), ...TABLET_TO_REPORT),
   );
-  const reportY = useTransform(() =>
-    interpolateScrollProgress(scrollYProgress.get(), [0.67, 0.89], [44, 0]),
-  );
+  const reportY = useTransform(() => {
+    return 24 * (1 - sceneBlend(scrollYProgress.get(), ...TABLET_TO_REPORT));
+  });
   // Crossfade the artwork, not overlapping text. Switch at the point where
   // the incoming scene becomes dominant (rounded from the opacity curves).
   const firstCaption = useTransform(() =>

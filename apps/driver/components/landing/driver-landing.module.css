@@ -380,15 +380,18 @@
 .processSection .steps p { color: #b9bec3; font-size: 14px; }
 .requirementsCard { border-radius: 25px; background: #15171b; }
 .conditionsCard {
-  color: #211d10;
+  color: #171717;
   border: 1px solid #ffd400;
   border-radius: 25px;
-  background: linear-gradient(135deg, #ffed9d, #ffd400 80%);
+  background: #ffd400;
 }
-.conditionsCard .smallLabel, .conditionsCard .textLink { color: #4c3f0a; }
+.conditionsCard .smallLabel, .conditionsCard .textLink { color: #171717; }
+.conditionsCard .textLink { text-decoration: underline; text-underline-offset: 3px; }
+.conditionsCard .textLink:hover { color: #171717; text-decoration-thickness: 2px; }
+.landing .conditionsCard .textLink:focus-visible { outline: 3px solid #171717; outline-offset: 4px; }
 .conditionsCard h3 { font-size: clamp(24px, 2.4vw, 33px); }
-.conditionsCard > p, .conditionsList li { color: #3b3317; font-size: 13px; }
-.conditionsList svg { color: #554208; }
+.conditionsCard > p, .conditionsList li { color: #171717; font-size: 13px; }
+.conditionsList svg { color: #171717; flex-shrink: 0; }
 .faqSection { padding-block: 35px 104px; }
 .faqItem summary { font-size: 15px; }
 .closingCard {

@@ -527,6 +527,35 @@ async function main() {
       await participation.focus();
       await participation.press('Enter');
       assert.equal(new URL(page.url()).hash, '#como-participar');
+      const conditions = page.locator('#condiciones aside[aria-labelledby="conditions-title"]');
+      const legal = conditions.getByRole('link', { name: 'Consultar aviso legal', exact: true });
+      assert.equal(await legal.getAttribute('href'), '/aviso-legal');
+      const original = page.viewportSize();
+      try {
+        for (const width of [320, 390, 768, 1440]) {
+          await page.setViewportSize({ width, height: 844 });
+          await legal.focus();
+          const palette = await legal.evaluate(element => {
+            const style = getComputedStyle(element);
+            const card = element.closest('aside');
+            const bounds = element.getBoundingClientRect();
+            return { background: getComputedStyle(card).backgroundColor,
+              color: style.color, focus: style.outlineColor,
+              focusWidth: parseFloat(style.outlineWidth),
+              focusStyle: style.outlineStyle, focused: element.matches(':focus-visible'),
+              underline: style.textDecorationLine,
+              fits: bounds.left >= 0 && bounds.right <= innerWidth + 1 };
+          });
+          assert.equal(palette.background, 'rgb(255, 212, 0)');
+          assert.equal(palette.color, 'rgb(23, 23, 23)');
+          assert.equal(palette.focus, 'rgb(23, 23, 23)');
+          assert.ok(palette.focused && palette.focusWidth >= 3 && palette.focusStyle === 'solid');
+          assert.ok(palette.underline.includes('underline') && palette.fits);
+          assert.ok((await legal.boundingBox()).height >= 44);
+        }
+      } finally {
+        if (original) await page.setViewportSize(original);
+      }
       const summary = page.locator('#preguntas summary').first();
       await summary.focus();
       assert.equal(await summary.evaluate(element => element === document.activeElement), true);

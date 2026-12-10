@@ -472,6 +472,17 @@ async function main() {
       assert.equal(await referrals.getAttribute('max'), '100');
       const read = async locator => monetaryAmount(await locator.innerText());
       assert.equal(await read(total), 5000); // 8 monthly ads + one sale + one referral.
+      const monthlyExample = lab.locator('p').filter({ hasText: /^Mensual por anuncios:/ });
+      const eventExample = lab.locator('p').filter({ hasText: /^Bonos por eventos:/ });
+      const examplePalette = locator => locator.evaluate(el => {
+        const style = getComputedStyle(el);
+        return { background: style.backgroundColor, border: style.borderLeftColor,
+          borderWidth: style.borderLeftWidth };
+      });
+      assert.deepEqual(await examplePalette(monthlyExample),
+        { background: 'rgb(23, 23, 23)', border: 'rgb(255, 212, 0)', borderWidth: '3px' });
+      assert.deepEqual(await examplePalette(eventExample),
+        { background: 'rgb(23, 23, 23)', border: 'rgb(163, 163, 163)', borderWidth: '3px' });
       // Hand-derived values: keep the oracle independent of the application helper.
       const fixtures = [
         { ads: 0, sales: 0, referrals: 0, monthly: 0, events: 0, total: 0 },

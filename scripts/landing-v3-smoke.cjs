@@ -1677,6 +1677,25 @@ async function main() {
             assert.equal(fits, true, 'Report metric guide must fit inside the cinematic scene');
           }
         }
+        // Check the actual computed blend during both transitions, not just settled scenes.
+        for (const fraction of [0.27, 0.30, 0.326, 0.35, 0.38, 0.69, 0.715, 0.735, 0.76, 0.79, 0.735, 0.326, 0.27]) {
+          await motionOpacityAt(fraction, 'taxi');
+          const opacity = await motionStory.locator('[data-tad-stage]').evaluateAll(
+            elements => elements.map(element => Number.parseFloat(getComputedStyle(element).opacity)));
+          assert.equal(opacity.length, 3);
+          assert.ok(opacity.every(value => Number.isFinite(value) && value >= 0 && value <= 1));
+          assert.ok(Math.abs(opacity.reduce((sum, value) => sum + value, 0) - 1) <= 0.01,
+            'Complementary scene opacity at ' + fraction + ': ' + opacity.join(', '));
+          assert.ok(opacity[fraction < 0.5 ? 2 : 0] <= 0.01,
+            'Only adjacent scenes may blend at ' + fraction);
+          if (fraction === 0.326 || fraction === 0.735) {
+            const pair = fraction < 0.5 ? opacity.slice(0, 2) : opacity.slice(1);
+            assert.ok(pair.every(value => Math.abs(value - 0.5) <= 0.04),
+              'Crossover must remain centered at ' + fraction + ': ' + opacity.join(', '));
+            if (screenshots) await normalPage.screenshot({ path: path.join(screenshots,
+              'advertiser-cinematic-crossover-' + (fraction < 0.5 ? 'taxi-tablet' : 'tablet-report') + '.png') });
+          }
+        }
         // Sample both former text-overlap regions, in both scroll directions.
         for (const [fraction, chapter] of [[0.31, 0], [0.35, 1], [0.70, 1], [0.76, 2], [0.70, 1], [0.35, 1], [0.31, 0]]) {
           await motionOpacityAt(fraction, 'taxi');

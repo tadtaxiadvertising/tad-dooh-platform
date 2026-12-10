@@ -50,12 +50,16 @@ test("all cinematic stage/caption visual transforms derive from the same JS scro
     "reportOpacity", "reportY", "firstCaption", "secondCaption", "thirdCaption",
   ]) {
     assert.ok(
-      story.includes("const " + name + " = useTransform(() =>"),
+      new RegExp("const " + name + " = useTransform\\(\\s*\\(\\) =>").test(story),
       name + " must be sampled with the function-based transform",
     );
   }
-  assert.match(story, /interpolateScrollProgress\(\s*scrollYProgress\.get\(\),\s*\[0\.69,\s*0\.83\],\s*\[0,\s*1\],?\s*\)/);
-  assert.match(story, /interpolateScrollProgress\(\s*scrollYProgress\.get\(\),\s*\[0,\s*0\.24,\s*0\.39\],\s*\[1,\s*1,\s*0\],?\s*\)/);
+  assert.match(story, /const TAXI_TO_TABLET = \[0\.246, 0\.406\] as const/);
+  assert.match(story, /const TABLET_TO_REPORT = \[0\.66, 0\.81\] as const/);
+  assert.match(story, /1 - sceneBlend\(scrollYProgress\.get\(\), \.\.\.TAXI_TO_TABLET\)/);
+  assert.match(story, /sceneBlend\(scrollYProgress\.get\(\), \.\.\.TAXI_TO_TABLET\) -\s*sceneBlend\(scrollYProgress\.get\(\), \.\.\.TABLET_TO_REPORT\)/);
+  assert.match(story, /const reportOpacity = useTransform\(\(\) =>\s*sceneBlend\(scrollYProgress\.get\(\), \.\.\.TABLET_TO_REPORT\)/);
+  assert.match(story, /return t \* t \* \(3 - 2 \* t\)/);
 });
 
 test("cinematic caption transforms select exactly one chapter without overlapping text", () => {

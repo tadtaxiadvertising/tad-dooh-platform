@@ -5,6 +5,7 @@
 // This script never builds, starts a server, installs tools, or calls a remote host.
 // LANDING_MEASURE_BUNDLE_ONLY=true node scripts/landing-v3-measure.cjs
 // LANDING_BASE_URL=http://127.0.0.1:3003 node scripts/landing-v3-measure.cjs
+// LANDING_MEASURE_PORTAL=driver LANDING_BASE_URL=http://127.0.0.1:3004 node scripts/landing-v3-measure.cjs
 // Optional report: LANDING_MEASURE_REPORT=absolute/outside/repo/report.json
 // Optional comparison: LANDING_BASELINE_REPORT=.../earlier-report.json
 const assert = require('node:assert/strict');
@@ -17,12 +18,39 @@ const { localBaseUrl, loadChromium, outsideDirectory, gitSha, guardContext,
   evidenceCollector, recordErrors, assertNoSideEffects } = require('./landing-v3-smoke.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
-const suppliedBuild = process.env.LANDING_BUILD_DIR;
-if (suppliedBuild) {
-  assert.ok(path.isAbsolute(suppliedBuild), 'LANDING_BUILD_DIR must be absolute.');
-  assert.ok(!/^(\\\\|\/\/)/.test(suppliedBuild), 'LANDING_BUILD_DIR must use a local disk, not a network share.');
+function measurementPortal(value = 'advertiser') {
+  assert.ok(['advertiser', 'driver'].includes(value), 'LANDING_MEASURE_PORTAL must be advertiser or driver.');
+  return value;
 }
-const BUILD = suppliedBuild ? path.resolve(suppliedBuild) : path.join(ROOT, 'apps', 'advertiser', '.next');
+
+function resolveBuildDirectory(root, portal, suppliedBuild) {
+  measurementPortal(portal);
+  if (suppliedBuild) {
+    assert.ok(path.isAbsolute(suppliedBuild), 'LANDING_BUILD_DIR must be absolute.');
+    assert.ok(!/^(\\\\|\/\/)/.test(suppliedBuild), 'LANDING_BUILD_DIR must use a local disk, not a network share.');
+  }
+  const selected = suppliedBuild ? path.resolve(suppliedBuild) : path.join(root, 'apps', portal, '.next');
+  const other = portal === 'driver' ? 'advertiser' : 'driver';
+  assert.notEqual(selected, path.join(root, 'apps', other, '.next'), 'Build directory belongs to the other portal.');
+  return selected;
+}
+
+function assertPortalLinks(portal, links) {
+  measurementPortal(portal);
+  const other = portal === 'driver' ? 'advertiser' : 'driver';
+  assert.ok(links.includes('/' + portal + '/login') && !links.includes('/' + other + '/login'),
+    'Running root does not match the selected portal.');
+}
+
+function assertBaselinePortal(portal, baseline) {
+  // Legacy reports from the default advertiser build predate the portal field.
+  const directory = baseline.bundle?.buildDirectory?.replaceAll('\\', '/');
+  const recorded = baseline.portal ?? (directory?.endsWith('/apps/advertiser/.next') ? 'advertiser' : null);
+  assert.equal(recorded, portal, 'Baseline must identify the same portal.');
+}
+
+const PORTAL = measurementPortal(process.env.LANDING_MEASURE_PORTAL);
+const BUILD = resolveBuildDirectory(ROOT, PORTAL, process.env.LANDING_BUILD_DIR);
 
 function readJson(filename) {
   assert.ok(fs.existsSync(filename), `Missing build artifact: ${path.relative(ROOT, filename)}`);
@@ -59,6 +87,13 @@ function runtimeIdentity({ rootHtmlSha256, responseBody, routeExclusiveJs, scrip
     observedHtmlSha256, missingManifestScripts };
 }
 
+function workingTreeObservation(root) {
+  const status = execFileSync('git', ['-C', root, '-c', 'core.quotePath=true',
+    'status', '--porcelain=v1', '--untracked-files=all'], { encoding: 'utf8' })
+    .split('\n').filter(Boolean);
+  return { dirtyWorkingTree: status.length > 0, workingTreeStatus: status };
+}
+
 function bundleMeasurement() {
   const buildManifest = readJson(path.join(BUILD, 'build-manifest.json'));
   const appManifestPath = path.join(BUILD, 'app-build-manifest.json');
@@ -69,9 +104,10 @@ function bundleMeasurement() {
   const router = appRoot ? 'App Router' : 'Pages Router';
   const prerender = appRoot ? readJson(path.join(BUILD, 'prerender-manifest.json')) : null;
   const staticRoot = prerender?.routes?.['/']?.initialRevalidateSeconds === false;
-  const rootHtmlSha256 = staticRoot
-    ? sha256(fs.readFileSync(path.join(BUILD, 'server', 'app', 'index.html')))
-    : null;
+  const pagesHtml = path.join(BUILD, 'server', 'pages', 'index.html');
+  const staticHtml = appRoot ? (staticRoot ? path.join(BUILD, 'server', 'app', 'index.html') : null)
+    : (fs.existsSync(pagesHtml) ? pagesHtml : null);
+  const rootHtmlSha256 = staticHtml ? sha256(fs.readFileSync(staticHtml)) : null;
   const shellFiles = appRoot ? appManifest.pages['/layout'] || [] : buildManifest.pages['/_app'] || [];
   const rootFiles = appRoot || pagesRoot;
   const allInitial = [...new Set([...shellFiles, ...rootFiles,
@@ -89,8 +125,7 @@ function bundleMeasurement() {
     sourceObservation: {
       utc: new Date().toISOString(), root: sourceRoot,
       sha: execFileSync('git', ['-C', sourceRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-      dirtyWorkingTree: execFileSync('git', ['-C', sourceRoot, 'status', '--porcelain'],
-        { encoding: 'utf8' }).trim().length > 0,
+      ...workingTreeObservation(sourceRoot),
       limitation: 'Working tree observed when measuring. A dirty tree is not a reproducible clean release revision.',
     },
     buildId: fs.readFileSync(path.join(BUILD, 'BUILD_ID'), 'utf8').trim(),
@@ -113,6 +148,7 @@ function compareBaseline(current) {
     targetAdditionalGzipBytes: 60 * 1024 };
   assert.ok(path.isAbsolute(filename), 'LANDING_BASELINE_REPORT must be absolute.');
   const baseline = readJson(filename);
+  assertBaselinePortal(PORTAL, baseline);
   assert.ok(Number.isFinite(baseline.bundle?.initialJs?.gzipBytes), 'Baseline needs a matching bundle report.');
   const delta = current.initialJs.gzipBytes - baseline.bundle.initialJs.gzipBytes;
   return { status: delta <= 60 * 1024 ? 'WITHIN TARGET' : 'EXCEEDS TARGET',
@@ -146,6 +182,57 @@ function medianFinite(values) {
   return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
+// Runs inside the isolated browser. Record timing attribution, never text,
+// query strings, headers or remote URLs.
+function installLabObservers() {
+  const localPath = value => {
+    if (!value) return null;
+    try {
+      const url = new URL(value, location.href);
+      return url.origin === location.origin && ['http:', 'https:'].includes(url.protocol)
+        ? url.pathname : null;
+    } catch { return null; }
+  };
+  const lab = window.__landingLab = {
+    lcp: [], shifts: [], supported: PerformanceObserver.supportedEntryTypes, lcpCandidate: null,
+    resourceEvidence(resources) {
+      const byType = new Map();
+      for (const entry of resources) {
+        const type = entry.initiatorType;
+        const group = byType.get(type) || { type, count: 0, transferredBytes: 0 };
+        group.count += 1;
+        group.transferredBytes += entry.transferSize;
+        byType.set(type, group);
+      }
+      return {
+        byInitiatorType: [...byType.values()].sort((a, b) => b.transferredBytes - a.transferredBytes),
+        largestLocalResources: resources.map(entry => ({
+          path: localPath(entry.name), type: entry.initiatorType,
+          transferredBytes: entry.transferSize, encodedBytes: entry.encodedBodySize,
+          startMs: entry.startTime, endMs: entry.responseEnd,
+        })).filter(entry => entry.path !== null)
+          .sort((a, b) => b.transferredBytes - a.transferredBytes).slice(0, 5),
+      };
+    },
+  };
+  for (const type of ['largest-contentful-paint', 'layout-shift']) {
+    if (!PerformanceObserver.supportedEntryTypes.includes(type)) continue;
+    const observer = new PerformanceObserver(list => {
+      for (const entry of list.getEntries()) {
+        if (type === 'largest-contentful-paint') {
+          lab.lcp.push(entry.startTime);
+          lab.lcpCandidate = {
+            tag: entry.element?.tagName ?? null, path: localPath(entry.url),
+            size: entry.size, loadMs: entry.loadTime, renderMs: entry.renderTime,
+          };
+        } else lab.shifts.push({ value: entry.value, startTime: entry.startTime,
+          hadRecentInput: entry.hadRecentInput });
+      }
+    });
+    observer.observe({ type, buffered: true });
+  }
+}
+
 async function browserSamples(base, bundle) {
   const count = Number(process.env.LANDING_MEASURE_SAMPLES || 3);
   assert.ok(Number.isInteger(count) && count >= 1 && count <= 5, 'Sample count must be 1..5.');
@@ -160,20 +247,7 @@ async function browserSamples(base, bundle) {
         reducedMotion: 'reduce', serviceWorkers: 'block' });
       const evidence = evidenceCollector();
       await guardContext(context, base, evidence);
-      await context.addInitScript(() => {
-        window.__landingLab = { lcp: [], shifts: [], supported: PerformanceObserver.supportedEntryTypes };
-        for (const type of ['largest-contentful-paint', 'layout-shift']) {
-          if (!PerformanceObserver.supportedEntryTypes.includes(type)) continue;
-          const observer = new PerformanceObserver(list => {
-            for (const entry of list.getEntries()) {
-              if (type === 'largest-contentful-paint') window.__landingLab.lcp.push(entry.startTime);
-              else window.__landingLab.shifts.push({ value: entry.value, startTime: entry.startTime,
-                hadRecentInput: entry.hadRecentInput });
-            }
-          });
-          observer.observe({ type, buffered: true });
-        }
-      });
+      await context.addInitScript(installLabObservers);
       const page = await context.newPage();
       recordErrors(page, evidence);
       const session = await context.newCDPSession(page);
@@ -185,6 +259,8 @@ async function browserSamples(base, bundle) {
       assert.equal(response.status(), 200);
       assert.equal(new URL(page.url()).pathname, '/');
       await page.getByRole('heading', { level: 1 }).waitFor({ state: 'visible' });
+      assertPortalLinks(PORTAL, await page.locator('header a[href]').evaluateAll(elements =>
+        elements.map(element => element.getAttribute('href'))));
       const scriptPaths = await page.locator('script[src]').evaluateAll(elements =>
         elements.map(element => new URL(element.src).pathname));
       // Two rendered frames flush entries already delivered by the browser; no arbitrary sleep.
@@ -196,6 +272,8 @@ async function browserSamples(base, bundle) {
         const resources = performance.getEntriesByType('resource');
         return {
           lcpMs: lab.lcp.length ? lab.lcp.at(-1) : null,
+          lcpCandidate: lab.lcpCandidate,
+          resourceEvidence: lab.resourceEvidence(resources),
           layoutShifts: lab.supported.includes('layout-shift') ? lab.shifts : null,
           fcpMs: fcp?.startTime ?? null,
           domContentLoadedMs: navigation.domContentLoadedEventEnd,
@@ -251,8 +329,8 @@ async function main() {
   const bundleOnly = process.env.LANDING_MEASURE_BUNDLE_ONLY === 'true';
   const base = bundleOnly ? null : localBaseUrl(process.env.LANDING_BASE_URL);
   const bundle = bundleMeasurement();
-  const report = { utc: new Date().toISOString(), sha: gitSha(),
-    dirtyWorkingTree: execFileSync('git', ['status', '--porcelain'], { cwd: ROOT, encoding: 'utf8' }).trim().length > 0,
+  const report = { utc: new Date().toISOString(), sha: gitSha(), portal: PORTAL,
+    ...workingTreeObservation(ROOT),
     environment: { node: process.version, platform: process.platform, architecture: process.arch },
     baseUrl: base?.href || null, bundle, comparison: compareBaseline(bundle),
     performance: bundleOnly ? { status: 'NOT RUN', reason: 'Bundle-only snapshot requested.' } : await browserSamples(base, bundle) };
@@ -265,7 +343,8 @@ async function main() {
   process.stdout.write(JSON.stringify(report, null, 2) + '\n');
 }
 
-module.exports = { computeCls, medianFinite, runtimeIdentity };
+module.exports = { computeCls, medianFinite, runtimeIdentity, measurementPortal, resolveBuildDirectory,
+  assertPortalLinks, assertBaselinePortal, workingTreeObservation, installLabObservers };
 
 if (require.main === module) main().catch(error => {
   process.stderr.write(`FAIL ${error.message}\n`);

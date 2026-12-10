@@ -300,8 +300,16 @@ export default function PassengerQrStory({ brandName = "" }: Props) {
           <div className={styles.phone}>
             <div className={styles.speaker} aria-hidden="true" />
             <div className={styles.camera}>
-              <span className={styles.scanCorner}>
-                <QrCode size={72} strokeWidth={1.2} aria-hidden="true" />
+              <span
+                className={styles.scanCorner}
+                data-qr-scan-state={scanned ? "complete" : "ready"}
+                aria-hidden="true"
+              >
+                {scanned ? (
+                  <CheckCircle2 size={72} strokeWidth={1.6} />
+                ) : (
+                  <QrCode size={72} strokeWidth={1.2} />
+                )}
               </span>
               <small>Cámara del pasajero</small>
               <span className={styles.cameraHint}>

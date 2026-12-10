@@ -634,12 +634,27 @@
   line-height: 1.45;
   text-wrap: balance;
 }
-.heroVisualSteps li > span:first-child {
+.journeyStepTop {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
   color: #ffd400;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   font-weight: 850;
   letter-spacing: .12em;
+}
+.journeyStepTop svg { flex-shrink: 0; }
+@keyframes tadJourneyStepIn {
+  from { transform: translateY(4px); }
+  to { transform: translateY(0); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .heroVisualSteps li { animation: tadJourneyStepIn 180ms ease-out; }
+}
+@media (max-width: 370px) {
+  .journeyStepTop svg { width: 17px; height: 17px; }
 }
 .heroVisualSteps { margin-top: 14px; }
 .heroVisualSteps li:nth-child(2) {
@@ -747,4 +762,43 @@
   .hero { gap: 14px; }
   .heroVisual { max-width: 100%; }
   .heroExperience { padding-top: 8px; }
+}
+
+/* Progressive scroll narrative: no pinned content, hidden copy or JS listeners. */
+.benefitChapter {
+  color: #ffd400;
+  font-size: 11px;
+  font-weight: 750;
+  line-height: 1.4;
+  letter-spacing: .06em;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.benefitNext {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 22px;
+  padding: 20px 0 0;
+  border-top: 1px solid #ffffff25;
+}
+.benefitNext p { color: #bfc4c9; font-size: 14px; line-height: 1.6; }
+.benefitNext .primaryButton { max-width: 100%; }
+@keyframes tadBenefitScrollIn {
+  from { translate: 0 12px; }
+  to { translate: 0 0; }
+}
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .benefitCard {
+      animation: tadBenefitScrollIn 1ms linear both;
+      animation-timeline: view();
+      animation-range: entry 0% cover 25%;
+    }
+  }
+}
+@media (max-width: 580px) {
+  .benefitNext .primaryButton { width: 100%; justify-content: center; }
 }

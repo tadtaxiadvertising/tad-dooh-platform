@@ -170,10 +170,24 @@ test("exterior photography keeps local lazy assets and original art fallback", (
     assert.ok(middleware.includes('"/' + name + '"'));
   }
   assert.match(story, /loading="lazy"/);
+  assert.match(story, /new IntersectionObserver\(/);
+  assert.match(story, /rootMargin: "200px 0px"/);
+  assert.match(story, /srcSet=\{requested \? "\/tad-taxi-exterior-mobile-v1\.webp" : undefined\}/);
+  assert.match(story, /src=\{requested \? "\/tad-taxi-exterior-desktop-v1\.webp" : undefined\}/);
+  assert.match(story, /fetchPriority="low"/);
   assert.match(story, /onError=\{\(\) => setReady\(false\)\}/);
   assert.match(story, /<StoryChapterArt chapter=\{index\} \/>/);
   assert.match(storyCss, /\.exteriorPhoto\[data-exterior-ready="true"\] \{ visibility: visible; \}/);
   assert.match(storyCss, /object-fit: contain/);
+});
+
+test("reference photography is distinguished from the selected campaign city", () => {
+  const hero = read("apps/advertiser/components/landing/CityScene.tsx");
+  assert.match(hero, /CIUDAD ELEGIDA · \$\{CITIES\[city\]\.toUpperCase\(\)\}/);
+  assert.match(hero, /IMAGEN DE REFERENCIA · NO REPRESENTA UNA CAMPAÑA PUBLICADA/);
+  assert.match(story, /<span>IMAGEN DE REFERENCIA<\/span>/);
+  assert.match(story, /data-story-selected-city>\s*CIUDAD ELEGIDA · \{CITIES\[city\]\.toUpperCase\(\)\}/);
+  assert.match(story, /TAD · IMAGEN DE REFERENCIA/);
 });
 
 test("narrative cabin reuses hero V3 assets and measured screen geometry", () => {

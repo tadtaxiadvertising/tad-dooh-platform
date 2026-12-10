@@ -24,16 +24,19 @@ const signupEnabled = process.env.NEXT_PUBLIC_LANDING_SIGNUP_ENABLED === "true";
 const benefits = [
   {
     icon: CarFront,
+    chapter: "01 · TU RECORRIDO",
     title: "Tu taxi, conectado a nuevas oportunidades",
     text: "Una pantalla TAD detrás del reposacabezas del copiloto, orientada hacia tus pasajeros, muestra campañas elegibles según disponibilidad, revisión y condiciones del programa.",
   },
   {
     icon: MonitorPlay,
+    chapter: "02 · PUBLICIDAD A BORDO",
     title: "Tu operación, con una nueva fuente de ingresos",
     text: "Al tener una cuenta aprobada, accede al portal de conductor para usar las herramientas habilitadas para tu perfil.",
   },
   {
     icon: ShieldCheck,
+    chapter: "03 · DECIDE CON INFORMACIÓN",
     title: "Todo claro, desde el inicio",
     text: "Revisa las condiciones, simula escenarios y solicita tu incorporación cuando el registro esté habilitado. Sin letras pequeñas.",
   },
@@ -100,9 +103,9 @@ const CHANNELS = [
     cardTitle: "Tu taxi, conectado.",
     cardNote: "Una pantalla para mensajes aprobados.",
     journey: [
-      "Pantalla en el taxi",
-      "Campañas elegibles",
-      "Actividad validada",
+      { label: "Pantalla en el taxi", icon: CarFront },
+      { label: "Campañas elegibles", icon: MonitorPlay },
+      { label: "Actividad validada", icon: BadgeCheck },
     ],
   },
   {
@@ -113,7 +116,11 @@ const CHANNELS = [
     cardEyebrow: "CONEXIONES COMERCIALES",
     cardTitle: "Conecta marcas con rutas.",
     cardNote: "Las ventas requieren revisión y aprobación.",
-    journey: ["Contactas una marca", "Venta aprobada", "Comisión validada"],
+    journey: [
+      { label: "Contactas una marca", icon: UserRound },
+      { label: "Venta aprobada", icon: FileText },
+      { label: "Comisión validada", icon: BadgeCheck },
+    ],
   },
   {
     id: "referrals",
@@ -123,7 +130,11 @@ const CHANNELS = [
     cardEyebrow: "RED DE CONDUCTORES",
     cardTitle: "Comparte el recorrido.",
     cardNote: "El registro por sí solo no genera un bono.",
-    journey: ["Invitas a un taxista", "Conductor activado", "Bono validado"],
+    journey: [
+      { label: "Invitas a un taxista", icon: UserRound },
+      { label: "Conductor activado", icon: CarFront },
+      { label: "Bono validado", icon: BadgeCheck },
+    ],
   },
 ] as const;
 
@@ -137,10 +148,13 @@ function DriverChannelJourney({ channel }: { channel: DriverChannel }) {
       data-channel={channel}
       aria-label={`Recorrido ilustrativo: ${selected.label.toLowerCase()}`}
     >
-      {selected.journey.map((step, index) => (
-        <li key={step}>
-          <span aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
-          <span>{step}</span>
+      {selected.journey.map(({ label, icon: StepIcon }, index) => (
+        <li key={label}>
+          <span className={styles.journeyStepTop} aria-hidden="true">
+            <StepIcon size={20} />
+            <span>{String(index + 1).padStart(2, "0")}</span>
+          </span>
+          <span>{label}</span>
         </li>
       ))}
     </ol>
@@ -370,18 +384,28 @@ export default function DriverLandingPage() {
               </p>
             </div>
             <div className={styles.benefitGrid}>
-              {benefits.map(({ icon: Icon, title, text }, index) => (
-                <article className={styles.benefitCard} key={title}>
+              {benefits.map(({ icon: Icon, chapter, title, text }) => (
+                <article
+                  className={styles.benefitCard}
+                  key={title}
+                  data-driver-benefit-chapter
+                >
                   <div className={styles.cardTop}>
                     <span className={styles.iconTile}>
                       <Icon size={24} aria-hidden="true" />
                     </span>
-                    <span className={styles.cardNumber}>0{index + 1}</span>
+                    <span className={styles.benefitChapter}>{chapter}</span>
                   </div>
                   <h3>{title}</h3>
                   <p>{text}</p>
                 </article>
               ))}
+            </div>
+            <div className={styles.benefitNext}>
+              <p>Explora un escenario de ingresos antes de decidir.</p>
+              <a className={styles.primaryButton} href="#calculadora">
+                Simula tus ingresos <ArrowRight size={18} aria-hidden="true" />
+              </a>
             </div>
           </section>
 

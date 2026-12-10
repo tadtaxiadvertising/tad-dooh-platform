@@ -1,6 +1,12 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { computeCls, medianFinite, runtimeIdentity } = require('./landing-v3-measure.cjs');
+const { computeCls, medianFinite, runtimeIdentity, measurementPortal, resolveBuildDirectory,
+  assertPortalLinks, assertBaselinePortal, workingTreeObservation, installLabObservers } = require('./landing-v3-measure.cjs');
+const vm = require('node:vm');
+const path = require('node:path');
+const fs = require('node:fs');
+const os = require('node:os');
+const { execFileSync } = require('node:child_process');
 
 const shift = (startTime, value, hadRecentInput = false) => ({ startTime, value, hadRecentInput });
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} != ${expected}`);
@@ -64,4 +70,105 @@ test('non-static fallback requires a nonempty complete manifest match', () => {
   const result = identity({ rootHtmlSha256: null, scriptPaths: routeExclusiveJs.map(asset => '/_next/' + asset.file) });
   assert.equal(result.matches, true);
   assert.equal(result.method, 'manifest-script-paths');
+});
+
+test('measurement portal defaults to advertiser and accepts only the two public portals', () => {
+  assert.equal(measurementPortal(), 'advertiser');
+  assert.equal(measurementPortal('driver'), 'driver');
+  for (const value of ['', 'admin', '../driver']) assert.throws(() => measurementPortal(value));
+});
+
+test('portal selects its build and rejects the other canonical build or relative override', () => {
+  const root = path.resolve('fixture-root');
+  const driver = path.join(root, 'apps', 'driver', '.next');
+  const advertiser = path.join(root, 'apps', 'advertiser', '.next');
+  assert.equal(resolveBuildDirectory(root, 'driver'), driver);
+  assert.equal(resolveBuildDirectory(root, 'advertiser'), advertiser);
+  assert.equal(resolveBuildDirectory(root, 'driver', driver), driver);
+  assert.throws(() => resolveBuildDirectory(root, 'driver', advertiser), /other portal/);
+  assert.throws(() => resolveBuildDirectory(root, 'driver', 'relative'), /absolute/);
+});
+
+test('portal marker rejects a wrong or ambiguous local landing', () => {
+  assert.doesNotThrow(() => assertPortalLinks('driver', ['/driver/login']));
+  assert.doesNotThrow(() => assertPortalLinks('advertiser', ['/advertiser/login']));
+  assert.throws(() => assertPortalLinks('driver', ['/advertiser/login']), /selected portal/);
+  assert.throws(() => assertPortalLinks('driver', ['/driver/login', '/advertiser/login']), /selected portal/);
+  assert.throws(() => assertPortalLinks('driver', []), /selected portal/);
+});
+
+test('baseline comparison refuses another portal or an unidentified legacy build', () => {
+  assert.doesNotThrow(() => assertBaselinePortal('driver', { portal: 'driver' }));
+  assert.doesNotThrow(() => assertBaselinePortal('advertiser', { bundle: { buildDirectory: '/fixture/apps/advertiser/.next' } }));
+  assert.throws(() => assertBaselinePortal('driver', { portal: 'advertiser' }), /same portal/);
+  assert.throws(() => assertBaselinePortal('driver', { bundle: { buildDirectory: '/fixture/apps/advertiser/.next' } }), /same portal/);
+  assert.throws(() => assertBaselinePortal('advertiser', {}), /same portal/);
+});
+
+test('working tree observation preserves status and paths without reading contents or changing files', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tad-landing-status-'));
+  const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    git('init', '-q');
+    fs.writeFileSync(path.join(root, '.gitignore'), 'ignored.txt\n');
+    fs.writeFileSync(path.join(root, 'tracked.js'), 'original');
+    git('add', '.');
+    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture');
+    assert.deepEqual(workingTreeObservation(root), { dirtyWorkingTree: false, workingTreeStatus: [] });
+    fs.writeFileSync(path.join(root, 'tracked.js'), 'synthetic-content-not-in-report');
+    fs.mkdirSync(path.join(root, 'nested'));
+    fs.writeFileSync(path.join(root, 'nested', 'new.js'), 'fixture');
+    fs.writeFileSync(path.join(root, 'ignored.txt'), 'fixture');
+    const result = workingTreeObservation(root);
+    assert.equal(result.dirtyWorkingTree, true);
+    assert.deepEqual(result.workingTreeStatus, [' M tracked.js', '?? nested/new.js']);
+    assert.ok(!JSON.stringify(result).includes('synthetic-content-not-in-report'));
+    assert.equal(fs.readFileSync(path.join(root, 'tracked.js'), 'utf8'), 'synthetic-content-not-in-report');
+    if (process.platform !== 'win32') {
+      fs.writeFileSync(path.join(root, 'line\nbreak.js'), 'fixture');
+      const quoted = workingTreeObservation(root).workingTreeStatus;
+      assert.ok(quoted.includes('?? "line\\nbreak.js"'));
+      assert.equal(quoted.length, 3);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('lab attribution keeps latest LCP and bounded local resource paths without query strings or text', () => {
+  const callbacks = new Map();
+  class Observer {
+    static supportedEntryTypes = ['largest-contentful-paint', 'layout-shift'];
+    constructor(callback) { this.callback = callback; }
+    observe({ type, buffered }) { assert.equal(buffered, true); callbacks.set(type, this.callback); }
+  }
+  const sandbox = { window: {}, URL, location: new URL('http://127.0.0.1:3003/'), PerformanceObserver: Observer };
+  vm.runInNewContext('(' + installLabObservers.toString() + ')()', sandbox);
+  const lab = sandbox.window.__landingLab;
+  const emit = (type, entries) => callbacks.get(type)({ getEntries: () => entries });
+  emit('largest-contentful-paint', [
+    { startTime: 1000, size: 100, element: { tagName: 'H1', textContent: 'private-fixture-text' }, url: '', loadTime: 0, renderTime: 1000 },
+    { startTime: 2200, size: 200, element: { tagName: 'IMG' }, url: 'http://127.0.0.1:3003/cabin.webp?fixture=private-query', loadTime: 2000, renderTime: 2200 },
+  ]);
+  emit('layout-shift', [{ value: 0.01, startTime: 2300, hadRecentInput: false }]);
+  assert.deepEqual(Array.from(lab.lcp), [1000, 2200]);
+  assert.equal(lab.lcpCandidate.tag, 'IMG');
+  assert.equal(lab.lcpCandidate.path, '/cabin.webp');
+  assert.equal(lab.lcpCandidate.renderMs, 2200);
+  assert.equal(lab.shifts.length, 1);
+  const resources = Array.from({ length: 7 }, (_, i) => ({
+    name: 'http://127.0.0.1:3003/a' + i + '.webp?fixture=private-query',
+    initiatorType: 'img', transferSize: 100 + i, encodedBodySize: 80, startTime: i, responseEnd: i + 1,
+  }));
+  resources.push({ name: 'https://remote.invalid/hidden-path', initiatorType: 'img', transferSize: 999,
+    encodedBodySize: 800, startTime: 0, responseEnd: 1 });
+  const evidence = lab.resourceEvidence(resources);
+  assert.equal(evidence.byInitiatorType[0].count, 8);
+  assert.equal(evidence.byInitiatorType[0].transferredBytes, 1720);
+  assert.equal(evidence.largestLocalResources.length, 5);
+  assert.equal(evidence.largestLocalResources[0].path, '/a6.webp');
+  assert.doesNotMatch(JSON.stringify({ candidate: lab.lcpCandidate, evidence }), /private-query|private-fixture-text|remote\.invalid|hidden-path/);
+  emit('largest-contentful-paint', [{ startTime: 2400, size: 300, url: 'https://remote.invalid/hidden-path' }]);
+  assert.equal(lab.lcpCandidate.path, null);
+  assert.equal(lab.lcpCandidate.tag, null);
 });

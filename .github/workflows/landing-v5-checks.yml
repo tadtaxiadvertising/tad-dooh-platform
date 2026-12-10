@@ -66,6 +66,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: false
+      - name: Observe checkout status (paths only)
+        run: |
+          printf '\nTAD_LANDING_BUILD_STATUS after-checkout\n'
+          git -c core.quotePath=true status --porcelain=v1 --untracked-files=all
       - uses: pnpm/action-setup@v4
         with:
           version: 10.34.9
@@ -73,10 +77,22 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      - name: Observe status before dependency install
+        run: |
+          printf '\nTAD_LANDING_BUILD_STATUS before-install\n'
+          git -c core.quotePath=true status --porcelain=v1 --untracked-files=all
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
+      - name: Observe status after dependency install
+        run: |
+          printf '\nTAD_LANDING_BUILD_STATUS after-install\n'
+          git -c core.quotePath=true status --porcelain=v1 --untracked-files=all
       - name: Install isolated Chromium runtime
         run: pnpm --filter driver exec playwright install --with-deps chromium
+      - name: Observe status before portal builds
+        run: |
+          printf '\nTAD_LANDING_BUILD_STATUS before-builds\n'
+          git -c core.quotePath=true status --porcelain=v1 --untracked-files=all
       - name: Build production-equivalent public portals
         env:
           NEXT_TELEMETRY_DISABLED: "1"
@@ -88,8 +104,14 @@ jobs:
         run: |
           set -euo pipefail
           pnpm --filter @tad/impact-calculator run build
+          printf '\nTAD_LANDING_BUILD_STATUS after-impact-build\n'
+          git -c core.quotePath=true status --porcelain=v1 --untracked-files=all
           pnpm --filter @tad/advertiser run build
+          printf '\nTAD_LANDING_BUILD_STATUS after-advertiser-build\n'
+          git -c core.quotePath=true status --porcelain=v1 --untracked-files=all
           pnpm --filter driver run build
+          printf '\nTAD_LANDING_BUILD_STATUS after-driver-build\n'
+          git -c core.quotePath=true status --porcelain=v1 --untracked-files=all
       - name: Smoke both production builds with local-only Chromium
         env:
           NODE_ENV: "production"
@@ -153,8 +175,16 @@ jobs:
           export NODE_PATH="$GITHUB_WORKSPACE/apps/driver/node_modules"
           node scripts/landing-v3-smoke.cjs
           node scripts/driver-landing-smoke.cjs
+          printf '\nTAD_LANDING_BUILD_STATUS before-measurements\n'
+          git -c core.quotePath=true status --porcelain=v1 --untracked-files=all
           # Collect lab evidence after functional checks; no uncalibrated timing thresholds.
-          LANDING_MEASURE_SAMPLES=3 LANDING_MEASURE_REPORT=/tmp/tad-landing-performance/advertiser.json node scripts/landing-v3-measure.cjs
+          LANDING_MEASURE_PORTAL=advertiser LANDING_MEASURE_SAMPLES=3 LANDING_MEASURE_REPORT=/tmp/tad-landing-performance/advertiser.json node scripts/landing-v3-measure.cjs
+          LANDING_MEASURE_PORTAL=driver LANDING_BASE_URL="$DRIVER_LANDING_BASE_URL" LANDING_BUILD_DIR="$GITHUB_WORKSPACE/apps/driver/.next" LANDING_MEASURE_SAMPLES=3 LANDING_MEASURE_REPORT=/tmp/tad-landing-performance/driver.json node scripts/landing-v3-measure.cjs
+      - name: Observe final working tree status (paths only)
+        if: always()
+        run: |
+          printf '\nTAD_LANDING_BUILD_STATUS final\n'
+          git -c core.quotePath=true status --porcelain=v1 --untracked-files=all
       - name: Preserve read-only browser QA screenshots
         if: always()
         uses: actions/upload-artifact@v4
@@ -169,5 +199,13 @@ jobs:
         with:
           name: tad-advertiser-performance-lab
           path: /tmp/tad-landing-performance/advertiser.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Preserve driver lab performance report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tad-driver-performance-lab
+          path: /tmp/tad-landing-performance/driver.json
           if-no-files-found: warn
           retention-days: 14

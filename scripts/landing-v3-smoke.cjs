@@ -155,6 +155,41 @@ async function assertAdvertiserHeaderFlow(page, scenario) {
     scenario + ': compact headers must scroll away; spacious headers retain sticky navigation.');
 }
 
+// Assess the first viewport at normal zoom, not a full-page screenshot.
+async function assertMobileHeroViewport(page, scenario, photoReady = false) {
+  const width = page.viewportSize().width;
+  if (![320, 360, 390, 430].includes(width)) return;
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    const copy = document.querySelector('.landing-hero-copy');
+    await Promise.allSettled(copy.getAnimations({ subtree: true }).map(animation => animation.finished));
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  });
+  const geometry = await page.evaluate(() => {
+    const rect = selector => {
+      const box = document.querySelector(selector).getBoundingClientRect();
+      return { top: box.top, bottom: box.bottom, height: box.height };
+    };
+    const visibleHeight = box => Math.max(0, Math.min(innerHeight, box.bottom) - Math.max(0, box.top));
+    const controls = [...document.querySelectorAll('header .landing-access, header .landing-mobile-menu summary, .landing-hero-actions a')];
+    const scene = rect('.landing-hero-stage .landing-scene');
+    const screen = rect('.landing-hero-stage .landing-screen');
+    return { viewportHeight: innerHeight, header: rect('.landing-header'),
+      cta: rect('.landing-hero-actions .landing-button'), sceneVisible: visibleHeight(scene),
+      screenVisible: visibleHeight(screen), targets: controls.map(node => node.getBoundingClientRect().height) };
+  });
+  const detail = scenario + ': ' + JSON.stringify(geometry);
+  assert.equal(geometry.targets.length, 5, detail);
+  assert.ok(geometry.targets.every(height => height >= 44), 'Mobile touch targets: ' + detail);
+  assert.ok(geometry.cta.top >= 0 && geometry.cta.bottom <= geometry.viewportHeight, 'Primary CTA above fold: ' + detail);
+  assert.ok(geometry.sceneVisible >= 80, 'Product scene must enter the first viewport: ' + detail);
+  if (width >= 390) {
+    assert.ok(geometry.header.height <= 100, 'Compact mobile header: ' + detail);
+    if (photoReady) assert.ok(geometry.screenVisible >= 32, 'Photographed tablet must enter the first viewport: ' + detail);
+  }
+  process.stdout.write('MOBILE_HERO_VIEWPORT ' + detail + '\n');
+}
+
 // Keep the product before optional controls in source and visual flow.
 async function assertCabinPhoto(page, scenario) {
   await page.waitForFunction(() => {
@@ -189,10 +224,11 @@ async function assertCabinPhoto(page, scenario) {
 }
 
 async function assertExteriorPhoto(scope, label, mobile) {
-  const picture = scope.locator('picture:has(img[src="/tad-taxi-exterior-desktop-v1.webp"])');
+  const picture = scope.locator('picture[data-exterior-photo]');
   assert.equal(await picture.count(), 1, label + ': one exterior photo per scene');
-  // Scroll the scene rather than the initially hidden photo to trigger lazy loading.
+  // Scroll the scene to activate the proximity observer, then await the selected rendition.
   await scope.scrollIntoViewIfNeeded();
+  await picture.locator('img[src]').waitFor({ state: 'attached' });
   await picture.locator('img').evaluate(img => img.decode());
   await picture.locator('img').waitFor({ state: 'visible' });
   const info = await picture.evaluate(element => {
@@ -789,6 +825,33 @@ async function main() {
       await assertInlineCookieSettings(page, 'Advertiser');
     });
 
+    await check('Exterior photo does not compete with a fresh mobile hero', async () => {
+      const fresh = await browser.newContext({ viewport: { width: 390, height: 844 },
+        reducedMotion: 'reduce', serviceWorkers: 'block' });
+      const freshEvidence = evidenceCollector();
+      await guardContext(fresh, base, freshEvidence);
+      const freshPage = await fresh.newPage();
+      recordErrors(freshPage, freshEvidence);
+      const requests = [];
+      freshPage.on('request', request => {
+        const pathname = new URL(request.url()).pathname;
+        if (/^\/tad-taxi-exterior-(mobile|desktop)-v1\.webp$/.test(pathname)) requests.push(pathname);
+      });
+      try {
+        const response = await freshPage.goto(base.href, { waitUntil: 'networkidle', timeout: 60_000 });
+        assert.equal(response.status(), 200);
+        await assertCabinPhoto(freshPage, 'Fresh mobile hero');
+        assert.equal(await freshPage.locator('picture[data-exterior-photo] img[src]').count(), 0,
+          'Below-fold exterior must not receive a source at initial navigation.');
+        assert.deepEqual(requests, [], 'No exterior transfer before approaching the story.');
+        await assertExteriorPhoto(freshPage.locator('#motion-story [data-static-art="0"]'),
+          'Exterior after approaching chapter', true);
+        assert.ok(requests.includes('/tad-taxi-exterior-mobile-v1.webp'));
+        assert.ok(!requests.includes('/tad-taxi-exterior-desktop-v1.webp'));
+        await assertNoSideEffects(fresh, freshEvidence);
+      } finally { await fresh.close(); }
+    });
+
     await check('Exterior photography is public and adapts in static narrative', async () => {
       for (const asset of ['tad-taxi-exterior-desktop-v1.webp', 'tad-taxi-exterior-mobile-v1.webp']) {
         const response = await page.request.get(new URL('/' + asset, base).href, { maxRedirects: 0 });
@@ -901,11 +964,17 @@ async function main() {
       assert.equal(await santiago.getAttribute('aria-pressed'), 'true');
       assert.equal(await santoDomingo.getAttribute('aria-pressed'), 'false');
       assert.equal(await page.locator('.landing-scene').getAttribute('data-city'), 'stgo');
+      assert.match(await page.locator('.landing-scene-label').innerText(), /CIUDAD ELEGIDA · SANTIAGO/);
+      assert.match(await page.locator('.landing-scene-caption').innerText(), /IMAGEN DE REFERENCIA/);
+      assert.match(await page.locator('[data-story-selected-city]').textContent(), /CIUDAD ELEGIDA · SANTIAGO/);
       assert.equal(await page.locator('#campaign-city').inputValue(), 'stgo');
       assert.ok((await santiago.evaluate(element => element.getBoundingClientRect().height)) >= 44);
       await santoDomingo.click();
       assert.equal(await santoDomingo.getAttribute('aria-pressed'), 'true');
       assert.equal(await page.locator('.landing-scene').getAttribute('data-city'), 'sd');
+      assert.match(await page.locator('.landing-scene-label').innerText(), /CIUDAD ELEGIDA · SANTO DOMINGO/);
+      assert.match(await page.locator('[data-story-selected-city]').textContent(), /CIUDAD ELEGIDA · SANTO DOMINGO/);
+      assert.match(await page.locator('#motion-story [data-static-art="0"]').innerText(), /IMAGEN DE REFERENCIA/);
       assert.equal(await page.locator('#campaign-city').inputValue(), 'sd');
     });
 
@@ -1038,7 +1107,9 @@ async function main() {
       assert.equal(await story.locator('[data-promotion]').getAttribute('data-promotion'), 'comercio');
       const visual = story.locator('[data-promotion]');
       const destination = story.locator('#qr-demo-destination');
+      const scanState = story.locator('[data-qr-scan-state]');
       const scan = story.getByRole('button', { name: 'Simular escaneo del QR', exact: true });
+      assert.equal(await scanState.getAttribute('data-qr-scan-state'), 'ready');
       assert.equal(await visual.getAttribute('data-scanned'), 'false');
       await assertQrEditorial(page, page.viewportSize().width, 'Café TAD', 'VER PRODUCTOS');
       assert.match(await destination.innerText(), /Tu oferta, a un escaneo/);
@@ -1063,11 +1134,15 @@ async function main() {
       await scan.press('Enter');
       assert.equal(await visual.getAttribute('data-scanned'), 'true');
       assert.match(await destination.innerText(), /Explora el catálogo/);
+      assert.equal(await scanState.getAttribute('data-qr-scan-state'), 'complete');
+      assert.equal(await scanState.locator('svg').evaluate(el => getComputedStyle(el).animationName),
+        'none', 'Reduced-motion QR confirmation must be immediate');
       assert.match(await story.locator('[aria-live="polite"]').innerText(), /Escaneo simulado/);
       const reset = story.getByRole('button', { name: 'Reiniciar demostración', exact: true });
       assert.equal(await reset.evaluate(el => document.activeElement === el), true);
       await reset.press('Enter');
       assert.equal(await visual.getAttribute('data-scanned'), 'false');
+      assert.equal(await scanState.getAttribute('data-qr-scan-state'), 'ready');
       await scan.click();
       await event.click();
       assert.equal(await event.getAttribute('aria-pressed'), 'true');
@@ -1384,6 +1459,8 @@ async function main() {
         await assertAdvertiserHeaderFlow(page, `Advertiser ${width}px`);
         await assertAdvertiserProductFirst(page, `Advertiser ${width}px`);
         await assertCabinPhoto(page, `Advertiser ${width}px`);
+        await assertMobileHeroViewport(page, `Advertiser reduced-motion ${width}px`, true);
+        if (screenshots && width <= 430) await page.screenshot({ path: path.join(screenshots, `landing-v5-${width}-advertiser-first-viewport.png`) });
         if (screenshots) {
           // A full-page screenshot alone does not guarantee lazy images loaded.
           await assertQrEditorial(page, width, 'TU RESTAURANTE', 'VER EL MENÚ');
@@ -1554,7 +1631,8 @@ async function main() {
           const opacity = await motionOpacityAt(fraction, dominant);
           assert.ok(opacity >= 0.7, dominant + ' should be the visible stage at progress ' + fraction + ': ' + opacity);
           if (dominant === 'taxi') {
-            const exterior = normalPage.locator('[data-tad-stage="taxi"] picture');
+            const exterior = normalPage.locator('[data-tad-stage="taxi"] picture[data-exterior-photo]');
+            await exterior.locator('img[src]').waitFor({ state: 'attached' });
             await exterior.locator('img').evaluate(img => img.decode());
             await exterior.locator('img').waitFor({ state: 'visible' });
             assert.equal(await exterior.getAttribute('data-exterior-ready'), 'true');
@@ -1591,6 +1669,13 @@ async function main() {
 
         scrollGeometry.push(await collectScrollGeometry(normalPage, 'animated-desktop'));
         await assertCinematicNext(normalPage, 'Animated desktop narrative');
+        for (const width of [320, 360, 390, 430]) {
+          await normalPage.setViewportSize({ width, height: 844 });
+          await assertCabinPhoto(normalPage, `Advertiser normal motion ${width}px`);
+          await assertMobileHeroViewport(normalPage, `Advertiser normal motion ${width}px`, true);
+          await assertNoHorizontalOverflow(normalPage, `Advertiser normal motion ${width}px`);
+          if (screenshots) await normalPage.screenshot({ path: path.join(screenshots, `landing-v5-${width}-advertiser-first-viewport-normal.png`) });
+        }
         await assertNoSideEffects(normal, normalEvidence);
       } finally { await normal.close(); }
     });
@@ -1616,11 +1701,15 @@ async function main() {
           await assertAdvertiserBrand(staticPage);
           await assertAdvertiserHeaderFlow(staticPage, `Advertiser no-JS ${width}px`);
           await assertAdvertiserProductFirst(staticPage, `Advertiser no-JS ${width}px`);
+          await assertMobileHeroViewport(staticPage, `Advertiser no-JS ${width}px`);
+          if (screenshots && width <= 430) await staticPage.screenshot({ path: path.join(screenshots, `landing-v5-${width}-advertiser-first-viewport-no-js.png`) });
           assert.equal(await staticPage.locator('[data-photo-ready]').count(), 0);
           assert.equal(await staticPage.locator('[data-cabin-photo]').evaluate(img => getComputedStyle(img).visibility), 'hidden');
           const chapters = staticPage.locator('#motion-story article');
           const exterior = chapters.locator('[data-static-art="0"] picture');
           assert.equal(await exterior.getAttribute('data-exterior-ready'), null);
+          assert.equal(await exterior.locator('img[src], source[srcset]').count(), 0,
+            'No-JS retains editorial art without fetching the hidden exterior photo.');
           assert.equal(await exterior.evaluate(el => getComputedStyle(el).visibility), 'hidden');
           const qrPlate = staticPage.locator('#interaccion-qr [data-qr-photo-plate]');
           assert.equal(await qrPlate.locator('img[src="/qr-passenger-journey.svg"]').count(), 1);

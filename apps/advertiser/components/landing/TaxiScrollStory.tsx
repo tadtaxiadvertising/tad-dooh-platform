@@ -69,33 +69,59 @@ function activeCaptionIndex(progress: number): number {
   return progress < 0.326 ? 0 : progress < 0.735 ? 1 : 2;
 }
 
-/** A local, lazy photo is a progressive enhancement to the existing art. */
+/** Defer the supporting photo until its chapter approaches the viewport. */
 function ExteriorPhoto() {
+  const pictureRef = useRef<HTMLPictureElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
+  const [requested, setRequested] = useState(false);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
+    const picture = pictureRef.current;
+    if (!picture) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setRequested(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setRequested(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "200px 0px" },
+    );
+    observer.observe(picture);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!requested) return;
     const image = imageRef.current;
     if (image?.complete && image.naturalWidth > 0) setReady(true);
-  }, []);
+  }, [requested]);
 
   return (
     <picture
+      ref={pictureRef}
       className={styles.exteriorPhoto}
+      data-exterior-photo
       data-exterior-ready={ready ? "true" : undefined}
       aria-hidden="true"
     >
       <source
         media="(max-width: 900px)"
-        srcSet="/tad-taxi-exterior-mobile-v1.webp"
+        srcSet={requested ? "/tad-taxi-exterior-mobile-v1.webp" : undefined}
       />
       <img
         ref={imageRef}
-        src="/tad-taxi-exterior-desktop-v1.webp"
+        src={requested ? "/tad-taxi-exterior-desktop-v1.webp" : undefined}
         width={1200}
         height={675}
         alt=""
         loading="lazy"
+        fetchPriority="low"
         decoding="async"
         onLoad={(event) => setReady(event.currentTarget.naturalWidth > 0)}
         onError={() => setReady(false)}

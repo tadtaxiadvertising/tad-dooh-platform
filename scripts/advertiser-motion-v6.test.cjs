@@ -170,6 +170,11 @@ test("exterior photography keeps local lazy assets and original art fallback", (
     assert.ok(middleware.includes('"/' + name + '"'));
   }
   assert.match(story, /loading="lazy"/);
+  assert.match(story, /new IntersectionObserver\(/);
+  assert.match(story, /rootMargin: "200px 0px"/);
+  assert.match(story, /srcSet=\{requested \? "\/tad-taxi-exterior-mobile-v1\.webp" : undefined\}/);
+  assert.match(story, /src=\{requested \? "\/tad-taxi-exterior-desktop-v1\.webp" : undefined\}/);
+  assert.match(story, /fetchPriority="low"/);
   assert.match(story, /onError=\{\(\) => setReady\(false\)\}/);
   assert.match(story, /<StoryChapterArt chapter=\{index\} \/>/);
   assert.match(storyCss, /\.exteriorPhoto\[data-exterior-ready="true"\] \{ visibility: visible; \}/);

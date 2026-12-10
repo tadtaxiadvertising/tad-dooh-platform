@@ -125,3 +125,31 @@
 /* V6 light canvas: a dark focus ring remains visible on white and selected cards. */
 .journey .step:focus-visible,
 .journey .navigation button:focus-visible { outline: 3px solid #171717; outline-offset: 4px; }
+
+/* The story is optional; the next commercial action remains available
+   at every step, including the last step and the static no-JS rendering. */
+.simulatorLink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  align-self: flex-start;
+  gap: 12px;
+  max-width: 100%;
+  min-height: 48px;
+  margin-top: 18px;
+  padding: 12px 18px;
+  border-radius: 999px;
+  background: var(--journey-yellow);
+  color: #171717;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.4;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.simulatorLink svg { flex-shrink: 0; }
+.simulatorLink:hover { background: #ffe45c; }
+.journey .simulatorLink:focus-visible { outline: 3px solid #171717; outline-offset: 4px; }
+@media (max-width: 760px) {
+  .simulatorLink { align-self: stretch; }
+}

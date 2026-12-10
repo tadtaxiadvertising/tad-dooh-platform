@@ -220,6 +220,9 @@ export default function CampaignJourney({ onStepView }: CampaignJourneyProps) {
             Demo local. No crea una campaña ni confirma aprobación, publicación
             o resultados.
           </p>
+          <a className={styles.simulatorLink} href="#experiencia">
+            Simula tu presupuesto <ArrowRight size={18} aria-hidden="true" />
+          </a>
         </div>
       </div>
       <p

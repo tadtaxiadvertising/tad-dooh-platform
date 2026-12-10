@@ -1677,6 +1677,43 @@ async function main() {
             assert.equal(fits, true, 'Report metric guide must fit inside the cinematic scene');
           }
         }
+        // Camera travel is bounded, reversible and settled with the report fade.
+        const cameraSamples = [];
+        for (const fraction of [0.07, 0.17, 0.36, 0.44, 0.66, 0.735, 0.83, 0.735, 0.44, 0.17]) {
+          await motionOpacityAt(fraction, 'taxi');
+          const matrices = await motionStory.locator('[data-tad-stage]').evaluateAll(elements =>
+            elements.map(element => {
+              const matrix = new DOMMatrixReadOnly(getComputedStyle(element).transform);
+              return { scale: matrix.a, x: matrix.e, y: matrix.f };
+            }));
+          const ease = (start, end) => {
+            const t = Math.max(0, Math.min(1, (fraction - start) / (end - start)));
+            return t * t * (3 - 2 * t);
+          };
+          const expected = [
+            { scale: 1 + 0.045 * ease(0, 0.36), x: 8 * ease(0, 0.34), y: 0 },
+            { scale: 0.97 + 0.03 * ease(0.26, 0.44) + 0.02 * ease(0.44, 0.66), x: 0, y: 0 },
+            { scale: 1, x: 0, y: 24 * (1 - ease(0.66, 0.81)) },
+          ];
+          assert.equal(matrices.length, 3);
+          for (const [index, actual] of matrices.entries()) {
+            assert.ok(Math.abs(actual.scale - expected[index].scale) < 0.003,
+              'Camera scale at ' + fraction + ': ' + JSON.stringify(actual));
+            for (const axis of ['x', 'y']) {
+              assert.ok(Math.abs(actual[axis] - expected[index][axis]) < 1,
+                'Camera ' + axis + ' at ' + fraction + ': ' + JSON.stringify(actual));
+            }
+          }
+          const previous = cameraSamples.find(sample => sample.fraction === fraction);
+          if (previous) {
+            for (const [index, actual] of matrices.entries()) {
+              assert.ok(Math.abs(actual.scale - previous.matrices[index].scale) < 0.003);
+              assert.ok(Math.abs(actual.x - previous.matrices[index].x) < 1);
+              assert.ok(Math.abs(actual.y - previous.matrices[index].y) < 1);
+            }
+          }
+          cameraSamples.push({ fraction, matrices });
+        }
         // Check the actual computed blend during both transitions, not just settled scenes.
         for (const fraction of [0.27, 0.30, 0.326, 0.35, 0.38, 0.69, 0.715, 0.735, 0.76, 0.79, 0.735, 0.326, 0.27]) {
           await motionOpacityAt(fraction, 'taxi');

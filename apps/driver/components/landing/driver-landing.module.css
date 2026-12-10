@@ -850,3 +850,38 @@
   .heroCopy .actions { margin-top: 16px; row-gap: 6px; }
   .heroNote { margin-top: 10px !important; }
 }
+
+/* A static editorial timeline, not a user's completed onboarding status. */
+.processSection .steps {
+  --process-marker-size: 42px;
+  --process-step-gap: 24px;
+  display: grid;
+  gap: var(--process-step-gap);
+}
+.processSection .steps > li {
+  position: relative;
+  min-width: 0;
+  padding-block: 0;
+  border-bottom: 0;
+}
+.processSection .steps > li:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: calc((var(--process-marker-size) - 2px) / 2);
+  top: var(--process-marker-size);
+  bottom: calc(-1 * var(--process-step-gap));
+  width: 2px;
+  background: #ffd400;
+  pointer-events: none;
+}
+.processSection .stepNumber {
+  width: var(--process-marker-size);
+  height: var(--process-marker-size);
+  background: #ffd400;
+  color: #171717;
+  border-color: #ffd400;
+}
+.processSection .steps > li > div { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 580px) {
+  .processSection .steps { --process-marker-size: 36px; --process-step-gap: 20px; }
+}

@@ -234,9 +234,15 @@ async function assertExteriorPhoto(scope, label, mobile) {
   const info = await picture.evaluate(element => {
     const img = element.querySelector('img');
     const box = element.getBoundingClientRect();
+    const card = element.closest('article');
+    const cardStyle = getComputedStyle(card);
+    const cardBox = card.getBoundingClientRect();
     return { source: img.currentSrc, width: img.naturalWidth, height: img.naturalHeight,
       ready: element.dataset.exteriorReady, fit: getComputedStyle(img).objectFit,
-      visible: getComputedStyle(element).visibility, boxWidth: box.width, boxHeight: box.height };
+      visible: getComputedStyle(element).visibility, boxWidth: box.width, boxHeight: box.height,
+      narrow: matchMedia('(max-width: 480px)').matches,
+      padding: [parseFloat(cardStyle.paddingLeft), parseFloat(cardStyle.paddingRight)],
+      contained: box.left >= cardBox.left && box.right <= cardBox.right };
   });
   assert.equal(info.ready, 'true', label);
   assert.equal(info.visible, 'visible', label);
@@ -244,6 +250,10 @@ async function assertExteriorPhoto(scope, label, mobile) {
   assert.ok(info.boxWidth > 0 && info.boxHeight > 0, label);
   assert.ok(info.source.endsWith(mobile ? '/tad-taxi-exterior-mobile-v1.webp' : '/tad-taxi-exterior-desktop-v1.webp'), label);
   assert.deepEqual([info.width, info.height], mobile ? [960, 720] : [1200, 675], label);
+  assert.ok(Math.abs(info.boxWidth / info.boxHeight - info.width / info.height) < 0.01,
+    label + ': static frame must match native photo ratio');
+  assert.deepEqual(info.padding, info.narrow ? [16, 16] : [24, 24], label + ': editorial inset');
+  assert.equal(info.contained, true, label + ': photo stays inside the card');
 }
 
 async function assertStoryCabin(scope, label, mobile, brand) {
@@ -860,7 +870,7 @@ async function main() {
       }
       const original = page.viewportSize();
       try {
-        for (const width of [390, 1440]) {
+        for (const width of [320, 390, 480, 481, 900, 901, 1440]) {
           await page.setViewportSize({ width, height: 844 });
           await assertExteriorPhoto(page.locator('#motion-story [data-static-art="0"]'),
             'Static exterior ' + width, width <= 900);

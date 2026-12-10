@@ -182,6 +182,57 @@ function medianFinite(values) {
   return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
+// Runs inside the isolated browser. Record timing attribution, never text,
+// query strings, headers or remote URLs.
+function installLabObservers() {
+  const localPath = value => {
+    if (!value) return null;
+    try {
+      const url = new URL(value, location.href);
+      return url.origin === location.origin && ['http:', 'https:'].includes(url.protocol)
+        ? url.pathname : null;
+    } catch { return null; }
+  };
+  const lab = window.__landingLab = {
+    lcp: [], shifts: [], supported: PerformanceObserver.supportedEntryTypes, lcpCandidate: null,
+    resourceEvidence(resources) {
+      const byType = new Map();
+      for (const entry of resources) {
+        const type = entry.initiatorType;
+        const group = byType.get(type) || { type, count: 0, transferredBytes: 0 };
+        group.count += 1;
+        group.transferredBytes += entry.transferSize;
+        byType.set(type, group);
+      }
+      return {
+        byInitiatorType: [...byType.values()].sort((a, b) => b.transferredBytes - a.transferredBytes),
+        largestLocalResources: resources.map(entry => ({
+          path: localPath(entry.name), type: entry.initiatorType,
+          transferredBytes: entry.transferSize, encodedBytes: entry.encodedBodySize,
+          startMs: entry.startTime, endMs: entry.responseEnd,
+        })).filter(entry => entry.path !== null)
+          .sort((a, b) => b.transferredBytes - a.transferredBytes).slice(0, 5),
+      };
+    },
+  };
+  for (const type of ['largest-contentful-paint', 'layout-shift']) {
+    if (!PerformanceObserver.supportedEntryTypes.includes(type)) continue;
+    const observer = new PerformanceObserver(list => {
+      for (const entry of list.getEntries()) {
+        if (type === 'largest-contentful-paint') {
+          lab.lcp.push(entry.startTime);
+          lab.lcpCandidate = {
+            tag: entry.element?.tagName ?? null, path: localPath(entry.url),
+            size: entry.size, loadMs: entry.loadTime, renderMs: entry.renderTime,
+          };
+        } else lab.shifts.push({ value: entry.value, startTime: entry.startTime,
+          hadRecentInput: entry.hadRecentInput });
+      }
+    });
+    observer.observe({ type, buffered: true });
+  }
+}
+
 async function browserSamples(base, bundle) {
   const count = Number(process.env.LANDING_MEASURE_SAMPLES || 3);
   assert.ok(Number.isInteger(count) && count >= 1 && count <= 5, 'Sample count must be 1..5.');
@@ -196,20 +247,7 @@ async function browserSamples(base, bundle) {
         reducedMotion: 'reduce', serviceWorkers: 'block' });
       const evidence = evidenceCollector();
       await guardContext(context, base, evidence);
-      await context.addInitScript(() => {
-        window.__landingLab = { lcp: [], shifts: [], supported: PerformanceObserver.supportedEntryTypes };
-        for (const type of ['largest-contentful-paint', 'layout-shift']) {
-          if (!PerformanceObserver.supportedEntryTypes.includes(type)) continue;
-          const observer = new PerformanceObserver(list => {
-            for (const entry of list.getEntries()) {
-              if (type === 'largest-contentful-paint') window.__landingLab.lcp.push(entry.startTime);
-              else window.__landingLab.shifts.push({ value: entry.value, startTime: entry.startTime,
-                hadRecentInput: entry.hadRecentInput });
-            }
-          });
-          observer.observe({ type, buffered: true });
-        }
-      });
+      await context.addInitScript(installLabObservers);
       const page = await context.newPage();
       recordErrors(page, evidence);
       const session = await context.newCDPSession(page);
@@ -234,6 +272,8 @@ async function browserSamples(base, bundle) {
         const resources = performance.getEntriesByType('resource');
         return {
           lcpMs: lab.lcp.length ? lab.lcp.at(-1) : null,
+          lcpCandidate: lab.lcpCandidate,
+          resourceEvidence: lab.resourceEvidence(resources),
           layoutShifts: lab.supported.includes('layout-shift') ? lab.shifts : null,
           fcpMs: fcp?.startTime ?? null,
           domContentLoadedMs: navigation.domContentLoadedEventEnd,
@@ -304,7 +344,7 @@ async function main() {
 }
 
 module.exports = { computeCls, medianFinite, runtimeIdentity, measurementPortal, resolveBuildDirectory,
-  assertPortalLinks, assertBaselinePortal, workingTreeObservation };
+  assertPortalLinks, assertBaselinePortal, workingTreeObservation, installLabObservers };
 
 if (require.main === module) main().catch(error => {
   process.stderr.write(`FAIL ${error.message}\n`);

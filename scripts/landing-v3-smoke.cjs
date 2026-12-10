@@ -155,6 +155,41 @@ async function assertAdvertiserHeaderFlow(page, scenario) {
     scenario + ': compact headers must scroll away; spacious headers retain sticky navigation.');
 }
 
+// Assess the first viewport at normal zoom, not a full-page screenshot.
+async function assertMobileHeroViewport(page, scenario, photoReady = false) {
+  const width = page.viewportSize().width;
+  if (![320, 360, 390, 430].includes(width)) return;
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    const copy = document.querySelector('.landing-hero-copy');
+    await Promise.allSettled(copy.getAnimations({ subtree: true }).map(animation => animation.finished));
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  });
+  const geometry = await page.evaluate(() => {
+    const rect = selector => {
+      const box = document.querySelector(selector).getBoundingClientRect();
+      return { top: box.top, bottom: box.bottom, height: box.height };
+    };
+    const visibleHeight = box => Math.max(0, Math.min(innerHeight, box.bottom) - Math.max(0, box.top));
+    const controls = [...document.querySelectorAll('header .landing-access, header .landing-mobile-menu summary, .landing-hero-actions a')];
+    const scene = rect('.landing-hero-stage .landing-scene');
+    const screen = rect('.landing-hero-stage .landing-screen');
+    return { viewportHeight: innerHeight, header: rect('.landing-header'),
+      cta: rect('.landing-hero-actions .landing-button'), sceneVisible: visibleHeight(scene),
+      screenVisible: visibleHeight(screen), targets: controls.map(node => node.getBoundingClientRect().height) };
+  });
+  const detail = scenario + ': ' + JSON.stringify(geometry);
+  assert.equal(geometry.targets.length, 5, detail);
+  assert.ok(geometry.targets.every(height => height >= 44), 'Mobile touch targets: ' + detail);
+  assert.ok(geometry.cta.top >= 0 && geometry.cta.bottom <= geometry.viewportHeight, 'Primary CTA above fold: ' + detail);
+  assert.ok(geometry.sceneVisible >= 80, 'Product scene must enter the first viewport: ' + detail);
+  if (width >= 390) {
+    assert.ok(geometry.header.height <= 100, 'Compact mobile header: ' + detail);
+    if (photoReady) assert.ok(geometry.screenVisible >= 32, 'Photographed tablet must enter the first viewport: ' + detail);
+  }
+  process.stdout.write('MOBILE_HERO_VIEWPORT ' + detail + '\n');
+}
+
 // Keep the product before optional controls in source and visual flow.
 async function assertCabinPhoto(page, scenario) {
   await page.waitForFunction(() => {
@@ -1396,6 +1431,8 @@ async function main() {
         await assertAdvertiserHeaderFlow(page, `Advertiser ${width}px`);
         await assertAdvertiserProductFirst(page, `Advertiser ${width}px`);
         await assertCabinPhoto(page, `Advertiser ${width}px`);
+        await assertMobileHeroViewport(page, `Advertiser reduced-motion ${width}px`, true);
+        if (screenshots && width <= 430) await page.screenshot({ path: path.join(screenshots, `landing-v5-${width}-advertiser-first-viewport.png`) });
         if (screenshots) {
           // A full-page screenshot alone does not guarantee lazy images loaded.
           await assertQrEditorial(page, width, 'TU RESTAURANTE', 'VER EL MENÚ');
@@ -1603,6 +1640,13 @@ async function main() {
 
         scrollGeometry.push(await collectScrollGeometry(normalPage, 'animated-desktop'));
         await assertCinematicNext(normalPage, 'Animated desktop narrative');
+        for (const width of [320, 360, 390, 430]) {
+          await normalPage.setViewportSize({ width, height: 844 });
+          await assertCabinPhoto(normalPage, `Advertiser normal motion ${width}px`);
+          await assertMobileHeroViewport(normalPage, `Advertiser normal motion ${width}px`, true);
+          await assertNoHorizontalOverflow(normalPage, `Advertiser normal motion ${width}px`);
+          if (screenshots) await normalPage.screenshot({ path: path.join(screenshots, `landing-v5-${width}-advertiser-first-viewport-normal.png`) });
+        }
         await assertNoSideEffects(normal, normalEvidence);
       } finally { await normal.close(); }
     });
@@ -1628,6 +1672,8 @@ async function main() {
           await assertAdvertiserBrand(staticPage);
           await assertAdvertiserHeaderFlow(staticPage, `Advertiser no-JS ${width}px`);
           await assertAdvertiserProductFirst(staticPage, `Advertiser no-JS ${width}px`);
+          await assertMobileHeroViewport(staticPage, `Advertiser no-JS ${width}px`);
+          if (screenshots && width <= 430) await staticPage.screenshot({ path: path.join(screenshots, `landing-v5-${width}-advertiser-first-viewport-no-js.png`) });
           assert.equal(await staticPage.locator('[data-photo-ready]').count(), 0);
           assert.equal(await staticPage.locator('[data-cabin-photo]').evaluate(img => getComputedStyle(img).visibility), 'hidden');
           const chapters = staticPage.locator('#motion-story article');

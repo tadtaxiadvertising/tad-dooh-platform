@@ -234,3 +234,13 @@ test("cinematic captions reserve intrinsic space for the longest chapter without
   assert.match(chapterRule, /grid-area\s*:\s*1\s*\/\s*1/);
   assert.doesNotMatch(chapterRule, /position\s*:\s*absolute/);
 });
+
+test("cinematic chapter indicator follows captions without extra focus targets", () => {
+  assert.match(story, /const chapterLabels = \["La ciudad", "El pasajero", "Los resultados"\] as const/);
+  const rail = story.match(/<div className=\{styles\.progressTrack\} aria-hidden="true">([\s\S]*?)\n        <\/div>/)?.[1];
+  assert.ok(rail);
+  assert.match(rail, /data-story-progress=\{index\}/);
+  assert.match(rail, /style=\{\{ opacity: captions\[index\] \}\}/);
+  assert.doesNotMatch(rail, /<button|<a |tabIndex/);
+  assert.match(storyCss, /\.progressTrack\{display:grid;grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/);
+});

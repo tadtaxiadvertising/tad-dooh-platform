@@ -1661,12 +1661,22 @@ async function main() {
             assert.equal(await exterior.getAttribute('data-exterior-ready'), 'true');
             const photoSurface = await exterior.evaluate(element => {
               const style = getComputedStyle(element);
+              const image = element.querySelector('img');
+              const frame = element.getBoundingClientRect();
+              const stage = element.parentElement.getBoundingClientRect();
               return { shadow: style.boxShadow, filter: style.filter,
-                fit: getComputedStyle(element.querySelector('img')).objectFit };
+                fit: getComputedStyle(image).objectFit,
+                frameRatio: frame.width / frame.height,
+                nativeRatio: image.naturalWidth / image.naturalHeight,
+                insideStage: frame.left >= stage.left - 1 && frame.right <= stage.right + 1 &&
+                  frame.top >= stage.top - 1 && frame.bottom <= stage.bottom + 1 };
             });
             assert.notEqual(photoSurface.shadow, 'none', 'Exterior photo has editorial depth');
             assert.equal(photoSurface.filter, 'none');
             assert.equal(photoSurface.fit, 'contain', 'Keep the complete approved taxi');
+            assert.ok(Math.abs(photoSurface.frameRatio - photoSurface.nativeRatio) < 0.01,
+              'Exterior frame must match the source ratio without letterboxing');
+            assert.equal(photoSurface.insideStage, true, 'Exterior frame stays inside the stage');
           } else if (dominant === 'tablet') {
             await assertStoryCabin(normalPage.locator('[data-tad-stage="tablet"]'),
               'Animated cabin ' + fraction, false, 'TU MARCA');

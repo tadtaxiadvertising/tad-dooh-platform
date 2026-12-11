@@ -198,6 +198,17 @@ function trackCalculatorClick(placement: "header" | "hero" | "benefits") {
   });
 }
 
+function trackParticipationClick(
+  destination: "driver_conditions" | "driver_participation" | "driver_signup",
+  placement: "header" | "hero" | "process" | "final",
+) {
+  trackAnalyticsEvent("cta_clicked", {
+    role: "driver",
+    destination,
+    placement,
+  });
+}
+
 export default function DriverLandingPage() {
   const [channel, setChannel] = useState<DriverChannel>("screen");
   const selectedChannel =
@@ -248,7 +259,13 @@ export default function DriverLandingPage() {
               >
                 Calcula tus oportunidades
               </a>
-              <a href="#como-participar" className={styles.navSection}>
+              <a
+                href="#como-participar"
+                className={styles.navSection}
+                onClick={() =>
+                  trackParticipationClick("driver_participation", "header")
+                }
+              >
                 Cómo participar
               </a>
               <a href="#preguntas" className={styles.navSection}>
@@ -270,11 +287,12 @@ export default function DriverLandingPage() {
                   </a>
                   <a
                     href="#como-participar"
-                    onClick={(e) =>
+                    onClick={(e) => {
+                      trackParticipationClick("driver_participation", "header");
                       e.currentTarget
                         .closest("details")
-                        ?.removeAttribute("open")
-                    }
+                        ?.removeAttribute("open");
+                    }}
                   >
                     Cómo participar
                   </a>
@@ -332,6 +350,12 @@ export default function DriverLandingPage() {
                 <a
                   className={styles.textLink}
                   href={signupEnabled ? "/register" : "#condiciones"}
+                  onClick={() =>
+                    trackParticipationClick(
+                      signupEnabled ? "driver_signup" : "driver_conditions",
+                      "hero",
+                    )
+                  }
                 >
                   {signupEnabled ? "Solicitar registro" : "Ver las condiciones"}{" "}
                   {signupEnabled ? (
@@ -468,7 +492,13 @@ export default function DriverLandingPage() {
                   Primero conoce la propuesta. Después, decide si quieres
                   solicitar tu incorporación.
                 </p>
-                <a className={styles.textLink} href="#condiciones">
+                <a
+                  className={styles.textLink}
+                  href="#condiciones"
+                  onClick={() =>
+                    trackParticipationClick("driver_conditions", "process")
+                  }
+                >
                   Qué necesitas preparar{" "}
                   <ArrowRight size={16} aria-hidden="true" />
                 </a>
@@ -628,6 +658,12 @@ export default function DriverLandingPage() {
                 <a
                   className={styles.primaryButton}
                   href={signupEnabled ? "/register" : "#como-participar"}
+                  onClick={() =>
+                    trackParticipationClick(
+                      signupEnabled ? "driver_signup" : "driver_participation",
+                      "final",
+                    )
+                  }
                 >
                   {signupEnabled
                     ? "Solicitar registro"

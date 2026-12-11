@@ -1465,6 +1465,8 @@ async function main() {
       const qr = page.locator('#interaccion-qr');
       const qrCta = qr.getByRole('link', { name: 'Simula tu campaña', exact: true });
       assert.equal(await qrCta.getAttribute('href'), '#experiencia');
+      const qrCreative = qr.getByRole('link', { name: 'Prueba tu propio anuncio', exact: true });
+      assert.equal(await qrCreative.getAttribute('href'), '#creative-preview-title');
       const cinematicCta = page.locator('#motion-story').getByRole('link', { name: 'Ver la interacción QR', exact: true });
       assert.equal(await cinematicCta.count(), 1);
       assert.equal(await cinematicCta.getAttribute('href'), '#interaccion-qr');
@@ -1497,6 +1499,8 @@ async function main() {
       await studioCta.click();
       await qrCta.click();
       assert.equal(new URL(page.url()).hash, '#experiencia');
+      await qrCreative.press('Enter');
+      assert.equal(new URL(page.url()).hash, '#creative-preview-title');
       await assertCinematicNext(page, 'Static narrative before analytics consent');
       assert.equal(await page.evaluate(() => window.__landingEvents.length), 0,
         'Actual control changes and all tested CTAs must remain silent before opt-in.');
@@ -1593,6 +1597,15 @@ async function main() {
       assert.equal(qrEvents.length, qrCtaBefore + 1, 'QR CTA keyboard activation emits exactly one event');
       assert.deepEqual(qrEvents.at(-1).data, { role: 'advertiser', destination: 'advertiser_lab', placement: 'qr_story' });
       assert.equal(JSON.stringify(qrEvents.at(-1)).includes('fixture-private-qr'), false);
+      await qrCreative.focus();
+      await qrCreative.press('Enter');
+      assert.equal(new URL(page.url()).hash, '#creative-preview-title');
+      const creativeEvents = await readCtaEvents();
+      assert.equal(creativeEvents.length, qrEvents.length + 1);
+      assert.deepEqual(creativeEvents.at(-1), {
+        url: '/', referrer: '', title: '', name: 'cta_clicked',
+        data: { role: 'advertiser', destination: 'creative_preview', placement: 'qr_story' },
+      });
       await brand.fill(originalBrand);
       const cinematicBefore = (await readCtaEvents()).length;
       await assertCinematicNext(page, 'Static narrative with analytics consent');
@@ -1637,6 +1650,8 @@ async function main() {
       await studioCta.click();
       await qrCta.click();
       assert.equal(new URL(page.url()).hash, '#experiencia');
+      await qrCreative.press('Enter');
+      assert.equal(new URL(page.url()).hash, '#creative-preview-title');
       await assertCinematicNext(page, 'Static narrative after analytics revocation');
       assert.equal(await page.evaluate(() => window.__landingEvents.length), previousCount, 'All CTA placements remain silent after revocation');
       await setRangeWithKeyboard(screens, 3);

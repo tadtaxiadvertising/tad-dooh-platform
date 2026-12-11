@@ -1622,8 +1622,20 @@ async function main() {
       await next.press('Enter');
       const events = await page.evaluate(() => window.__landingEvents);
       const budgetCtas = events.filter(event => event.name === 'cta_clicked');
-      assert.equal(budgetCtas.length, ctaBefore + 6, 'Each CTA emits exactly one event');
-      assert.deepEqual(budgetCtas.at(-1).data, { role: 'advertiser', destination: 'advertiser_login', placement: 'simulator_result' });
+      const expectedCtas = [
+        ['advertiser_lab', 'hero'],
+        ['advertiser_lab', 'campaign_journey'],
+        ['advertiser_lab', 'creative_studio'],
+        ['advertiser_lab', 'qr_story'],
+        ['creative_preview', 'qr_story'],
+        ['campaign_qr', 'cinematic_story'],
+        ['advertiser_login', 'simulator_result'],
+      ].map(([destination, placement]) => ({
+        url: '/', referrer: '', title: '', name: 'cta_clicked',
+        data: { role: 'advertiser', destination, placement },
+      }));
+      assert.deepEqual(budgetCtas.slice(ctaBefore), expectedCtas,
+        'Each deliberate CTA emits exactly one expected sanitized event, in order');
       assert.equal(events.some(event => /onboarding_(started|completed)/.test(event.name || '')), false);
       for (const event of events) {
         assert.equal(event.url, '/');

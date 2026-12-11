@@ -203,6 +203,12 @@ export default function DriverLandingPage() {
   const selectedChannel =
     CHANNELS.find((item) => item.id === channel) ?? CHANNELS[0];
 
+  function selectChannel(next: DriverChannel) {
+    if (next === channel) return;
+    setChannel(next);
+    trackAnalyticsEvent("story_step_viewed", { role: "driver", step: next });
+  }
+
   return (
     <>
       <Head>
@@ -359,7 +365,7 @@ export default function DriverLandingPage() {
                       type="button"
                       aria-pressed={channel === item.id}
                       aria-controls="driver-channel-summary"
-                      onClick={() => setChannel(item.id)}
+                      onClick={() => selectChannel(item.id)}
                     >
                       <strong>{String(index + 1).padStart(2, "0")}</strong>
                       {item.label}

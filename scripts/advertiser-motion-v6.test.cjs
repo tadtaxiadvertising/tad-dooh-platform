@@ -230,7 +230,9 @@ test("cinematic narrative leads into QR before the optional creative studio and 
   }
   assert.match(qr, /id="interaccion-qr"/);
   assert.match(qr, /href="#experiencia"[\s\S]*?onClick=\{onSimulatorClick\}/);
-  assert.match(landing, /<PassengerQrStory\s+brandName=\{brandName\}\s+onSimulatorClick=\{\(\) => cta\("advertiser_lab", "qr_story"\)\}\s*\/>/);
+  assert.match(landing, /<PassengerQrStory\s+brandName=\{brandName\}\s+onSimulatorClick=\{\(\) => cta\("advertiser_lab", "qr_story"\)\}\s+onCreativeClick=\{\(\) => cta\("creative_preview", "qr_story"\)\}\s*\/>/);
+  assert.match(qr, /href="#creative-preview-title"[\s\S]*?onClick=\{onCreativeClick\}/);
+  assert.match(studio, /id="creative-preview-title" tabIndex=\{-1\}/);
   assert.match(studio, /href="#experiencia"/);
   assert.match(landing, /href="#experiencia"[\s\S]*?cta\("advertiser_lab", "hero"\)/);
 });

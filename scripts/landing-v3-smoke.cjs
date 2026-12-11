@@ -1419,6 +1419,9 @@ async function main() {
       const months = panel.getByLabel('Duración');
       const journeyCta = page.locator('#como-funciona').getByRole('link', { name: 'Simula tu presupuesto', exact: true });
       assert.equal(await journeyCta.getAttribute('href'), '#experiencia');
+      const studio = page.locator('section[aria-labelledby="creative-preview-title"]');
+      const studioCta = studio.getByRole('link', { name: 'Calcular mi campaña', exact: true });
+      assert.equal(await studioCta.getAttribute('href'), '#experiencia');
       const readCtaEvents = () => page.evaluate(() => window.__landingEvents.filter(event => event.name === 'cta_clicked'));
       const readBudgetEvents = () => page.evaluate(() => window.__landingEvents.filter(event => event.name === 'budget_demo_used'));
       const state = async () => ({ city: await city.inputValue(), objective: await objective.inputValue(),
@@ -1437,8 +1440,10 @@ async function main() {
       await journeyCta.focus();
       await journeyCta.press('Enter');
       assert.equal(new URL(page.url()).hash, '#experiencia');
+      await studioCta.click();
+      assert.equal(new URL(page.url()).hash, '#experiencia');
       assert.equal(await page.evaluate(() => window.__landingEvents.length), 0,
-        'Actual control changes and the journey CTA must remain silent before opt-in.');
+        'Actual control changes and both simulator CTAs must remain silent before opt-in.');
       await page.getByRole('button', { name: 'Configuración de cookies', exact: true }).click();
       await page.getByRole('button', { name: 'Aceptar opcionales', exact: true }).click();
       await oneEvent(() => city.selectOption('stgo'));
@@ -1469,6 +1474,19 @@ async function main() {
       const journeyEvents = await readCtaEvents();
       assert.equal(journeyEvents.length, journeyBefore + 1, 'Journey keyboard activation emits exactly one CTA event');
       assert.deepEqual(journeyEvents.at(-1).data, { role: 'advertiser', destination: 'advertiser_lab', placement: 'campaign_journey' });
+      const studioBefore = (await readCtaEvents()).length;
+      await studio.locator('input[type="file"]').setInputFiles({
+        name: 'fixture-private-creative.png', mimeType: 'image/png',
+        buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jQxkAAAAASUVORK5CYII=', 'base64'),
+      });
+      assert.equal((await readCtaEvents()).length, studioBefore, 'Choosing local media is not a CTA');
+      await studioCta.focus();
+      await studioCta.press('Enter');
+      assert.equal(new URL(page.url()).hash, '#experiencia');
+      const studioEvents = await readCtaEvents();
+      assert.equal(studioEvents.length, studioBefore + 1, 'Studio keyboard activation emits exactly one CTA event');
+      assert.deepEqual(studioEvents.at(-1).data, { role: 'advertiser', destination: 'advertiser_lab', placement: 'creative_studio' });
+      assert.equal(JSON.stringify(studioEvents.at(-1)).includes('fixture-private-creative'), false);
       const next = panel.locator('#campaign-next');
       assert.equal(await next.getAttribute('href'), '/advertiser/login');
       await next.scrollIntoViewIfNeeded();
@@ -1479,7 +1497,7 @@ async function main() {
       await next.press('Enter');
       const events = await page.evaluate(() => window.__landingEvents);
       const budgetCtas = events.filter(event => event.name === 'cta_clicked');
-      assert.equal(budgetCtas.length, ctaBefore + 3, 'Each CTA emits exactly one event');
+      assert.equal(budgetCtas.length, ctaBefore + 4, 'Each CTA emits exactly one event');
       assert.deepEqual(budgetCtas.at(-1).data, { role: 'advertiser', destination: 'advertiser_login', placement: 'simulator_result' });
       assert.equal(events.some(event => /onboarding_(started|completed)/.test(event.name || '')), false);
       for (const event of events) {
@@ -1504,6 +1522,7 @@ async function main() {
       await next.focus();
       await next.press('Enter');
       await journeyCta.click();
+      await studioCta.click();
       assert.equal(new URL(page.url()).hash, '#experiencia');
       assert.equal(await page.evaluate(() => window.__landingEvents.length), previousCount, 'All CTA placements remain silent after revocation');
       await setRangeWithKeyboard(screens, 3);

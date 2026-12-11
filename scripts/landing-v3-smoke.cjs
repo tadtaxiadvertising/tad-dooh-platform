@@ -1430,7 +1430,14 @@ async function main() {
       assert.equal(await cinematicCta.getAttribute('href'), '#interaccion-qr');
       const readCtaEvents = () => page.evaluate(() => window.__landingEvents.filter(event => event.name === 'cta_clicked'));
       const readBudgetEvents = () => page.evaluate(() => window.__landingEvents.filter(event => event.name === 'budget_demo_used'));
-      const state = async () => ({ city: await city.inputValue(), objective: await objective.inputValue(),
+      const readStoryEvents = () => page.evaluate(() => window.__landingEvents.filter(event => event.name === 'story_step_viewed'));
+      const storySteps = page.locator('#recorrido-campana button[aria-pressed]');
+      assert.equal(await storySteps.count(), 4);
+      await storySteps.nth(0).press('Enter');
+      await storySteps.nth(1).press('Enter');
+      assert.equal(await storySteps.nth(1).getAttribute('aria-pressed'), 'true');
+      assert.deepEqual(await readStoryEvents(), [], 'Story changes without consent remain silent');
+      const state = async () => ({ role: 'advertiser', city: await city.inputValue(), objective: await objective.inputValue(),
         screens: Number(await screens.inputValue()), months: Number(await months.inputValue()),
         includeProduction: await production.isChecked() });
       const oneEvent = async action => {
@@ -1454,6 +1461,20 @@ async function main() {
         'Actual control changes and all tested CTAs must remain silent before opt-in.');
       await page.getByRole('button', { name: 'Configuración de cookies', exact: true }).click();
       await page.getByRole('button', { name: 'Aceptar opcionales', exact: true }).click();
+      assert.deepEqual(await readStoryEvents(), [], 'Opt-in alone does not replay story changes');
+      await storySteps.nth(1).press('Enter');
+      assert.deepEqual(await readStoryEvents(), [], 'Active chapter does not emit again');
+      for (const [index, step] of [[2, 'playback'], [3, 'report'], [0, 'campaign'], [1, 'screen']]) {
+        const before = (await readStoryEvents()).length;
+        await storySteps.nth(index).press('Enter');
+        assert.equal(await storySteps.nth(index).getAttribute('aria-pressed'), 'true');
+        const observed = await readStoryEvents();
+        assert.equal(observed.length, before + 1);
+        assert.deepEqual(observed.at(-1), {
+          url: '/', referrer: '', title: '', name: 'story_step_viewed',
+          data: { role: 'advertiser', step },
+        });
+      }
       await oneEvent(() => city.selectOption('stgo'));
       await oneEvent(() => objective.selectOption('launch'));
       await oneEvent(() => production.uncheck());

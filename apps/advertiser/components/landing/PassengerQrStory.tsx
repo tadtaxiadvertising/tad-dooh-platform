@@ -335,6 +335,11 @@ export default function PassengerQrStory({
             <ScanLine size={18} aria-hidden="true" />
             {scanned ? "Reiniciar demostración" : "Simular escaneo del QR"}
           </button>
+          {scanned && (
+            <a className={styles.offerJump} href="#qr-demo-destination">
+              Ver oferta simulada <ArrowRight size={18} aria-hidden="true" />
+            </a>
+          )}
           <p>Prueba local: no requiere cámara ni envía datos.</p>
         </div>
         <div className={styles.connector} aria-hidden="true">
@@ -344,7 +349,11 @@ export default function PassengerQrStory({
           <div className={styles.sceneLabel}>03 / DESTINO MÓVIL</div>
           <div className={styles.phone}>
             <div className={styles.speaker} aria-hidden="true" />
-            <div className={styles.destination} id="qr-demo-destination">
+            <div
+              className={styles.destination}
+              id="qr-demo-destination"
+              tabIndex={-1}
+            >
               <small>{displayBrand} · DEMO</small>
               <span className={styles.offerIcon}>
                 {scanned ? (

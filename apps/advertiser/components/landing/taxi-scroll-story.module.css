@@ -23,6 +23,8 @@
 .artTop,.artBottom{position:absolute;z-index:8;display:flex;align-items:center;justify-content:space-between;left:22px;right:22px;font-size:9px;font-weight:800;letter-spacing:.10em;color:#6b6b63;gap:10px}
 .artTop{top:20px}.artBottom{bottom:20px}
 .taxiScene,.tabletScene,.reportScene{position:absolute;inset:0;display:grid;place-items:center;will-change:transform,opacity}
+/* Clip the stationary stage, not the independently moving photo plate. */
+.sceneMask { position: absolute; inset: 0; pointer-events: none; }
 .sun{position:absolute;width:240px;height:240px;border-radius:50%;background:#fbd32d;top:16%;right:12%;box-shadow:0 0 0 80px #fbd32d15}
 .route{position:absolute;width:115%;height:80px;bottom:22%;left:-8%;background:#d9d9d3;transform:skewY(-7deg);display:flex;align-items:center;justify-content:space-around}
 .route i{background:white;width:10%;height:3px}

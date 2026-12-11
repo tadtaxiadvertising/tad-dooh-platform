@@ -81,7 +81,7 @@ export default function CreativePreview({
         <p className={styles.eyebrow}>
           ESTUDIO CREATIVO · DEMOSTRACIÓN GRATUITA
         </p>
-        <h2 id="creative-preview-title">
+        <h2 id="creative-preview-title" tabIndex={-1}>
           Tu marca, <span>en el recorrido.</span>
         </h2>
         <p>

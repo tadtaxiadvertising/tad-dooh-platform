@@ -69,7 +69,8 @@ test("Driver chapters are reversible and do not change the earnings helper", () 
 
   assert.match(landing, /const \[channel, setChannel\] = useState<DriverChannel>\("screen"\)/);
   assert.match(landing, /aria-pressed=\{channel === item\.id\}/);
-  assert.match(landing, /onClick=\{\(\) => setChannel\(item\.id\)\}/);
+  assert.match(landing, /onClick=\{\(\) => selectChannel\(item\.id\)\}/);
+  assert.match(landing, /function selectChannel\(next: DriverChannel\) \{\s*if \(next === channel\) return;\s*setChannel\(next\);\s*trackAnalyticsEvent\("story_step_viewed", \{ role: "driver", step: next \}\);/);
   assert.match(landing, /<DriverChannelJourney channel=\{channel\}/);
   assert.match(landing, /<DriverHeroVisual \/>/);
   assert.match(landing, /id="driver-channel-summary"/);

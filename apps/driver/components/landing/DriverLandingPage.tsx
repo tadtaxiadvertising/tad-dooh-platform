@@ -642,10 +642,7 @@ export default function DriverLandingPage() {
               <a href="/politica-de-cookies">Política de cookies</a>
               <a href="/politica-de-privacidad">Privacidad</a>
               <a href="/terminos-de-servicio">Términos</a>
-              <a
-                href="/driver/login"
-                onClick={() => trackLoginClick("footer")}
-              >
+              <a href="/driver/login" onClick={() => trackLoginClick("footer")}>
                 Portal de conductor
               </a>
               <a href="https://tad.anunciante.ibusiness.com.do/">

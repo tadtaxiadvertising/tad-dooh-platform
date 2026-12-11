@@ -466,6 +466,7 @@ async function main() {
       const links = [
         ['header', '#como-participar', page.locator('header a[href="#como-participar"]:visible')],
         ['hero', heroHref, page.locator('section[aria-labelledby="hero-title"] a[href="' + heroHref + '"]')],
+        ['simulator_result', finalHref, page.locator('#calculadora a[href="' + finalHref + '"]')],
         ['process', '#condiciones', page.locator('#como-participar a[href="#condiciones"]')],
         ['final', finalHref, page.locator('section[aria-labelledby="closing-title"] a[href="' + finalHref + '"]')],
       ];
@@ -521,7 +522,7 @@ async function main() {
       await reject.waitFor({ state: 'hidden' });
       for (const [, href, link] of links) await activate(href, link, false);
       await mobile();
-      assert.equal((await events()).length, 5, 'All participation links remain silent after revocation');
+      assert.equal((await events()).length, 6, 'All participation links, including calculator result, remain silent after revocation');
       await page.evaluate(() => { delete window.umami; document.activeElement?.blur(); window.scrollTo(0, 0); });
     });
 

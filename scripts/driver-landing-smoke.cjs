@@ -358,7 +358,7 @@ async function main() {
       await assertInlineCookieSettings(page, 'Driver');
     });
 
-    await check('Driver login CTA placements respect real analytics consent', async () => {
+    await check('Driver login and calculator CTA placements respect real analytics consent', async () => {
       await page.evaluate(() => {
         window.__driverCtaEvents = [];
         window.umami = { track: callback => window.__driverCtaEvents.push(callback({
@@ -383,7 +383,37 @@ async function main() {
         } else await link.click();
         assert.equal(new URL(page.url()).pathname, '/');
       };
+      const calculatorLinks = [
+        ['header', page.locator('header a[href="#calculadora"]:visible')],
+        ['hero', page.locator('section[aria-labelledby="hero-title"] a[href="#calculadora"]')],
+        ['benefits', page.locator('section[aria-labelledby="benefits-title"] a[href="#calculadora"]')],
+      ];
+      const activateCalculator = async (link, keyboard) => {
+        assert.equal(await link.count(), 1);
+        assert.equal(await link.getAttribute('href'), '#calculadora');
+        if (keyboard) {
+          await link.focus();
+          await link.press('Enter');
+        } else await link.click();
+        await page.waitForURL(url => url.hash === '#calculadora');
+        assert.equal(new URL(page.url()).pathname, '/');
+      };
+      const activateMobileCalculator = async () => {
+        const viewport = page.viewportSize();
+        try {
+          await page.setViewportSize({ width: 390, height: 844 });
+          const menu = page.locator('header details');
+          await menu.locator('summary').press('Enter');
+          assert.equal(await menu.evaluate(element => element.open), true);
+          await activateCalculator(menu.locator('a[href="#calculadora"]'), true);
+          assert.equal(await menu.evaluate(element => element.open), false);
+        } finally {
+          await page.setViewportSize(viewport);
+        }
+      };
       for (const [, link] of links) await activate(link, true);
+      for (const [, link] of calculatorLinks) await activateCalculator(link, true);
+      await activateMobileCalculator();
       assert.deepEqual(await events(), []);
       await settings.click();
       await page.getByRole('button', { name: 'Aceptar opcionales', exact: true }).click();
@@ -397,12 +427,28 @@ async function main() {
           data: { role: 'driver', destination: 'driver_login', placement },
         });
       }
+      const assertCalculatorEvent = async (placement, action) => {
+        const before = (await events()).length;
+        await action();
+        const observed = await events();
+        assert.equal(observed.length, before + 1, 'Each calculator CTA emits one event');
+        assert.deepEqual(observed.at(-1), {
+          url: '/', referrer: '', title: '', name: 'cta_clicked',
+          data: { role: 'driver', destination: 'driver_lab', placement },
+        });
+      };
+      for (const [placement, link] of calculatorLinks) {
+        await assertCalculatorEvent(placement, () => activateCalculator(link, true));
+      }
+      await assertCalculatorEvent('header', activateMobileCalculator);
       await settings.click();
       const reject = page.getByRole('button', { name: 'Rechazar opcionales', exact: true });
       await reject.click();
       await reject.waitFor({ state: 'hidden' });
       for (const [, link] of links) await activate(link, false);
-      assert.equal((await events()).length, 3, 'All login placements remain silent after revocation');
+      for (const [, link] of calculatorLinks) await activateCalculator(link, false);
+      await activateMobileCalculator();
+      assert.equal((await events()).length, 7, 'All login and calculator placements remain silent after revocation');
       await page.evaluate(() => { delete window.umami; document.activeElement?.blur(); window.scrollTo(0, 0); });
     });
 

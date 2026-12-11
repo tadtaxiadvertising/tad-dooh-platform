@@ -582,7 +582,7 @@ export default function DriverLandingPage() {
               <p>
                 {signupEnabled
                   ? "Solicita tu registro y espera la revisión de tu perfil. La participación requiere aprobación y las condiciones aplicables."
-                  : "Por ahora, explora el proceso y las condiciones. Si ya formas parte de TAD, tu portal de conductor está aquí."}
+                  : "El registro público no está disponible en este momento. Conoce el proceso y las condiciones. Si ya tienes cuenta, accede a tu portal de conductor."}
               </p>
               <div className={styles.actions}>
                 <a

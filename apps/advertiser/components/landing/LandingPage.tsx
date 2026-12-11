@@ -212,9 +212,27 @@ export default function LandingPage() {
     // Range completion alone is not usage. Require a changed input during
     // the current consent decision; never replay an earlier denied change.
     if (!explicitChange && rangeConsent !== consent.savedAt) return;
+    // Keep the historical contract explicit: never forward an entire UI
+    // state object or arbitrary strings to the analytics provider.
+    if (
+      !Object.keys(CITIES).includes(snapshot.city) ||
+      !Object.keys(OBJECTIVES).includes(snapshot.objective) ||
+      !Number.isInteger(snapshot.screens) ||
+      snapshot.screens < 1 ||
+      snapshot.screens > 15 ||
+      !Number.isInteger(snapshot.months) ||
+      snapshot.months < 1 ||
+      snapshot.months > 12 ||
+      typeof snapshot.includeProduction !== "boolean"
+    )
+      return;
     trackAnalyticsEvent("budget_demo_used", {
       role: "advertiser",
-      ...snapshot,
+      city: snapshot.city,
+      objective: snapshot.objective,
+      screens: snapshot.screens,
+      months: snapshot.months,
+      includeProduction: snapshot.includeProduction,
     });
   };
 

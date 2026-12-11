@@ -903,4 +903,10 @@
   .landing :global(.landing-header .landing-brand > :not(small)) { max-width: 100px; }
   .landing :global(.landing-mobile-menu summary) { padding-inline: 4px; }
   .landing :global(.landing-access) { padding-inline: 9px; gap: 6px; }
+
+  /* At 320px the five-line headline delays the approved tablet photograph.
+     Recover vertical space without changing reading order or touch targets. */
+  .landing :global(.landing-hero) { padding-top: 18px; row-gap: 12px; }
+  .landing :global(.landing-hero-copy > h1) { font-size: clamp(2.125rem, 10vw, 2.3125rem); margin: 10px 0 12px; }
+  .landing :global(.landing-hero-copy > .landing-lead) { margin-bottom: 14px; }
 }

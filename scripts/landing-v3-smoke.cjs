@@ -176,7 +176,9 @@ async function assertMobileHeroViewport(page, scenario, photoReady = false) {
     const screen = rect('.landing-hero-stage .landing-screen');
     return { viewportHeight: innerHeight, header: rect('.landing-header'),
       cta: rect('.landing-hero-actions .landing-button'), sceneVisible: visibleHeight(scene),
-      screenVisible: visibleHeight(screen), targets: controls.map(node => node.getBoundingClientRect().height) };
+      screenVisible: visibleHeight(screen), targets: controls.map(node => node.getBoundingClientRect().height),
+      headingFont: parseFloat(getComputedStyle(document.querySelector('#hero-title')).fontSize),
+      leadFont: parseFloat(getComputedStyle(document.querySelector('.landing-hero-copy > .landing-lead')).fontSize) };
   });
   const detail = scenario + ': ' + JSON.stringify(geometry);
   assert.equal(geometry.targets.length, 5, detail);
@@ -186,7 +188,12 @@ async function assertMobileHeroViewport(page, scenario, photoReady = false) {
   assert.ok(geometry.header.height <= 80, 'Compact single-row mobile header: ' + detail);
   if (photoReady) assert.ok(geometry.screenVisible >= 32, 'Photographed tablet must enter the first viewport: ' + detail);
   if (width === 320) {
-    assert.ok(geometry.sceneVisible >= 175, 'Recover product visibility at 320px: ' + detail);
+    assert.ok(geometry.headingFont >= 34 && geometry.leadFont >= 16, 'Preserve headline and body readability at 320px: ' + detail);
+    assert.ok(geometry.sceneVisible >= 205, 'Recover product visibility at 320px: ' + detail);
+    if (geometry.viewportHeight === 844) {
+      assert.ok(geometry.cta.bottom <= 525, 'Bring primary CTA forward versus 542px baseline: ' + detail);
+      if (photoReady) assert.ok(geometry.screenVisible >= 100, 'Reveal more of the photographed tablet: ' + detail);
+    }
   }
   process.stdout.write('MOBILE_HERO_VIEWPORT ' + detail + '\n');
 }

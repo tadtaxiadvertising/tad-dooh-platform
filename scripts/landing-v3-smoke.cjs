@@ -1422,6 +1422,9 @@ async function main() {
       const studio = page.locator('section[aria-labelledby="creative-preview-title"]');
       const studioCta = studio.getByRole('link', { name: 'Calcular mi campaña', exact: true });
       assert.equal(await studioCta.getAttribute('href'), '#experiencia');
+      const qr = page.locator('#interaccion-qr');
+      const qrCta = qr.getByRole('link', { name: 'Simula tu campaña', exact: true });
+      assert.equal(await qrCta.getAttribute('href'), '#experiencia');
       const readCtaEvents = () => page.evaluate(() => window.__landingEvents.filter(event => event.name === 'cta_clicked'));
       const readBudgetEvents = () => page.evaluate(() => window.__landingEvents.filter(event => event.name === 'budget_demo_used'));
       const state = async () => ({ city: await city.inputValue(), objective: await objective.inputValue(),
@@ -1441,9 +1444,10 @@ async function main() {
       await journeyCta.press('Enter');
       assert.equal(new URL(page.url()).hash, '#experiencia');
       await studioCta.click();
+      await qrCta.click();
       assert.equal(new URL(page.url()).hash, '#experiencia');
       assert.equal(await page.evaluate(() => window.__landingEvents.length), 0,
-        'Actual control changes and both simulator CTAs must remain silent before opt-in.');
+        'Actual control changes and all three simulator CTAs must remain silent before opt-in.');
       await page.getByRole('button', { name: 'Configuración de cookies', exact: true }).click();
       await page.getByRole('button', { name: 'Aceptar opcionales', exact: true }).click();
       await oneEvent(() => city.selectOption('stgo'));
@@ -1487,6 +1491,29 @@ async function main() {
       assert.equal(studioEvents.length, studioBefore + 1, 'Studio keyboard activation emits exactly one CTA event');
       assert.deepEqual(studioEvents.at(-1).data, { role: 'advertiser', destination: 'advertiser_lab', placement: 'creative_studio' });
       assert.equal(JSON.stringify(studioEvents.at(-1)).includes('fixture-private-creative'), false);
+      const qrBefore = await page.evaluate(() => window.__landingEvents.length);
+      const brand = page.locator('#hero-brand-name');
+      const originalBrand = await brand.inputValue();
+      await brand.fill('fixture-private-qr');
+      const qrVisual = qr.locator('[data-promotion]');
+      if (await qrVisual.getAttribute('data-scanned') === 'true') {
+        await qr.getByRole('button', { name: 'Reiniciar demostración', exact: true }).click();
+      }
+      await qr.getByRole('button', { name: 'Simular escaneo del QR', exact: true }).press('Enter');
+      assert.equal(await qrVisual.getAttribute('data-scanned'), 'true');
+      await qr.getByRole('button', { name: 'Reiniciar demostración', exact: true }).press('Enter');
+      assert.equal(await qrVisual.getAttribute('data-scanned'), 'false');
+      assert.equal(await page.evaluate(() => window.__landingEvents.length), qrBefore,
+        'Brand editing and simulated scan/reset must not emit analytics');
+      const qrCtaBefore = (await readCtaEvents()).length;
+      await qrCta.focus();
+      await qrCta.press('Enter');
+      assert.equal(new URL(page.url()).hash, '#experiencia');
+      const qrEvents = await readCtaEvents();
+      assert.equal(qrEvents.length, qrCtaBefore + 1, 'QR CTA keyboard activation emits exactly one event');
+      assert.deepEqual(qrEvents.at(-1).data, { role: 'advertiser', destination: 'advertiser_lab', placement: 'qr_story' });
+      assert.equal(JSON.stringify(qrEvents.at(-1)).includes('fixture-private-qr'), false);
+      await brand.fill(originalBrand);
       const next = panel.locator('#campaign-next');
       assert.equal(await next.getAttribute('href'), '/advertiser/login');
       await next.scrollIntoViewIfNeeded();
@@ -1497,7 +1524,7 @@ async function main() {
       await next.press('Enter');
       const events = await page.evaluate(() => window.__landingEvents);
       const budgetCtas = events.filter(event => event.name === 'cta_clicked');
-      assert.equal(budgetCtas.length, ctaBefore + 4, 'Each CTA emits exactly one event');
+      assert.equal(budgetCtas.length, ctaBefore + 5, 'Each CTA emits exactly one event');
       assert.deepEqual(budgetCtas.at(-1).data, { role: 'advertiser', destination: 'advertiser_login', placement: 'simulator_result' });
       assert.equal(events.some(event => /onboarding_(started|completed)/.test(event.name || '')), false);
       for (const event of events) {
@@ -1523,6 +1550,7 @@ async function main() {
       await next.press('Enter');
       await journeyCta.click();
       await studioCta.click();
+      await qrCta.click();
       assert.equal(new URL(page.url()).hash, '#experiencia');
       assert.equal(await page.evaluate(() => window.__landingEvents.length), previousCount, 'All CTA placements remain silent after revocation');
       await setRangeWithKeyboard(screens, 3);

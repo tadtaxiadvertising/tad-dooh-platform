@@ -14,6 +14,7 @@ import styles from "./taxi-scroll-story.module.css";
 type Props = {
   city: DemoCity;
   brandName: string;
+  onQrClick?: () => void;
 };
 
 const scenes = [
@@ -226,7 +227,7 @@ function ReportMetricGuide() {
  * Without JavaScript, on mobile, and with reduced motion, the three chapters
  * remain readable as static editorial cards.
  */
-export default function TaxiScrollStory({ city, brandName }: Props) {
+export default function TaxiScrollStory({ city, brandName, onQrClick }: Props) {
   const sectionRef = useRef<HTMLElement>(null);
   const [ready, setReady] = useState(false);
   const reducedMotion = useReducedMotion();
@@ -345,7 +346,11 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
                 </li>
               ))}
             </ol>
-            <a className={styles.link} href="#interaccion-qr">
+            <a
+              className={styles.link}
+              href="#interaccion-qr"
+              onClick={onQrClick}
+            >
               Ver la interacción QR <span aria-hidden="true">↗</span>
             </a>
           </div>
@@ -501,7 +506,7 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
             )}
           </article>
         ))}
-        <a className={styles.link} href="#interaccion-qr">
+        <a className={styles.link} href="#interaccion-qr" onClick={onQrClick}>
           Ver la interacción QR <span aria-hidden="true">↗</span>
         </a>
       </div>

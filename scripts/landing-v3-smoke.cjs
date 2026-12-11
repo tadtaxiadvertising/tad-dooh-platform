@@ -1425,6 +1425,9 @@ async function main() {
       const qr = page.locator('#interaccion-qr');
       const qrCta = qr.getByRole('link', { name: 'Simula tu campaña', exact: true });
       assert.equal(await qrCta.getAttribute('href'), '#experiencia');
+      const cinematicCta = page.locator('#motion-story').getByRole('link', { name: 'Ver la interacción QR', exact: true });
+      assert.equal(await cinematicCta.count(), 1);
+      assert.equal(await cinematicCta.getAttribute('href'), '#interaccion-qr');
       const readCtaEvents = () => page.evaluate(() => window.__landingEvents.filter(event => event.name === 'cta_clicked'));
       const readBudgetEvents = () => page.evaluate(() => window.__landingEvents.filter(event => event.name === 'budget_demo_used'));
       const state = async () => ({ city: await city.inputValue(), objective: await objective.inputValue(),
@@ -1446,8 +1449,9 @@ async function main() {
       await studioCta.click();
       await qrCta.click();
       assert.equal(new URL(page.url()).hash, '#experiencia');
+      await assertCinematicNext(page, 'Static narrative before analytics consent');
       assert.equal(await page.evaluate(() => window.__landingEvents.length), 0,
-        'Actual control changes and all three simulator CTAs must remain silent before opt-in.');
+        'Actual control changes and all tested CTAs must remain silent before opt-in.');
       await page.getByRole('button', { name: 'Configuración de cookies', exact: true }).click();
       await page.getByRole('button', { name: 'Aceptar opcionales', exact: true }).click();
       await oneEvent(() => city.selectOption('stgo'));
@@ -1514,6 +1518,11 @@ async function main() {
       assert.deepEqual(qrEvents.at(-1).data, { role: 'advertiser', destination: 'advertiser_lab', placement: 'qr_story' });
       assert.equal(JSON.stringify(qrEvents.at(-1)).includes('fixture-private-qr'), false);
       await brand.fill(originalBrand);
+      const cinematicBefore = (await readCtaEvents()).length;
+      await assertCinematicNext(page, 'Static narrative with analytics consent');
+      const cinematicEvents = await readCtaEvents();
+      assert.equal(cinematicEvents.length, cinematicBefore + 1);
+      assert.deepEqual(cinematicEvents.at(-1).data, { role: 'advertiser', destination: 'campaign_qr', placement: 'cinematic_story' });
       const next = panel.locator('#campaign-next');
       assert.equal(await next.getAttribute('href'), '/advertiser/login');
       await next.scrollIntoViewIfNeeded();
@@ -1524,7 +1533,7 @@ async function main() {
       await next.press('Enter');
       const events = await page.evaluate(() => window.__landingEvents);
       const budgetCtas = events.filter(event => event.name === 'cta_clicked');
-      assert.equal(budgetCtas.length, ctaBefore + 5, 'Each CTA emits exactly one event');
+      assert.equal(budgetCtas.length, ctaBefore + 6, 'Each CTA emits exactly one event');
       assert.deepEqual(budgetCtas.at(-1).data, { role: 'advertiser', destination: 'advertiser_login', placement: 'simulator_result' });
       assert.equal(events.some(event => /onboarding_(started|completed)/.test(event.name || '')), false);
       for (const event of events) {
@@ -1552,6 +1561,7 @@ async function main() {
       await studioCta.click();
       await qrCta.click();
       assert.equal(new URL(page.url()).hash, '#experiencia');
+      await assertCinematicNext(page, 'Static narrative after analytics revocation');
       assert.equal(await page.evaluate(() => window.__landingEvents.length), previousCount, 'All CTA placements remain silent after revocation');
       await setRangeWithKeyboard(screens, 3);
       await setRangeWithKeyboard(months, 2);
@@ -2093,7 +2103,32 @@ async function main() {
         process.stdout.write('CINEMATIC_SCROLL_PROFILE ' + JSON.stringify(scrollReport) + '\n');
         if (screenshots) fs.writeFileSync(path.join(screenshots, 'advertiser-cinematic-scroll-profile.json'),
           JSON.stringify(scrollReport, null, 2) + '\n');
-        await assertCinematicNext(normalPage, 'Animated desktop narrative');
+        await normalPage.evaluate(() => {
+          window.__cinematicCtaEvents = [];
+          window.umami = { track: callback => window.__cinematicCtaEvents.push(callback({
+            url: '/fixture-private?token=fixture', referrer: 'fixture-private', title: 'fixture-private',
+          })) };
+        });
+        const cinematicEvents = () => normalPage.evaluate(() => window.__cinematicCtaEvents.filter(event => event.name === 'cta_clicked'));
+        await assertCinematicNext(normalPage, 'Animated desktop narrative before consent');
+        assert.equal((await cinematicEvents()).length, 0);
+        await normalPage.getByRole('button', { name: 'Configuración de cookies', exact: true }).click();
+        await normalPage.getByRole('button', { name: 'Aceptar opcionales', exact: true }).click();
+        const beforeCinematicScroll = (await cinematicEvents()).length;
+        await motionOpacityAt(0.07, 'taxi');
+        await motionOpacityAt(0.92, 'report');
+        assert.equal((await cinematicEvents()).length, beforeCinematicScroll, 'Scroll alone is not a CTA');
+        await assertCinematicNext(normalPage, 'Animated desktop narrative with consent');
+        const acceptedCinematic = await cinematicEvents();
+        assert.equal(acceptedCinematic.length, beforeCinematicScroll + 1);
+        assert.deepEqual(acceptedCinematic.at(-1), {
+          url: '/', referrer: '', title: '', name: 'cta_clicked',
+          data: { role: 'advertiser', destination: 'campaign_qr', placement: 'cinematic_story' },
+        });
+        await normalPage.getByRole('button', { name: 'Configuración de cookies', exact: true }).click();
+        await rejectCookies(normalPage);
+        await assertCinematicNext(normalPage, 'Animated desktop narrative after revocation');
+        assert.equal((await cinematicEvents()).length, acceptedCinematic.length);
         for (const width of [320, 360, 390, 430]) {
           await normalPage.setViewportSize({ width, height: 844 });
           await assertCabinPhoto(normalPage, `Advertiser normal motion ${width}px`);

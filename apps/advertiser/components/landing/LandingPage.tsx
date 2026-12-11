@@ -18,6 +18,7 @@ import {
 import CookieBanner from "@tad/ui/components/CookieBanner";
 import {
   hasCookieConsent,
+  readCookieConsent,
   trackAnalyticsEvent,
 } from "@tad/services/cookie-consent";
 import {
@@ -98,7 +99,10 @@ export default function LandingPage() {
     }
     setReferral(code);
   }, []);
-  const previousPreview = useRef("");
+  const previousPreview = useRef(
+    `${city}:${objective}:${screens}:${months}:${includeProduction}`,
+  );
+  const pendingRangeConsent = useRef<number | null>(null);
   const simulatorEngaged = useRef(false);
   const links = landingLinks();
   const config = {
@@ -166,6 +170,12 @@ export default function LandingPage() {
     trackAnalyticsEvent("simulator_engaged", { role: "advertiser" });
   }
 
+  function markRangeChange() {
+    const consent = readCookieConsent();
+    pendingRangeConsent.current = consent?.analytics ? consent.savedAt : null;
+    recordSimulatorEngagement();
+  }
+
   const recordPreview = (
     patch: Partial<{
       city: DemoCity;
@@ -186,8 +196,22 @@ export default function LandingPage() {
       ...patch,
     };
     const key = `${snapshot.city}:${snapshot.objective}:${snapshot.screens}:${snapshot.months}:${snapshot.includeProduction}`;
-    if (previousPreview.current === key) return;
+    const changed = previousPreview.current !== key;
     previousPreview.current = key;
+    const rangeConsent = pendingRangeConsent.current;
+    pendingRangeConsent.current = null;
+    const consent = readCookieConsent();
+    if (!changed || !consent?.analytics) return;
+    const explicitChange =
+      (patch.city !== undefined && patch.city !== city) ||
+      (patch.objective !== undefined && patch.objective !== objective) ||
+      (patch.screens !== undefined && patch.screens !== screens) ||
+      (patch.months !== undefined && patch.months !== months) ||
+      (patch.includeProduction !== undefined &&
+        patch.includeProduction !== includeProduction);
+    // Range completion alone is not usage. Require a changed input during
+    // the current consent decision; never replay an earlier denied change.
+    if (!explicitChange && rangeConsent !== consent.savedAt) return;
     trackAnalyticsEvent("budget_demo_used", {
       role: "advertiser",
       ...snapshot,
@@ -567,7 +591,7 @@ export default function LandingPage() {
                 aria-valuetext={`${screens} pantallas`}
                 onChange={(e) => {
                   const next = Number(e.target.value);
-                  if (next !== screens) recordSimulatorEngagement();
+                  if (next !== screens) markRangeChange();
                   setScreens(next);
                 }}
                 onBlur={() => recordPreview()}
@@ -596,7 +620,7 @@ export default function LandingPage() {
                 aria-valuetext={`${months} meses`}
                 onChange={(e) => {
                   const next = Number(e.target.value);
-                  if (next !== months) recordSimulatorEngagement();
+                  if (next !== months) markRangeChange();
                   setMonths(next);
                 }}
                 onBlur={() => recordPreview()}

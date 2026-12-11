@@ -533,7 +533,7 @@ async function main() {
           url: '/fixture-private?token=fixture', referrer: 'fixture-private', title: 'fixture-private',
         })) };
       });
-      const events = () => page.evaluate(() => window.__driverDemoEvents.filter(event => event.name === 'earnings_demo_used'));
+      const events = () => page.evaluate(() => window.__driverDemoEvents.filter(event => event.name === 'earnings_demo_used' || event.name === 'simulator_engaged'));
       const settings = page.getByRole('button', { name: 'Configuración de cookies', exact: true });
       const ads = page.locator('#driver-lab-ads');
       const sales = page.locator('#driver-lab-sales');
@@ -556,12 +556,14 @@ async function main() {
       assert.equal(monetaryAmount(await total.innerText()), 1500);
       assert.deepEqual(await events(), [{
         url: '/', referrer: '', title: '', name: 'earnings_demo_used', data: { role: 'driver' },
+      }, {
+        url: '/', referrer: '', title: '', name: 'simulator_engaged', data: { role: 'driver' },
       }]);
       await referrals.press('ArrowRight');
       await ads.press('ArrowRight');
       await ads.press('ArrowRight');
       await ads.press('Tab');
-      assert.equal((await events()).length, 1, 'Subsequent changes and blur do not duplicate the engagement event');
+      assert.equal((await events()).length, 2, 'Subsequent changes and blur do not duplicate either engagement event');
       await settings.click();
       const reject = page.getByRole('button', { name: 'Rechazar opcionales', exact: true });
       await reject.click();
@@ -570,7 +572,7 @@ async function main() {
       await setRangeWithKeyboard(sales, 1);
       await setRangeWithKeyboard(referrals, 1);
       assert.equal(monetaryAmount(await total.innerText()), 5000);
-      assert.equal((await events()).length, 1, 'Revoked consent remains silent and defaults restored');
+      assert.equal((await events()).length, 2, 'Revoked consent remains silent and defaults restored');
       await page.evaluate(() => { delete window.umami; document.activeElement?.blur(); window.scrollTo(0, 0); });
     });
 

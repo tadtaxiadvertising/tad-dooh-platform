@@ -1,0 +1,104 @@
+name: Landing analytics HTTP contract
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/landing-analytics-transport.yml'
+      - 'scripts/landing-analytics-transport.cjs'
+      - 'scripts/cookie-qa-tracker.cjs'
+      - 'packages/services/cookie-consent.ts'
+      - 'packages/ui/components/ConsentAnalytics.tsx'
+      - 'packages/ui/components/CookieBanner.tsx'
+      - 'apps/advertiser/components/landing/**'
+      - 'apps/driver/components/landing/**'
+      - 'apps/driver/pages/_app.tsx'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  local-analytics-http:
+    name: Consented landing analytics over loopback HTTP
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Check override parity
+        run: node --test scripts/pnpm-overrides-contract.test.cjs
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install Chromium
+        run: pnpm --filter driver exec playwright install --with-deps chromium
+      - name: Build production-equivalent public portals
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+          NEXT_PUBLIC_UMAMI_ID: "cookie-qa"
+          NEXT_PUBLIC_UMAMI_URL: "http://127.0.0.1:3199/script.js"
+          NEXT_PUBLIC_LANDING_SIGNUP_ENABLED: "false"
+          NEXT_PUBLIC_SUPABASE_URL: "https://fixture.supabase.invalid"
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: "fixture-anon-key"
+          NEXT_PUBLIC_API_URL: "http://127.0.0.1:5999"
+          BACKEND_INTERNAL_URL: "http://127.0.0.1:5999"
+        run: |
+          set -euo pipefail
+          pnpm --filter @tad/impact-calculator run build
+          printf '\nTAD_LANDING_BUILD_STATUS after-impact-build\n'
+          git -c core.quotePath=true status --porcelain=v1 --untracked-files=all
+          pnpm --filter @tad/advertiser run build
+          printf '\nTAD_LANDING_BUILD_STATUS after-advertiser-build\n'
+          git -c core.quotePath=true status --porcelain=v1 --untracked-files=all
+          pnpm --filter driver run build
+          printf '\nTAD_LANDING_BUILD_STATUS after-driver-build\n'
+          git -c core.quotePath=true status --porcelain=v1 --untracked-files=all
+      - name: Exercise both portals against local collector
+        env:
+          NODE_ENV: "production"
+          NEXT_TELEMETRY_DISABLED: "1"
+          NEXT_PUBLIC_LANDING_SIGNUP_ENABLED: "false"
+          NEXT_PUBLIC_SUPABASE_URL: "https://fixture.supabase.invalid"
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: "fixture-anon-key"
+          NEXT_PUBLIC_UMAMI_ID: "cookie-qa"
+          NEXT_PUBLIC_UMAMI_URL: "http://127.0.0.1:3199/script.js"
+          LANDING_BASE_URL: "http://127.0.0.1:3003/"
+          DRIVER_LANDING_BASE_URL: "http://127.0.0.1:3004/"
+        run: |
+          set -euo pipefail
+          for app in advertiser driver; do
+            target="apps/$app/.next/standalone/apps/$app"
+            test -f "$target/server.js"
+            mkdir -p "$target/.next"
+            ln -sfn "$GITHUB_WORKSPACE/apps/$app/.next/static" "$target/.next/static"
+            ln -sfn "$GITHUB_WORKSPACE/apps/$app/public" "$target/public"
+          done
+          pids=()
+          trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT
+          node scripts/cookie-qa-tracker.cjs > /tmp/tad-analytics-fixture.log 2>&1 &
+          pids+=("$!")
+          (cd apps/advertiser/.next/standalone; PORT=3003 HOSTNAME=127.0.0.1 exec node apps/advertiser/server.js) > /tmp/tad-analytics-advertiser.log 2>&1 &
+          pids+=("$!")
+          (cd apps/driver/.next/standalone; PORT=3004 HOSTNAME=127.0.0.1 exec node apps/driver/server.js) > /tmp/tad-analytics-driver.log 2>&1 &
+          pids+=("$!")
+          ready() {
+            local url="$1" pid="$2"
+            for attempt in $(seq 1 90); do
+              if curl -fsS "$url" >/dev/null 2>&1; then return 0; fi
+              kill -0 "$pid" 2>/dev/null || return 1
+              sleep 2
+            done
+            return 1
+          }
+          ready http://127.0.0.1:3199/status "${pids[0]}"
+          ready "$LANDING_BASE_URL" "${pids[1]}"
+          ready "$DRIVER_LANDING_BASE_URL" "${pids[2]}"
+          export NODE_PATH="$GITHUB_WORKSPACE/apps/driver/node_modules"
+          node scripts/landing-analytics-transport.cjs

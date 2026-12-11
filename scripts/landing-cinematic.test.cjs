@@ -172,7 +172,7 @@ test("Advertiser QR story uses a local image and reversible example previews wit
   const image = read("apps/advertiser/public/qr-passenger-journey.svg");
   const copy = read("apps/advertiser/lib/landing/content.ts");
 
-  assert.match(landing, /<PassengerQrStory brandName=\{brandName\} \/>/);
+  assert.match(landing, /<PassengerQrStory\s+brandName=\{brandName\}\s+onSimulatorClick=\{\(\) => cta\("advertiser_lab", "qr_story"\)\}\s*\/>/);
   assert.match(landing, /href="#interaccion-qr"/);
   assert.match(story, /useState<Example>\("restaurante"\)/);
   assert.match(story, /aria-pressed=\{selected === key\}/);

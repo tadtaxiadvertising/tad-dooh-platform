@@ -74,7 +74,10 @@ const examples = {
 } as const;
 
 type Example = keyof typeof examples;
-type Props = { brandName?: string };
+type Props = {
+  brandName?: string;
+  onSimulatorClick?: () => void;
+};
 
 const steps = [
   {
@@ -173,7 +176,10 @@ function QrEditorialPhoto({
   );
 }
 
-export default function PassengerQrStory({ brandName = "" }: Props) {
+export default function PassengerQrStory({
+  brandName = "",
+  onSimulatorClick,
+}: Props) {
   const [selected, setSelected] = useState<Example>("restaurante");
   const [scanned, setScanned] = useState(false);
   const example = examples[selected];
@@ -388,7 +394,7 @@ export default function PassengerQrStory({ brandName = "" }: Props) {
         real no equivale a una venta. La disponibilidad de destinos QR y sus
         métricas depende de la configuración y validación de la campaña.
       </p>
-      <a href="#experiencia" className={styles.cta}>
+      <a href="#experiencia" className={styles.cta} onClick={onSimulatorClick}>
         Simula tu campaña <ArrowRight size={18} aria-hidden="true" />
       </a>
     </section>

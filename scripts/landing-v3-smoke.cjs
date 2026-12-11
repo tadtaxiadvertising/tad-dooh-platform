@@ -1477,6 +1477,14 @@ async function main() {
         });
       }
       assert.deepEqual(await readEngagement(), [], 'Earlier denied changes do not count');
+      const unchangedScreens = await screens.inputValue();
+      await screens.focus();
+      await screens.press('Tab');
+      await months.focus();
+      await months.press('Tab');
+      assert.equal(await screens.inputValue(), unchangedScreens);
+      assert.deepEqual(await readBudgetEvents(), [], 'Focus and blur without changes must not create a budget event');
+      assert.deepEqual(await readEngagement(), []);
       await oneEvent(() => city.selectOption('stgo'));
       const expectedEngagement = [{
         url: '/', referrer: '', title: '', name: 'simulator_engaged', data: { role: 'advertiser' },

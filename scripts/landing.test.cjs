@@ -854,6 +854,43 @@ test('landing interaction analytics stays disabled without opt-in and after cons
   assert.equal(budgetEvents(harness).length, 1);
 });
 
+test('legacy budget preview ignores initial no-op completions and pre-consent range changes', () => {
+  const harness = landingComponentHarness();
+  const accepted = { essential: true, functional: false, analytics: true, advertisement: false };
+  harness.consent.saveCookieConsent(accepted);
+  harness.render();
+  const screens = () => harness.control('campaign-screens');
+  screens().onBlur({ type: 'blur' });
+  screens().onPointerUp({ type: 'pointerup' });
+  screens().onChange({ target: { value: '3' } });
+  screens().onKeyUp({ key: 'ArrowRight' });
+  harness.control('campaign-city').onChange({ target: { value: 'sd' } });
+  harness.control('campaign-objective').onChange({ target: { value: 'awareness' } });
+  harness.control('campaign-production').onChange({ target: { checked: false } });
+  assert.deepEqual(harness.events, [], 'Initial focus, no-op inputs and active selections are not usage');
+  harness.consent.saveCookieConsent(harness.consent.ESSENTIAL_ONLY);
+  screens().onChange({ target: { value: '1' } });
+  harness.render();
+  harness.consent.saveCookieConsent(accepted);
+  screens().onBlur({ type: 'blur' });
+  screens().onKeyUp({ key: 'Home' });
+  assert.deepEqual(harness.events, [], 'Opt-in cannot replay a denied range change');
+  screens().onChange({ target: { value: '3' } });
+  harness.render();
+  screens().onKeyUp({ key: 'ArrowRight' });
+  screens().onBlur({ type: 'blur' });
+  assert.deepEqual(budgetEvents(harness).map(event => event.data), [defaultPreview],
+    'Returning to the initial scenario from a denied scenario is a real consented change');
+  assert.equal(simulatorEvents(harness).length, 1);
+  screens().onChange({ target: { value: '5' } });
+  harness.render();
+  harness.consent.saveCookieConsent(harness.consent.ESSENTIAL_ONLY);
+  screens().onBlur({ type: 'blur' });
+  harness.consent.saveCookieConsent(accepted);
+  screens().onPointerUp({ type: 'pointerup' });
+  assert.equal(budgetEvents(harness).length, 1, 'Revocation before completion discards the pending change');
+});
+
 test('common simulator engagement requires a real consented calculator change and emits once', () => {
   const harness = landingComponentHarness();
   harness.render();

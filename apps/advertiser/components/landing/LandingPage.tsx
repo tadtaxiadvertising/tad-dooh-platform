@@ -65,6 +65,7 @@ type CtaPlacement =
   | "header"
   | "hero"
   | "campaign_journey"
+  | "creative_studio"
   | "simulator_intro"
   | "simulator_result"
   | "final";
@@ -413,7 +414,9 @@ export default function LandingPage() {
         <TaxiScrollStory city={city} brandName={brandName} />
         <PassengerQrStory brandName={brandName} />
         <div className="landing-wrap">
-          <CreativePreview />
+          <CreativePreview
+            onSimulatorClick={() => cta("advertiser_lab", "creative_studio")}
+          />
         </div>
         <div id="como-funciona" className="landing-wrap landing-story-wrap">
           <CampaignJourney

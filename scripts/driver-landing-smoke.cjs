@@ -590,6 +590,56 @@ async function main() {
       assert.match(await hero.locator('#driver-channel-summary').innerText(), /^Pantalla:/);
     });
 
+    await check('Driver opportunity changes emit only consented bounded story events', async () => {
+      await page.evaluate(() => {
+        window.__driverStoryEvents = [];
+        window.umami = { track: callback => window.__driverStoryEvents.push(callback({
+          url: '/fixture-private?token=fixture', referrer: 'fixture-private', title: 'fixture-private',
+        })) };
+      });
+      const events = () => page.evaluate(() => window.__driverStoryEvents.filter(event => event.name === 'story_step_viewed'));
+      const hero = page.locator('section[aria-labelledby="hero-title"]');
+      const choices = hero.locator('ul[aria-label="Explora las tres oportunidades para conductores"] button');
+      const settings = page.getByRole('button', { name: 'Configuración de cookies', exact: true });
+      const select = async (index, keyboard = true) => {
+        const button = choices.nth(index);
+        if (keyboard) await button.press('Enter');
+        else await button.click();
+        assert.equal(await button.getAttribute('aria-pressed'), 'true');
+        assert.equal(await hero.locator('ul[aria-label="Explora las tres oportunidades para conductores"] button[aria-pressed="true"]').count(), 1);
+      };
+      assert.deepEqual(await events(), []);
+      await select(1);
+      await select(0);
+      assert.deepEqual(await events(), [], 'Actual changes without opt-in must remain silent');
+      await settings.click();
+      await page.getByRole('button', { name: 'Aceptar opcionales', exact: true }).click();
+      assert.deepEqual(await events(), [], 'Consent does not replay denied changes');
+      await select(0);
+      assert.deepEqual(await events(), [], 'Repeated selection of the current chapter is not a view');
+      for (const [index, step] of [[1, 'sales'], [2, 'referrals'], [0, 'screen'], [1, 'sales']]) {
+        const before = (await events()).length;
+        await select(index);
+        const observed = await events();
+        assert.equal(observed.length, before + 1, 'Each changed chapter emits one event');
+        assert.deepEqual(observed.at(-1), {
+          url: '/', referrer: '', title: '', name: 'story_step_viewed',
+          data: { role: 'driver', step },
+        });
+        await select(index, false);
+        assert.equal((await events()).length, observed.length, 'Mouse on active chapter must not duplicate');
+      }
+      await settings.click();
+      const reject = page.getByRole('button', { name: 'Rechazar opcionales', exact: true });
+      await reject.click();
+      await reject.waitFor({ state: 'hidden' });
+      await select(2, false);
+      await select(0);
+      assert.equal((await events()).length, 4, 'Revoked consent stays silent; default chapter restored');
+      assert.match(await hero.locator('#driver-channel-summary').innerText(), /^Pantalla:/);
+      await page.evaluate(() => { delete window.umami; document.activeElement?.blur(); window.scrollTo(0, 0); });
+    });
+
     await check('Driver benefit chapters remain readable and lead into the existing calculator', async () => {
       const benefits = page.locator('section[aria-labelledby="benefits-title"]');
       const chapters = benefits.locator('[data-driver-benefit-chapter]');

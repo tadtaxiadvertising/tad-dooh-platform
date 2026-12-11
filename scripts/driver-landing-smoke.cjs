@@ -452,6 +452,79 @@ async function main() {
       await page.evaluate(() => { delete window.umami; document.activeElement?.blur(); window.scrollTo(0, 0); });
     });
 
+    await check('Driver participation CTA events match actual destinations and analytics consent', async () => {
+      await page.evaluate(() => {
+        window.__driverParticipationEvents = [];
+        window.umami = { track: callback => window.__driverParticipationEvents.push(callback({
+          url: '/fixture-private?token=fixture', referrer: 'fixture-private', title: 'fixture-private',
+        })) };
+      });
+      const events = () => page.evaluate(() => window.__driverParticipationEvents.filter(event => event.name === 'cta_clicked'));
+      const settings = page.getByRole('button', { name: 'Configuración de cookies', exact: true });
+      const heroHref = signupExpected ? '/register' : '#condiciones';
+      const finalHref = signupExpected ? '/register' : '#como-participar';
+      const links = [
+        ['header', '#como-participar', page.locator('header a[href="#como-participar"]:visible')],
+        ['hero', heroHref, page.locator('section[aria-labelledby="hero-title"] a[href="' + heroHref + '"]')],
+        ['process', '#condiciones', page.locator('#como-participar a[href="#condiciones"]')],
+        ['final', finalHref, page.locator('section[aria-labelledby="closing-title"] a[href="' + finalHref + '"]')],
+      ];
+      const activate = async (href, link, keyboard) => {
+        assert.equal(await link.count(), 1);
+        assert.equal(await link.getAttribute('href'), href);
+        if (href === '/register') {
+          // Verify the click only; never enter or submit a registration flow.
+          await link.evaluate(element => element.addEventListener('click', event => event.preventDefault(), { once: true }));
+        }
+        if (keyboard) await link.press('Enter');
+        else await link.click();
+        if (href.startsWith('#')) await page.waitForURL(url => url.hash === href);
+        assert.equal(new URL(page.url()).pathname, '/');
+      };
+      const mobile = async () => {
+        const viewport = page.viewportSize();
+        try {
+          await page.setViewportSize({ width: 390, height: 844 });
+          const menu = page.locator('header details');
+          await menu.locator('summary').press('Enter');
+          assert.equal(await menu.evaluate(element => element.open), true);
+          await activate('#como-participar', menu.locator('a[href="#como-participar"]'), true);
+          assert.equal(await menu.evaluate(element => element.open), false);
+        } finally {
+          await page.setViewportSize(viewport);
+        }
+      };
+      for (const [, href, link] of links) await activate(href, link, true);
+      await mobile();
+      assert.deepEqual(await events(), []);
+      await settings.click();
+      await page.getByRole('button', { name: 'Aceptar opcionales', exact: true }).click();
+      assert.deepEqual(await events(), [], 'Consent alone is not a participation click');
+      const destinations = { '#como-participar': 'driver_participation', '#condiciones': 'driver_conditions', '/register': 'driver_signup' };
+      const assertEvent = async (placement, href, action) => {
+        const before = (await events()).length;
+        await action();
+        const observed = await events();
+        assert.equal(observed.length, before + 1);
+        assert.deepEqual(observed.at(-1), {
+          url: '/', referrer: '', title: '', name: 'cta_clicked',
+          data: { role: 'driver', destination: destinations[href], placement },
+        });
+      };
+      for (const [placement, href, link] of links) {
+        await assertEvent(placement, href, () => activate(href, link, true));
+      }
+      await assertEvent('header', '#como-participar', mobile);
+      await settings.click();
+      const reject = page.getByRole('button', { name: 'Rechazar opcionales', exact: true });
+      await reject.click();
+      await reject.waitFor({ state: 'hidden' });
+      for (const [, href, link] of links) await activate(href, link, false);
+      await mobile();
+      assert.equal((await events()).length, 5, 'All participation links remain silent after revocation');
+      await page.evaluate(() => { delete window.umami; document.activeElement?.blur(); window.scrollTo(0, 0); });
+    });
+
     await check('Driver earnings demo records one consented voluntary change without financial values', async () => {
       await page.evaluate(() => {
         window.__driverDemoEvents = [];

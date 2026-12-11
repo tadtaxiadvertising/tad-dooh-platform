@@ -74,8 +74,10 @@ function sceneBlend(progress: number, start: number, end: number): number {
 
 const TAXI_TO_TABLET = [0.246, 0.406] as const;
 const TABLET_TO_REPORT = [0.66, 0.81] as const;
+const REPORT_HANDOFF = 0.705;
+const REPORT_READY = 0.735;
 
-/** Artwork transition centers: taxi → tablet = .326, tablet → report = .735. */
+/** Chapter handoffs: taxi → tablet = .326, report fully revealed at .735. */
 function activeCaptionIndex(progress: number): number {
   return progress < 0.326 ? 0 : progress < 0.735 ? 1 : 2;
 }
@@ -258,7 +260,7 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
     const progress = scrollYProgress.get();
     return progress < TAXI_TO_TABLET[0]
       ? 0
-      : 1 - sceneBlend(progress, ...TABLET_TO_REPORT);
+      : 1 - sceneBlend(progress, TABLET_TO_REPORT[0], REPORT_HANDOFF);
   });
   const tabletScale = useTransform(() => {
     const progress = scrollYProgress.get();
@@ -268,13 +270,15 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
       0.02 * sceneBlend(progress, 0.44, 0.66)
     );
   });
+  // Fade through the neutral stage, never through the photograph. The
+  // report is fully opaque when its chapter becomes active.
   const reportOpacity = useTransform(() =>
-    sceneBlend(scrollYProgress.get(), ...TABLET_TO_REPORT),
+    sceneBlend(scrollYProgress.get(), REPORT_HANDOFF, REPORT_READY),
   );
   const reportY = useTransform(() => {
     return 24 * (1 - sceneBlend(scrollYProgress.get(), ...TABLET_TO_REPORT));
   });
-  // Switch captions at the spatial reveal midpoint or report fade midpoint.
+  // Switch captions at the spatial reveal midpoint or the report's full reveal.
   const firstCaption = useTransform(() =>
     activeCaptionIndex(scrollYProgress.get()) === 0 ? 1 : 0,
   );

@@ -166,8 +166,9 @@ export default function LandingPage() {
   }
   function recordSimulatorEngagement() {
     if (simulatorEngaged.current || !hasCookieConsent("analytics")) return;
-    simulatorEngaged.current = true;
-    trackAnalyticsEvent("simulator_engaged", { role: "advertiser" });
+    simulatorEngaged.current = trackAnalyticsEvent("simulator_engaged", {
+      role: "advertiser",
+    });
   }
 
   function markRangeChange() {

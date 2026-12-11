@@ -335,6 +335,36 @@ test('driver landing gates canonical registration links and preserves disabled-m
   }
 });
 
+test('driver participation events reflect actual gated destinations in both build modes', () => {
+  for (const [value, enabled] of [[undefined, false], ['false', false], ['true', true]]) {
+    const { tree, events } = landingHarness({ NEXT_PUBLIC_LANDING_SIGNUP_ENABLED: value });
+    const links = tree.filter(node => node.type === 'a' && ['#como-participar', '#condiciones', '/register'].includes(node.props.href));
+    assert.equal(links.length, 5);
+    let closed = 0;
+    const event = { currentTarget: { closest: selector => {
+      assert.equal(selector, 'details');
+      return { removeAttribute: name => { assert.equal(name, 'open'); closed++; } };
+    } } };
+    const expected = [
+      ['driver_participation', 'header'],
+      ['driver_participation', 'header'],
+      [enabled ? 'driver_signup' : 'driver_conditions', 'hero'],
+      ['driver_conditions', 'process'],
+      [enabled ? 'driver_signup' : 'driver_participation', 'final'],
+    ];
+    const destinations = { '#como-participar': 'driver_participation', '#condiciones': 'driver_conditions', '/register': 'driver_signup' };
+    for (const [index, link] of links.entries()) {
+      assert.equal(destinations[link.props.href], expected[index][0]);
+      assert.equal(typeof link.props.onClick, 'function');
+      link.props.onClick(event);
+    }
+    assert.equal(closed, 1);
+    assert.deepEqual(JSON.parse(JSON.stringify(events)), expected.map(([destination, placement]) => ({
+      name: 'cta_clicked', data: { role: 'driver', destination, placement },
+    })));
+  }
+});
+
 test('driver benefit chapters lead to the existing calculator without extra registration links', () => {
   const { tree, EarningsLab } = landingHarness();
   const benefits = tree.find(node => node.type === 'section' && node.props['aria-labelledby'] === 'benefits-title');

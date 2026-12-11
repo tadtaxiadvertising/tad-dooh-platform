@@ -12,12 +12,13 @@ const storyCss = read("apps/advertiser/components/landing/taxi-scroll-story.modu
 const css = read("apps/advertiser/components/landing/landing.module.css");
 
 test("advertiser motion narrative is connected to its public landing without replacing campaign logic", () => {
-  assert.match(landing, /<TaxiScrollStory city=\{city\} brandName=\{brandName\} \/>/);
+  assert.match(landing, /<TaxiScrollStory\s+city=\{city\}\s+brandName=\{brandName\}\s+onQrClick=\{\(\) => cta\("campaign_qr", "cinematic_story"\)\}\s*\/>/);
   assert.match(landing, /<CreativePreview\s+onSimulatorClick=\{\(\) => cta\("advertiser_lab", "creative_studio"\)\}\s*\/>/);
   assert.match(landing, /<CampaignJourney/);
   assert.match(landing, /href="#motion-story"/);
   assert.match(story, /id="motion-story"/);
   assert.equal((story.match(/href="#interaccion-qr"/g) || []).length, 2);
+  assert.equal((story.match(/href="#interaccion-qr"\s+onClick=\{onQrClick\}/g) || []).length, 2);
   assert.equal((story.match(/Ver la interacción QR/g) || []).length, 2);
   assert.doesNotMatch(story, /href="#creative-preview-title"/);
   assert.match(landing, /estimateCampaignDetailed\(config\)/);
@@ -220,7 +221,7 @@ test("narrative cabin reuses hero V3 assets and measured screen geometry", () =>
 test("cinematic narrative leads into QR before the optional creative studio and calculator", () => {
   const qr = read("apps/advertiser/components/landing/PassengerQrStory.tsx");
   const studio = read("apps/advertiser/components/landing/CreativePreview.tsx");
-  const ordered = ["<TaxiScrollStory ", "<PassengerQrStory", "<CreativePreview", "<CampaignJourney", 'id="experiencia"'];
+  const ordered = ["<TaxiScrollStory", "<PassengerQrStory", "<CreativePreview", "<CampaignJourney", 'id="experiencia"'];
   let previous = -1;
   for (const marker of ordered) {
     const index = landing.indexOf(marker);

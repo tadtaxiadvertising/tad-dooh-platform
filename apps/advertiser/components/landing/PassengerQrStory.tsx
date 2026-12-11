@@ -77,6 +77,7 @@ type Example = keyof typeof examples;
 type Props = {
   brandName?: string;
   onSimulatorClick?: () => void;
+  onCreativeClick?: () => void;
 };
 
 const steps = [
@@ -179,6 +180,7 @@ function QrEditorialPhoto({
 export default function PassengerQrStory({
   brandName = "",
   onSimulatorClick,
+  onCreativeClick,
 }: Props) {
   const [selected, setSelected] = useState<Example>("restaurante");
   const [scanned, setScanned] = useState(false);
@@ -403,9 +405,18 @@ export default function PassengerQrStory({
         real no equivale a una venta. La disponibilidad de destinos QR y sus
         métricas depende de la configuración y validación de la campaña.
       </p>
-      <a href="#experiencia" className={styles.cta} onClick={onSimulatorClick}>
-        Simula tu campaña <ArrowRight size={18} aria-hidden="true" />
-      </a>
+      <div className={styles.nextActions}>
+        <a href="#experiencia" className={styles.cta} onClick={onSimulatorClick}>
+          Simula tu campaña <ArrowRight size={18} aria-hidden="true" />
+        </a>
+        <a
+          href="#creative-preview-title"
+          className={styles.creativeLink}
+          onClick={onCreativeClick}
+        >
+          Prueba tu propio anuncio <ArrowRight size={18} aria-hidden="true" />
+        </a>
+      </div>
     </section>
   );
 }

@@ -183,9 +183,10 @@ async function assertMobileHeroViewport(page, scenario, photoReady = false) {
   assert.ok(geometry.targets.every(height => height >= 44), 'Mobile touch targets: ' + detail);
   assert.ok(geometry.cta.top >= 0 && geometry.cta.bottom <= geometry.viewportHeight, 'Primary CTA above fold: ' + detail);
   assert.ok(geometry.sceneVisible >= 80, 'Product scene must enter the first viewport: ' + detail);
-  if (width >= 390) {
-    assert.ok(geometry.header.height <= 100, 'Compact mobile header: ' + detail);
-    if (photoReady) assert.ok(geometry.screenVisible >= 32, 'Photographed tablet must enter the first viewport: ' + detail);
+  assert.ok(geometry.header.height <= 80, 'Compact single-row mobile header: ' + detail);
+  if (photoReady) assert.ok(geometry.screenVisible >= 32, 'Photographed tablet must enter the first viewport: ' + detail);
+  if (width === 320) {
+    assert.ok(geometry.sceneVisible >= 175, 'Recover product visibility at 320px: ' + detail);
   }
   process.stdout.write('MOBILE_HERO_VIEWPORT ' + detail + '\n');
 }

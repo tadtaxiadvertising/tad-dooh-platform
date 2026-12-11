@@ -25,6 +25,18 @@
 .taxiScene,.tabletScene,.reportScene{position:absolute;inset:0;display:grid;place-items:center;will-change:transform,opacity}
 /* Clip the stationary stage, not the independently moving photo plate. */
 .sceneMask { position: absolute; inset: 0; pointer-events: none; }
+.reportHandoff {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  pointer-events: none; text-align: center; padding: 32px;
+}
+.reportHandoff > span {
+  display: grid; justify-items: center; gap: 12px;
+  color: #171717; font-size: clamp(16px, 1.7vw, 24px);
+  line-height: 1.25; font-weight: 750;
+}
+.reportHandoff > span::before {
+  content: ""; width: 44px; height: 3px; border-radius: 2px; background: #ffd400;
+}
 .sun{position:absolute;width:240px;height:240px;border-radius:50%;background:#fbd32d;top:16%;right:12%;box-shadow:0 0 0 80px #fbd32d15}
 .route{position:absolute;width:115%;height:80px;bottom:22%;left:-8%;background:#d9d9d3;transform:skewY(-7deg);display:flex;align-items:center;justify-content:space-around}
 .route i{background:white;width:10%;height:3px}

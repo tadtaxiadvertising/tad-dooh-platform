@@ -1737,6 +1737,19 @@ async function main() {
             await exterior.locator('img').evaluate(img => img.decode());
             await exterior.locator('img').waitFor({ state: 'visible' });
             assert.equal(await exterior.getAttribute('data-exterior-ready'), 'true');
+            const fallbackVisibility = await exterior.evaluate(element => {
+              const fallback = [...element.parentElement.children].filter(child => child !== element);
+              const visibility = () => fallback.map(child => getComputedStyle(child).visibility);
+              const decoded = visibility();
+              element.removeAttribute('data-exterior-ready');
+              try {
+                return { decoded, pending: visibility() };
+              } finally {
+                element.setAttribute('data-exterior-ready', 'true');
+              }
+            });
+            assert.deepEqual(fallbackVisibility.decoded, ['hidden', 'hidden', 'hidden']);
+            assert.deepEqual(fallbackVisibility.pending, ['visible', 'visible', 'visible']);
             const photoSurface = await exterior.evaluate(element => {
               const style = getComputedStyle(element);
               const image = element.querySelector('img');
@@ -1874,6 +1887,18 @@ async function main() {
           const indicators = await motionStory.locator('[data-story-progress]').evaluateAll(
             elements => elements.map(element => Number.parseFloat(getComputedStyle(element).opacity)));
           assert.deepEqual(indicators, captions, 'Chapter indicator must follow the visible caption in both scroll directions');
+          const artCaptions = await motionStory.locator('[data-story-art-caption]').evaluateAll(elements =>
+            elements.map(element => {
+              const rect = element.getBoundingClientRect();
+              const style = getComputedStyle(element);
+              return { opacity: Number(style.opacity), masked: !!element.closest('[data-story-mask]'),
+                clip: style.clipPath, fits: rect.height > 0 && rect.width > 0 &&
+                  rect.left >= element.parentElement.getBoundingClientRect().left &&
+                  rect.right <= element.parentElement.getBoundingClientRect().right };
+            }));
+          assert.deepEqual(artCaptions.map(label => label.opacity), captions.slice(0, 2),
+            'Only the current scene label is painted, outside the spatial reveal');
+          assert.ok(artCaptions.every(label => !label.masked && label.clip === 'none' && label.fits));
           assert.deepEqual(await motionStory.locator('[data-story-progress]').evaluateAll(
             elements => elements.map(element => element.parentElement.nextElementSibling.textContent)),
             ['La ciudad', 'El pasajero', 'Los resultados']);

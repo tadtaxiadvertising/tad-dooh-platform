@@ -57,10 +57,13 @@ test("all cinematic stage/caption visual transforms derive from the same JS scro
   assert.match(story, /const TAXI_TO_TABLET = \[0\.246, 0\.406\] as const/);
   assert.match(story, /const TABLET_TO_REPORT = \[0\.66, 0\.81\] as const/);
   assert.match(story, /scrollYProgress\.get\(\) < TAXI_TO_TABLET\[1\] \? 1 : 0/);
-  assert.match(story, /progress < TAXI_TO_TABLET\[0\]\s*\? 0\s*: 1 - sceneBlend\(progress, \.\.\.TABLET_TO_REPORT\)/);
+  assert.match(story, /const REPORT_HANDOFF = 0\.705;/);
+  assert.match(story, /const REPORT_READY = 0\.735;/);
+  assert.match(story, /progress < TAXI_TO_TABLET\[0\]\s*\? 0\s*: 1 - sceneBlend\(progress, TABLET_TO_REPORT\[0\], REPORT_HANDOFF\)/);
   assert.match(story, /data-story-mask="taxi"\s*style=\{\{ clipPath: taxiClip \}\}/);
   assert.match(story, /data-story-mask="tablet"\s*style=\{\{ clipPath: tabletClip \}\}/);
-  assert.match(story, /const reportOpacity = useTransform\(\(\) =>\s*sceneBlend\(scrollYProgress\.get\(\), \.\.\.TABLET_TO_REPORT\)/);
+  assert.match(story, /const reportOpacity = useTransform\(\(\) =>\s*sceneBlend\(scrollYProgress\.get\(\), REPORT_HANDOFF, REPORT_READY\)/);
+  assert.match(story, /return 24 \* \(1 - sceneBlend\(scrollYProgress\.get\(\), \.\.\.TABLET_TO_REPORT\)\)/);
   assert.match(story, /return t \* t \* \(3 - 2 \* t\)/);
 });
 

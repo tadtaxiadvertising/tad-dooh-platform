@@ -358,6 +358,54 @@ async function main() {
       await assertInlineCookieSettings(page, 'Driver');
     });
 
+    await check('Driver login CTA placements respect real analytics consent', async () => {
+      await page.evaluate(() => {
+        window.__driverCtaEvents = [];
+        window.umami = { track: callback => window.__driverCtaEvents.push(callback({
+          url: '/fixture-private?token=fixture', referrer: 'fixture-private', title: 'fixture-private',
+        })) };
+      });
+      const events = () => page.evaluate(() => window.__driverCtaEvents.filter(event => event.name === 'cta_clicked'));
+      const settings = page.getByRole('button', { name: 'Configuración de cookies', exact: true });
+      const links = [
+        ['header', page.locator('header a[href="/driver/login"]')],
+        ['final', page.locator('section[aria-labelledby="closing-title"] a[href="/driver/login"]')],
+        ['footer', page.locator('footer a[href="/driver/login"]')],
+      ];
+      const activate = async (link, keyboard) => {
+        assert.equal(await link.count(), 1);
+        assert.equal(await link.getAttribute('href'), '/driver/login');
+        // Observe the native React click handler but do not enter private routes.
+        await link.evaluate(element => element.addEventListener('click', event => event.preventDefault(), { once: true }));
+        if (keyboard) {
+          await link.focus();
+          await link.press('Enter');
+        } else await link.click();
+        assert.equal(new URL(page.url()).pathname, '/');
+      };
+      for (const [, link] of links) await activate(link, true);
+      assert.deepEqual(await events(), []);
+      await settings.click();
+      await page.getByRole('button', { name: 'Aceptar opcionales', exact: true }).click();
+      for (const [placement, link] of links) {
+        const before = (await events()).length;
+        await activate(link, true);
+        const observed = await events();
+        assert.equal(observed.length, before + 1);
+        assert.deepEqual(observed.at(-1), {
+          url: '/', referrer: '', title: '', name: 'cta_clicked',
+          data: { role: 'driver', destination: 'driver_login', placement },
+        });
+      }
+      await settings.click();
+      const reject = page.getByRole('button', { name: 'Rechazar opcionales', exact: true });
+      await reject.click();
+      await reject.waitFor({ state: 'hidden' });
+      for (const [, link] of links) await activate(link, false);
+      assert.equal((await events()).length, 3, 'All login placements remain silent after revocation');
+      await page.evaluate(() => { delete window.umami; document.activeElement?.blur(); window.scrollTo(0, 0); });
+    });
+
     await check('Approved taxi image loads publicly, decodes and preserves its complete photograph', async () => {
       const image = await assertHeroImage(page, base, 'Driver desktop');
       assert.notEqual(image.loading, 'lazy', 'The hero must load eagerly.');

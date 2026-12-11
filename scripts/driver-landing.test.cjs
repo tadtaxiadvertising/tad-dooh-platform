@@ -186,6 +186,7 @@ function landingHarness(env = {}) {
   const jsx = (type, props) => ({ type, props: props || {} });
   const Image = () => null;
   const EarningsLab = () => null;
+  const events = [];
   const taxiImage = { src: '/_next/static/media/tad-driver-taxi-headrest.fixture.png',
     width: 1536, height: 1024 };
   const imports = {
@@ -196,10 +197,11 @@ function landingHarness(env = {}) {
     'lucide-react': new Proxy({}, { get: () => () => null }),
     './driver-landing.module.css': { __esModule: true, default: new Proxy({}, { get: (_, key) => key }) },
     './DriverEarningsLab': { __esModule: true, default: EarningsLab },
+    '@tad/services/cookie-consent': { trackAnalyticsEvent: (name, data) => events.push({ name, data }) },
     '../../public/tad-driver-taxi-headrest.png': { __esModule: true, default: taxiImage },
   };
   const Landing = loadTs('apps/driver/components/landing/DriverLandingPage.tsx', { imports, env }).default;
-  return { tree: nodes(Landing()), Image, EarningsLab, taxiImage };
+  return { tree: nodes(Landing()), Image, EarningsLab, taxiImage, events };
 }
 
 test('driver landing uses native links so hovering cannot prefetch private pages', () => {
@@ -215,6 +217,19 @@ test('driver landing uses native links so hovering cannot prefetch private pages
   assert.ok(linkedNodes.some(node => node.props.href === 'https://tad.anunciante.ibusiness.com.do/'),
     'Drivers can reach the advertiser experience without a third public profile.');
   assert.equal(linkedNodes.some(node => node.props.href === '/register'), false);
+});
+
+test('driver login links report exact bounded CTA placements without changing routes', () => {
+  const { tree, events } = landingHarness();
+  const links = tree.filter(node => node.type === 'a' && node.props.href === '/driver/login');
+  assert.equal(links.length, 3);
+  for (const link of links) {
+    assert.equal(typeof link.props.onClick, 'function');
+    link.props.onClick();
+  }
+  assert.deepEqual(JSON.parse(JSON.stringify(events)), ['header', 'final', 'footer'].map(placement => ({
+    name: 'cta_clicked', data: { role: 'driver', destination: 'driver_login', placement },
+  })));
 });
 
 test('driver hero renders the local approved PNG through next/image with intrinsic dimensions and priority', () => {

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import Head from "next/head";
 import Image from "next/image";
+import { trackAnalyticsEvent } from "@tad/services/cookie-consent";
 import driverTaxi from "../../public/tad-driver-taxi-headrest.png";
 import {
   ArrowDown,
@@ -181,6 +182,14 @@ function DriverHeroVisual() {
   );
 }
 
+function trackLoginClick(placement: "header" | "final" | "footer") {
+  trackAnalyticsEvent("cta_clicked", {
+    role: "driver",
+    destination: "driver_login",
+    placement,
+  });
+}
+
 export default function DriverLandingPage() {
   const [channel, setChannel] = useState<DriverChannel>("screen");
   const selectedChannel =
@@ -262,7 +271,11 @@ export default function DriverLandingPage() {
                   </a>
                 </div>
               </details>
-              <a href="/driver/login" className={styles.login}>
+              <a
+                href="/driver/login"
+                className={styles.login}
+                onClick={() => trackLoginClick("header")}
+              >
                 Ingresar <ArrowRight size={16} aria-hidden="true" />
               </a>
             </nav>
@@ -594,7 +607,11 @@ export default function DriverLandingPage() {
                     : "Conoce cómo participar"}
                   <ArrowRight size={18} aria-hidden="true" />
                 </a>
-                <a href="/driver/login" className={styles.secondaryButton}>
+                <a
+                  href="/driver/login"
+                  className={styles.secondaryButton}
+                  onClick={() => trackLoginClick("final")}
+                >
                   Ya tengo cuenta
                 </a>
               </div>
@@ -625,7 +642,9 @@ export default function DriverLandingPage() {
               <a href="/politica-de-cookies">Política de cookies</a>
               <a href="/politica-de-privacidad">Privacidad</a>
               <a href="/terminos-de-servicio">Términos</a>
-              <a href="/driver/login">Portal de conductor</a>
+              <a href="/driver/login" onClick={() => trackLoginClick("footer")}>
+                Portal de conductor
+              </a>
               <a href="https://tad.anunciante.ibusiness.com.do/">
                 Soy anunciante
               </a>

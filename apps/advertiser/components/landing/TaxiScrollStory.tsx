@@ -378,9 +378,6 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
                   <div className={styles.wheelRight} />
                   <div className={styles.carLight} />
                 </div>
-                <span className={styles.streetLabel}>
-                  PUBLICIDAD EN MOVIMIENTO
-                </span>
                 <ExteriorPhoto />
               </motion.div>
             </motion.div>
@@ -405,9 +402,6 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
                 </div>
                 <div className={styles.mount} />
                 <StoryCabinPhoto brand={displayBrand} />
-                <span className={styles.deviceCaption}>
-                  PANTALLA DETRÁS DEL REPOSACABEZAS DEL COPILOTO
-                </span>
               </motion.div>
             </motion.div>
             <motion.div
@@ -433,6 +427,20 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
                 </div>
               </div>
             </motion.div>
+            <motion.span
+              className={styles.artSceneLabel}
+              data-story-art-caption="0"
+              style={{ opacity: firstCaption }}
+            >
+              PUBLICIDAD EN MOVIMIENTO
+            </motion.span>
+            <motion.span
+              className={styles.artSceneLabel}
+              data-story-art-caption="1"
+              style={{ opacity: secondCaption }}
+            >
+              PANTALLA DETRÁS DEL REPOSACABEZAS DEL COPILOTO
+            </motion.span>
             <div className={styles.artBottom}>
               <span>CONCEPTO VISUAL · NO REPRESENTA UNA CAMPAÑA PUBLICADA</span>
               <span>↗</span>

@@ -63,7 +63,8 @@ type CtaDestination =
   | "advertiser_signup"
   | "advertiser_lab"
   | "campaign_story"
-  | "campaign_qr";
+  | "campaign_qr"
+  | "creative_preview";
 
 type CtaPlacement =
   | "header"
@@ -477,6 +478,7 @@ export default function LandingPage() {
         <PassengerQrStory
           brandName={brandName}
           onSimulatorClick={() => cta("advertiser_lab", "qr_story")}
+          onCreativeClick={() => cta("creative_preview", "qr_story")}
         />
         <div className="landing-wrap">
           <CreativePreview

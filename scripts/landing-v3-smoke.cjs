@@ -1430,6 +1430,7 @@ async function main() {
       assert.equal(await cinematicCta.getAttribute('href'), '#interaccion-qr');
       const readCtaEvents = () => page.evaluate(() => window.__landingEvents.filter(event => event.name === 'cta_clicked'));
       const readBudgetEvents = () => page.evaluate(() => window.__landingEvents.filter(event => event.name === 'budget_demo_used'));
+      const readEngagement = () => page.evaluate(() => window.__landingEvents.filter(event => event.name === 'simulator_engaged'));
       const readStoryEvents = () => page.evaluate(() => window.__landingEvents.filter(event => event.name === 'story_step_viewed'));
       const storySteps = page.locator('#recorrido-campana button[aria-pressed]');
       assert.equal(await storySteps.count(), 4);
@@ -1475,7 +1476,12 @@ async function main() {
           data: { role: 'advertiser', step },
         });
       }
+      assert.deepEqual(await readEngagement(), [], 'Earlier denied changes do not count');
       await oneEvent(() => city.selectOption('stgo'));
+      const expectedEngagement = [{
+        url: '/', referrer: '', title: '', name: 'simulator_engaged', data: { role: 'advertiser' },
+      }];
+      assert.deepEqual(await readEngagement(), expectedEngagement);
       await oneEvent(() => objective.selectOption('launch'));
       await oneEvent(() => production.uncheck());
       await oneEvent(() => pressRange(screens, 'Home', 1));
@@ -1487,6 +1493,7 @@ async function main() {
       assert.equal((await readBudgetEvents()).length, afterHome,
         'Blur, Tab and a repeated boundary key must not duplicate the same preview.');
       await oneEvent(() => pressRange(months, 'ArrowRight', 2));
+      assert.deepEqual(await readEngagement(), expectedEngagement, 'All later controls remain deduplicated');
       const afterMonth = (await readBudgetEvents()).length;
       await months.press('Tab');
       assert.equal((await readBudgetEvents()).length, afterMonth, 'Month blur must not duplicate its key event.');
@@ -1591,6 +1598,7 @@ async function main() {
       assert.equal(amount(await panel.locator('#budget-total').innerText()), 15000);
       assert.equal(await page.evaluate(() => window.__landingEvents.length), previousCount,
         'Restoring the default preview after revocation must also remain silent.');
+      assert.deepEqual(await readEngagement(), expectedEngagement);
     });
 
     await check('Native mobile menu reaches simulator with keyboard and closes after navigation', async () => {

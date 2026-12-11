@@ -1832,9 +1832,9 @@ async function main() {
           }
           cameraSamples.push({ fraction, matrices });
         }
-        // Opaque, complementary spatial masks at the photo transition; preserve
-        // the original report crossfade. Sample reverse scrolling as well.
-        for (const fraction of [0.27, 0.30, 0.326, 0.35, 0.38, 0.69, 0.715, 0.735, 0.76, 0.79, 0.735, 0.326, 0.27]) {
+        // Complementary photo masks, then a neutral-stage handoff to the
+        // report. Sample both directions, including the deliberate neutral frame.
+        for (const fraction of [0.27, 0.30, 0.326, 0.35, 0.38, 0.66, 0.68, 0.69, 0.705, 0.715, 0.725, 0.735, 0.76, 0.79, 0.735, 0.715, 0.705, 0.69, 0.326, 0.27]) {
           await motionOpacityAt(fraction, 'taxi');
           const opacity = await motionStory.locator('[data-tad-stage]').evaluateAll(
             elements => elements.map(element => Number.parseFloat(getComputedStyle(element).opacity)));
@@ -1864,12 +1864,28 @@ async function main() {
             const expected = 100 * t * t * (3 - 2 * t);
             assert.ok(Math.abs(taxi.percent - expected) <= 4, 'Reversible spatial reveal at ' + fraction);
           } else {
-            assert.ok(Math.abs(opacity.reduce((sum, value) => sum + value, 0) - 1) <= 0.01,
-              'Complementary report opacity at ' + fraction);
+            const ease = (start, end) => {
+              const t = Math.max(0, Math.min(1, (fraction - start) / (end - start)));
+              return t * t * (3 - 2 * t);
+            };
             assert.ok(opacity[0] <= 0.01, 'Taxi must not blend with the report');
+            assert.ok(Math.abs(opacity[1] - (1 - ease(0.66, 0.705))) <= 0.04,
+              'Cabin fades to neutral at ' + fraction);
+            assert.ok(Math.abs(opacity[2] - ease(0.705, 0.735)) <= 0.04,
+              'Report fades in over neutral at ' + fraction);
+            assert.ok(Math.min(opacity[1], opacity[2]) <= 0.005,
+              'Report text must never dissolve over the cabin at ' + fraction);
+            if (fraction === 0.705) {
+              assert.ok(opacity[1] <= 0.01 && opacity[2] <= 0.01,
+                'The neutral stage is the intentional handoff');
+              if (screenshots) await normalPage.screenshot({ path: path.join(screenshots,
+                'advertiser-cinematic-report-neutral-handoff.png') });
+            }
             if (fraction === 0.735) {
-              assert.ok(opacity.slice(1).every(value => Math.abs(value - 0.5) <= 0.04),
-                'Report crossover remains centered');
+              assert.ok(opacity[2] >= 0.99, 'Report fully opaque when its chapter becomes active');
+              const reportPaint = await motionStory.locator('[data-tad-stage="report"] > div').evaluate(element =>
+                getComputedStyle(element).backgroundColor);
+              assert.equal(reportPaint, 'rgb(255, 255, 255)', 'Opaque white report card');
             }
           }
           if (screenshots && (fraction === 0.326 || fraction === 0.735)) {

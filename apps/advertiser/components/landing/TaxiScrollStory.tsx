@@ -276,6 +276,14 @@ export default function TaxiScrollStory({ city, brandName, onQrClick }: Props) {
   const reportOpacity = useTransform(() =>
     sceneBlend(scrollYProgress.get(), REPORT_HANDOFF, REPORT_READY),
   );
+  // A quiet editorial bridge fills only the neutral part of the handoff.
+  // Keep the cue behind both scenes, with no additional scroll state.
+  const handoffOpacity = useTransform(() => {
+    const progress = scrollYProgress.get();
+    const cabin = 1 - sceneBlend(progress, TABLET_TO_REPORT[0], REPORT_HANDOFF);
+    const report = sceneBlend(progress, REPORT_HANDOFF, REPORT_READY);
+    return sceneBlend(1 - Math.max(cabin, report), 0.75, 1);
+  });
   const reportY = useTransform(() => {
     return 24 * (1 - sceneBlend(scrollYProgress.get(), ...TABLET_TO_REPORT));
   });
@@ -362,6 +370,13 @@ export default function TaxiScrollStory({ city, brandName, onQrClick }: Props) {
                 CIUDAD ELEGIDA · {CITIES[city].toUpperCase()}
               </span>
             </div>
+            <motion.div
+              className={styles.reportHandoff}
+              data-report-handoff
+              style={{ opacity: handoffOpacity }}
+            >
+              <span>De la pantalla al reporte</span>
+            </motion.div>
             <motion.div
               className={styles.sceneMask}
               data-story-mask="taxi"

@@ -1963,7 +1963,24 @@ async function main() {
             elements => elements.map(element => Number.parseFloat(getComputedStyle(element).opacity)));
           assert.equal(opacity.length, 3);
           assert.ok(opacity.every(value => Number.isFinite(value) && value >= 0 && value <= 1));
+          const handoff = await motionStory.locator('[data-report-handoff]').evaluate(element => {
+            const style = getComputedStyle(element);
+            const label = element.firstElementChild.getBoundingClientRect();
+            const stage = element.parentElement.getBoundingClientRect();
+            return { opacity: Number(style.opacity), text: element.textContent.trim(),
+              pointerEvents: style.pointerEvents, decorative: !!element.closest('[aria-hidden="true"]'),
+              contained: label.left >= stage.left && label.right <= stage.right &&
+                label.top >= stage.top && label.bottom <= stage.bottom };
+          });
+          assert.equal(handoff.text, 'De la pantalla al reporte');
+          assert.equal(handoff.pointerEvents, 'none');
+          assert.ok(handoff.decorative && handoff.contained);
+          assert.ok(Number.isFinite(handoff.opacity) && handoff.opacity >= 0 && handoff.opacity <= 1);
+          if (fraction !== 0.705 && Math.max(opacity[1], opacity[2]) >= 0.26) {
+            assert.ok(handoff.opacity <= 0.01, 'Bridge must not paint over a dominant scene at ' + fraction);
+          }
           if (fraction < 0.5) {
+            assert.ok(handoff.opacity <= 0.01, 'Bridge is absent from the exterior-to-cabin reveal');
             assert.deepEqual(opacity, [1, 1, 0], 'Photos must remain opaque within their masks');
             const masks = await motionStory.locator('[data-story-mask]').evaluateAll(elements =>
               elements.map(element => {
@@ -2001,11 +2018,13 @@ async function main() {
             if (fraction === 0.705) {
               assert.ok(opacity[1] <= 0.01 && opacity[2] <= 0.01,
                 'The neutral stage is the intentional handoff');
+              assert.ok(handoff.opacity >= 0.98, 'Editorial bridge is fully visible at the neutral handoff');
               if (screenshots) await normalPage.screenshot({ path: path.join(screenshots,
                 'advertiser-cinematic-report-neutral-handoff.png') });
             }
             if (fraction === 0.735) {
               assert.ok(opacity[2] >= 0.99, 'Report fully opaque when its chapter becomes active');
+              assert.ok(handoff.opacity <= 0.01, 'Bridge is absent from the fully revealed report');
               const reportPaint = await motionStory.locator('[data-tad-stage="report"] > div').evaluate(element =>
                 getComputedStyle(element).backgroundColor);
               assert.equal(reportPaint, 'rgb(255, 255, 255)', 'Opaque white report card');

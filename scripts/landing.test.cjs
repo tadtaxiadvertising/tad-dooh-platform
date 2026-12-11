@@ -786,7 +786,7 @@ test('hero journey and QR CTAs preserve anchors and record distinct consent-gate
   assert.equal(harness.events.length, 2);
 });
 
-const defaultPreview = { city: 'sd', objective: 'awareness', screens: 3, months: 2, includeProduction: false };
+const defaultPreview = { role: 'advertiser', city: 'sd', objective: 'awareness', screens: 3, months: 2, includeProduction: false };
 
 for (const scenario of [
   { label: 'city', id: 'campaign-city', target: { value: 'stgo' }, reset: { value: 'sd' }, prop: 'value', value: 'stgo', next: { city: 'stgo' } },
@@ -900,8 +900,9 @@ test('App Router analytics adapter loads only after opt-in and removes script/ti
     script.onload();
     script.onload();
     assert.equal(events.length, 1);
-    assert.equal(events[0].name, 'landing_view');
-    assert.equal(events[0].url, '/');
+    assert.deepEqual(events[0], {
+      url: '/', referrer: '', title: '', name: 'landing_view', data: { role: 'advertiser' },
+    });
     assert.equal(timers.size, 1);
     consent.saveCookieConsent(consent.ESSENTIAL_ONLY);
     assert.equal(activeScripts.size, 0);

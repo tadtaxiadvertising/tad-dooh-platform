@@ -178,7 +178,10 @@ export default function LandingPage() {
     const key = `${snapshot.city}:${snapshot.objective}:${snapshot.screens}:${snapshot.months}:${snapshot.includeProduction}`;
     if (previousPreview.current === key) return;
     previousPreview.current = key;
-    trackAnalyticsEvent("budget_demo_used", snapshot);
+    trackAnalyticsEvent("budget_demo_used", {
+      role: "advertiser",
+      ...snapshot,
+    });
   };
 
   return (
@@ -431,7 +434,10 @@ export default function LandingPage() {
           <CampaignJourney
             onSimulatorClick={() => cta("advertiser_lab", "campaign_journey")}
             onStepView={(step) =>
-              trackAnalyticsEvent("story_step_viewed", { step })
+              trackAnalyticsEvent("story_step_viewed", {
+                role: "advertiser",
+                step,
+              })
             }
           />
         </div>

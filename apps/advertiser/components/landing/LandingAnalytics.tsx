@@ -37,7 +37,7 @@ export default function LandingAnalytics() {
         script.onload = () => {
           if (!viewed && hasCookieConsent("analytics")) {
             viewed = true;
-            trackAnalyticsEvent("landing_view");
+            trackAnalyticsEvent("landing_view", { role: "advertiser" });
           }
         };
         document.head.appendChild(script);

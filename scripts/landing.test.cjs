@@ -787,6 +787,8 @@ test('hero journey and QR CTAs preserve anchors and record distinct consent-gate
 });
 
 const defaultPreview = { role: 'advertiser', city: 'sd', objective: 'awareness', screens: 3, months: 2, includeProduction: false };
+const budgetEvents = harness => harness.events.filter(event => event.name === 'budget_demo_used');
+const simulatorEvents = harness => harness.events.filter(event => event.name === 'simulator_engaged');
 
 for (const scenario of [
   { label: 'city', id: 'campaign-city', target: { value: 'stgo' }, reset: { value: 'sd' }, prop: 'value', value: 'stgo', next: { city: 'stgo' } },
@@ -797,22 +799,22 @@ for (const scenario of [
     const harness = landingComponentHarness();
     harness.consent.saveCookieConsent({ essential: true, functional: false, analytics: true, advertisement: false });
     harness.render();
-    assert.equal(harness.events.length, 0, 'Rendering must not record simulator usage.');
+    assert.equal(budgetEvents(harness).length, 0, 'Rendering must not record simulator usage.');
     harness.control(scenario.id).onChange({ target: scenario.target });
     harness.render();
     assert.equal(harness.control(scenario.id)[scenario.prop], scenario.value);
-    assert.deepEqual(harness.events.map(event => ({ name: event.name, data: event.data })), [{
+    assert.deepEqual(budgetEvents(harness).map(event => ({ name: event.name, data: event.data })), [{
       name: 'budget_demo_used', data: { ...defaultPreview, ...scenario.next },
     }]);
     harness.render();
-    assert.equal(harness.events.length, 1, 'Rerendering must not emit another usage event.');
+    assert.equal(budgetEvents(harness).length, 1, 'Rerendering must not emit another usage event.');
     harness.control(scenario.id).onChange({ target: scenario.target });
     harness.render();
-    assert.equal(harness.events.length, 1, 'An unchanged scenario must remain deduplicated.');
+    assert.equal(budgetEvents(harness).length, 1, 'An unchanged scenario must remain deduplicated.');
     harness.control(scenario.id).onChange({ target: scenario.reset });
     harness.render();
-    assert.equal(harness.events.length, 2, 'Returning to a previous scenario is a new interaction.');
-    assert.deepEqual(harness.events[1].data, defaultPreview);
+    assert.equal(budgetEvents(harness).length, 2, 'Returning to a previous scenario is a new interaction.');
+    assert.deepEqual(budgetEvents(harness)[1].data, defaultPreview);
     assert.equal(harness.control(scenario.id)[scenario.prop], scenario.reset[scenario.prop]);
   });
 }
@@ -824,12 +826,12 @@ test('landing range analytics retains committed values and deduplicates pointer,
   harness.control('campaign-screens').onChange({ target: { value: '8' } });
   harness.control('campaign-months').onChange({ target: { value: '4' } });
   harness.render();
-  assert.equal(harness.events.length, 0, 'Slider changes must wait for interaction completion.');
+  assert.equal(budgetEvents(harness).length, 0, 'Slider changes must wait for interaction completion.');
   harness.control('campaign-screens').onPointerUp({ type: 'pointerup' });
   harness.control('campaign-screens').onBlur({ type: 'blur' });
   harness.control('campaign-months').onKeyUp({ key: 'ArrowRight' });
   harness.control('campaign-months').onKeyUp({ key: 'Tab' });
-  assert.deepEqual(harness.events.map(event => ({ name: event.name, data: event.data })), [{
+  assert.deepEqual(budgetEvents(harness).map(event => ({ name: event.name, data: event.data })), [{
     name: 'budget_demo_used', data: { ...defaultPreview, screens: 8, months: 4 },
   }]);
 });
@@ -839,17 +841,46 @@ test('landing interaction analytics stays disabled without opt-in and after cons
   harness.render();
   harness.control('campaign-city').onChange({ target: { value: 'stgo' } });
   harness.render();
-  assert.equal(harness.events.length, 0);
+  assert.equal(budgetEvents(harness).length, 0);
   harness.consent.saveCookieConsent({ essential: true, functional: false, analytics: true, advertisement: false });
   harness.control('campaign-objective').onChange({ target: { value: 'launch' } });
   harness.render();
-  assert.equal(harness.events.length, 1);
-  assert.equal(harness.events[0].url, '/');
-  assert.equal(harness.events[0].referrer, '');
+  assert.equal(budgetEvents(harness).length, 1);
+  assert.equal(budgetEvents(harness)[0].url, '/');
+  assert.equal(budgetEvents(harness)[0].referrer, '');
   harness.consent.saveCookieConsent(harness.consent.ESSENTIAL_ONLY);
   harness.control('campaign-production').onChange({ target: { checked: true } });
   harness.render();
-  assert.equal(harness.events.length, 1);
+  assert.equal(budgetEvents(harness).length, 1);
+});
+
+test('common simulator engagement requires a real consented calculator change and emits once', () => {
+  const harness = landingComponentHarness();
+  harness.render();
+  harness.control('campaign-screens').onChange({ target: { value: '1' } });
+  harness.render();
+  assert.deepEqual(simulatorEvents(harness), []);
+  const accepted = { essential: true, functional: false, analytics: true, advertisement: false };
+  harness.consent.saveCookieConsent(accepted);
+  harness.control('campaign-screens').onBlur({ type: 'blur' });
+  harness.control('campaign-screens').onChange({ target: { value: '1' } });
+  assert.deepEqual(simulatorEvents(harness), [], 'Consent, blur and unchanged values are not engagement');
+  harness.control('campaign-screens').onChange({ target: { value: '2' } });
+  harness.render();
+  const expected = [{ url: '/', referrer: '', title: '', name: 'simulator_engaged', data: { role: 'advertiser' } }];
+  assert.deepEqual(simulatorEvents(harness), expected);
+  harness.control('campaign-months').onChange({ target: { value: '4' } });
+  harness.render();
+  harness.control('campaign-city').onChange({ target: { value: 'stgo' } });
+  harness.render();
+  assert.deepEqual(simulatorEvents(harness), expected);
+  harness.consent.saveCookieConsent(harness.consent.ESSENTIAL_ONLY);
+  harness.control('campaign-production').onChange({ target: { checked: true } });
+  harness.render();
+  harness.consent.saveCookieConsent(accepted);
+  harness.control('campaign-months').onChange({ target: { value: '5' } });
+  harness.render();
+  assert.deepEqual(simulatorEvents(harness), expected, 'Re-consent does not reset mounted engagement');
 });
 
 test('existing analytics helper requires explicit consent and strips URL query/referrer/title', () => {
@@ -1001,9 +1032,12 @@ test('advertiser brand editor is local-only and never alters the budget or analy
 
   harness.control('campaign-city').onChange({ target: { value: 'stgo' } });
   harness.render();
-  assert.deepEqual(harness.events.map(event => event.data), [
+  assert.deepEqual(budgetEvents(harness).map(event => event.data), [
     { ...defaultPreview, city: 'stgo' },
   ], 'Normal preview telemetry must not contain the typed brand.');
+  assert.deepEqual(simulatorEvents(harness), [{
+    url: '/', referrer: '', title: '', name: 'simulator_engaged', data: { role: 'advertiser' },
+  }]);
   assert.equal(harness.control('hero-brand-name').value, 'Café TAD');
 });
 

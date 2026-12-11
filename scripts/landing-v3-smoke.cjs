@@ -1951,6 +1951,70 @@ async function main() {
         }
         await normalPage.setViewportSize({ width: 1440, height: 1000 });
         scrollGeometry.push(await collectScrollGeometry(normalPage, 'animated-desktop'));
+        // Diagnostic only: rAF intervals are not compositor FPS or field INP.
+        // Record an initial comparable scroll profile before introducing timing gates.
+        const scrollSession = await normal.newCDPSession(normalPage);
+        const scrollProfile = [];
+        try {
+          for (const cpuRate of [1, 4]) {
+            await scrollSession.send('Emulation.setCPUThrottlingRate', { rate: cpuRate });
+            for (const [from, to] of [[0.07, 0.92], [0.92, 0.07]]) {
+              await motionOpacityAt(from, 'taxi');
+              const sample = await normalPage.evaluate(async ({ from, to }) => {
+                const story = document.querySelector('#motion-story');
+                const top = scrollY + story.getBoundingClientRect().top;
+                const span = story.getBoundingClientRect().height - innerHeight;
+                const durationMs = 1800;
+                const intervals = [];
+                const elapsedMs = await new Promise(resolve => {
+                  let start;
+                  let previous;
+                  const frame = now => {
+                    if (start === undefined) start = now;
+                    if (previous !== undefined) intervals.push(now - previous);
+                    previous = now;
+                    const t = Math.min(1, (now - start) / durationMs);
+                    window.scrollTo(0, top + span * (from + (to - from) * t));
+                    if (t < 1) requestAnimationFrame(frame);
+                    else resolve(now - start);
+                  };
+                  requestAnimationFrame(frame);
+                });
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                const sorted = [...intervals].sort((a, b) => a - b);
+                const percentile = q => sorted[Math.max(0, Math.ceil(sorted.length * q) - 1)] ?? null;
+                return { from, to, durationMs, elapsedMs, intervals: intervals.length,
+                  medianMs: percentile(0.5), p95Ms: percentile(0.95), maxMs: percentile(1),
+                  over33Ms: intervals.filter(ms => ms > 33.333).length,
+                  over50Ms: intervals.filter(ms => ms > 50).length,
+                  finalProgress: (scrollY - top) / span };
+              }, { from, to });
+              assert.ok(sample.intervals > 1 && Number.isFinite(sample.p95Ms), 'Scroll diagnostic must contain usable intervals');
+              assert.ok(Math.abs(sample.finalProgress - to) < 0.01, 'Scroll diagnostic reaches its endpoint');
+              scrollProfile.push({ cpuRate, ...sample });
+            }
+          }
+        } finally {
+          try {
+            await scrollSession.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+          } finally {
+            await scrollSession.detach();
+          }
+        }
+        const scrollReport = {
+          status: 'LOCAL RAF SCROLL DIAGNOSTIC',
+          viewport: normalPage.viewportSize(),
+          motion: 'normal',
+          warmAssets: true,
+          samples: scrollProfile,
+          limitations: [
+            'Synthetic scroll in headless Chromium; not GPU compositor FPS, real hardware or field INP.',
+            'One forward and reverse sample per CPU setting; diagnostic only, no timing pass/fail thresholds.',
+          ],
+        };
+        process.stdout.write('CINEMATIC_SCROLL_PROFILE ' + JSON.stringify(scrollReport) + '\n');
+        if (screenshots) fs.writeFileSync(path.join(screenshots, 'advertiser-cinematic-scroll-profile.json'),
+          JSON.stringify(scrollReport, null, 2) + '\n');
         await assertCinematicNext(normalPage, 'Animated desktop narrative');
         for (const width of [320, 360, 390, 430]) {
           await normalPage.setViewportSize({ width, height: 844 });

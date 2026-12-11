@@ -38,6 +38,7 @@ test("driver creative reframe preserves three separate income streams and approv
   assert.match(lab, /de 15 campañas simultáneas de ejemplo/);
   assert.doesNotMatch(lab, /15 anuncios \/ día/);
   assert.match(lab, /href=\{signupEnabled \? "\/register" : "#como-participar"\}/);
+  assert.match(lab, /onClick=\{\(\) =>\s*trackAnalyticsEvent\("cta_clicked", \{\s*role: "driver",\s*destination: signupEnabled\s*\? "driver_signup"\s*:\s*"driver_participation",\s*placement: "simulator_result",\s*\}\)\s*\}/);
 });
 
 test("creative reframe remains responsive, reduced-motion friendly and asset-light", () => {

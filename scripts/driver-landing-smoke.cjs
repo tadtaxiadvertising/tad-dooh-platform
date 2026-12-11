@@ -551,9 +551,15 @@ async function main() {
       await ads.press('ArrowLeft');
       assert.equal(await ads.inputValue(), '0');
       assert.deepEqual(await events(), [], 'Unchanged boundary is not usage');
+      await page.evaluate(() => { window.__readyDriverUmami = window.umami; delete window.umami; });
+      await ads.press('ArrowRight');
+      assert.equal(await ads.inputValue(), '1');
+      assert.deepEqual(await events(), [], 'Unavailable SDK must not consume either engagement event');
+      await page.evaluate(() => { window.umami = window.__readyDriverUmami; delete window.__readyDriverUmami; });
+      assert.deepEqual(await events(), [], 'SDK readiness alone does not replay past changes');
       await sales.press('ArrowRight');
       assert.equal(await sales.inputValue(), '2');
-      assert.equal(monetaryAmount(await total.innerText()), 1500);
+      assert.equal(monetaryAmount(await total.innerText()), 2000);
       assert.deepEqual(await events(), [{
         url: '/', referrer: '', title: '', name: 'earnings_demo_used', data: { role: 'driver' },
       }, {

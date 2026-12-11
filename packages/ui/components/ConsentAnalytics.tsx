@@ -24,8 +24,7 @@ export function ConsentAnalytics({ landingRole }: { landingRole?: 'driver' } = {
           if (script !== loadedScript) return;
           trackAnalyticsPageview();
           if (landingRole && !landingViewed && window.location.pathname === '/' && hasCookieConsent('analytics')) {
-            landingViewed = true;
-            trackAnalyticsEvent('landing_view', { role: landingRole });
+            landingViewed = trackAnalyticsEvent('landing_view', { role: landingRole });
           }
         };
         document.head.appendChild(script);
@@ -40,7 +39,7 @@ export function ConsentAnalytics({ landingRole }: { landingRole?: 'driver' } = {
     sync(); window.addEventListener(CONSENT_EVENT, sync); window.addEventListener('storage', storage); window.addEventListener('focus', sync);
     router.events.on('routeChangeComplete', pageview);
     return () => {
-      script?.remove(); if (timer) clearTimeout(timer);
+      script?.remove(); script = null; if (timer) clearTimeout(timer);
       window.removeEventListener(CONSENT_EVENT, sync); window.removeEventListener('storage', storage); window.removeEventListener('focus', sync);
       router.events.off('routeChangeComplete', pageview);
     };

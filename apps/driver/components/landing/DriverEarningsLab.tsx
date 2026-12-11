@@ -30,12 +30,18 @@ export default function DriverEarningsLab({
   // Count engagement once per mounted demo, not every slider input.
   // A denied choice does not consume the first consented interaction.
   const demoUseRecorded = useRef(false);
+  const simulatorEngaged = useRef(false);
 
   function recordDemoUse() {
-    if (demoUseRecorded.current || !hasCookieConsent("analytics")) return;
-    demoUseRecorded.current = true;
-    trackAnalyticsEvent("earnings_demo_used", { role: "driver" });
-    trackAnalyticsEvent("simulator_engaged", { role: "driver" });
+    if (!hasCookieConsent("analytics")) return;
+    if (!demoUseRecorded.current)
+      demoUseRecorded.current = trackAnalyticsEvent("earnings_demo_used", {
+        role: "driver",
+      });
+    if (!simulatorEngaged.current)
+      simulatorEngaged.current = trackAnalyticsEvent("simulator_engaged", {
+        role: "driver",
+      });
   }
 
   const previousEarningsTotal = useRef(result.illustrativeTotalRD);

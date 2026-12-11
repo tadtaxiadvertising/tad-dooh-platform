@@ -34,11 +34,12 @@ export default function LandingAnalytics() {
         script.dataset.websiteId = id;
         script.dataset.autoTrack = "false";
         script.dataset.doNotTrack = "true";
+        const loadedScript = script;
         script.onload = () => {
-          if (!viewed && hasCookieConsent("analytics")) {
-            viewed = true;
-            trackAnalyticsEvent("landing_view", { role: "advertiser" });
-          }
+          if (script !== loadedScript || viewed) return;
+          viewed = trackAnalyticsEvent("landing_view", {
+            role: "advertiser",
+          });
         };
         document.head.appendChild(script);
       }
@@ -61,6 +62,7 @@ export default function LandingAnalytics() {
     window.addEventListener("focus", sync);
     return () => {
       script?.remove();
+      script = null;
       if (timer) clearTimeout(timer);
       window.removeEventListener(CONSENT_EVENT, sync);
       window.removeEventListener("storage", storage);

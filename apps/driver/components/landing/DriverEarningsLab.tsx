@@ -2,6 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  hasCookieConsent,
+  trackAnalyticsEvent,
+} from "@tad/services/cookie-consent";
+import {
   ArrowRight,
   BadgeCheck,
   MonitorPlay,
@@ -23,6 +27,16 @@ export default function DriverEarningsLab({
   const [referrals, setReferrals] = useState(1);
   const result = previewDriverEarnings(ads, sales, referrals);
   const earningsOutputRef = useRef<HTMLOutputElement>(null);
+  // Count engagement once per mounted demo, not every slider input.
+  // A denied choice does not consume the first consented interaction.
+  const demoUseRecorded = useRef(false);
+
+  function recordDemoUse() {
+    if (demoUseRecorded.current || !hasCookieConsent("analytics")) return;
+    demoUseRecorded.current = true;
+    trackAnalyticsEvent("earnings_demo_used", { role: "driver" });
+  }
+
   const previousEarningsTotal = useRef(result.illustrativeTotalRD);
   useEffect(() => {
     if (previousEarningsTotal.current === result.illustrativeTotalRD) return;
@@ -127,7 +141,12 @@ export default function DriverEarningsLab({
                   max={max}
                   step={1}
                   value={value}
-                  onChange={(e) => setter(Number(e.target.value))}
+                  onChange={(e) => {
+                    const next = Number(e.target.value);
+                    if (next === value) return;
+                    setter(next);
+                    recordDemoUse();
+                  }}
                   aria-valuetext={`${value} ${title.toLowerCase()}`}
                 />
                 {id === "ads" && (

@@ -1819,22 +1819,48 @@ async function main() {
           }
           cameraSamples.push({ fraction, matrices });
         }
-        // Check the actual computed blend during both transitions, not just settled scenes.
+        // Opaque, complementary spatial masks at the photo transition; preserve
+        // the original report crossfade. Sample reverse scrolling as well.
         for (const fraction of [0.27, 0.30, 0.326, 0.35, 0.38, 0.69, 0.715, 0.735, 0.76, 0.79, 0.735, 0.326, 0.27]) {
           await motionOpacityAt(fraction, 'taxi');
           const opacity = await motionStory.locator('[data-tad-stage]').evaluateAll(
             elements => elements.map(element => Number.parseFloat(getComputedStyle(element).opacity)));
           assert.equal(opacity.length, 3);
           assert.ok(opacity.every(value => Number.isFinite(value) && value >= 0 && value <= 1));
-          assert.ok(Math.abs(opacity.reduce((sum, value) => sum + value, 0) - 1) <= 0.01,
-            'Complementary scene opacity at ' + fraction + ': ' + opacity.join(', '));
-          assert.ok(opacity[fraction < 0.5 ? 2 : 0] <= 0.01,
-            'Only adjacent scenes may blend at ' + fraction);
-          if (fraction === 0.326 || fraction === 0.735) {
-            const pair = fraction < 0.5 ? opacity.slice(0, 2) : opacity.slice(1);
-            assert.ok(pair.every(value => Math.abs(value - 0.5) <= 0.04),
-              'Crossover must remain centered at ' + fraction + ': ' + opacity.join(', '));
-            if (screenshots) await normalPage.screenshot({ path: path.join(screenshots,
+          if (fraction < 0.5) {
+            assert.deepEqual(opacity, [1, 1, 0], 'Photos must remain opaque within their masks');
+            const masks = await motionStory.locator('[data-story-mask]').evaluateAll(elements =>
+              elements.map(element => {
+                const style = getComputedStyle(element);
+                const rect = element.getBoundingClientRect();
+                const percent = style.clipPath.match(/([0-9.]+)%/);
+                return { clip: style.clipPath, percent: percent ? Number(percent[1]) : NaN,
+                  left: rect.left, top: rect.top, width: rect.width, height: rect.height,
+                  transform: style.transform };
+              }));
+            assert.equal(masks.length, 2);
+            const [taxi, tablet] = masks;
+            assert.ok(masks.every(mask => mask.clip.startsWith('inset(') && mask.transform === 'none'));
+            assert.ok(masks.every(mask => Number.isFinite(mask.percent)));
+            assert.ok(Math.abs(taxi.percent + tablet.percent - 100) <= 0.01,
+              'Masks partition the stage without overlap or gap at ' + fraction);
+            for (const key of ['left', 'top', 'width', 'height']) {
+              assert.ok(Math.abs(taxi[key] - tablet[key]) <= 0.1, 'Stationary mask geometry: ' + key);
+            }
+            const t = (fraction - 0.246) / (0.406 - 0.246);
+            const expected = 100 * t * t * (3 - 2 * t);
+            assert.ok(Math.abs(taxi.percent - expected) <= 4, 'Reversible spatial reveal at ' + fraction);
+          } else {
+            assert.ok(Math.abs(opacity.reduce((sum, value) => sum + value, 0) - 1) <= 0.01,
+              'Complementary report opacity at ' + fraction);
+            assert.ok(opacity[0] <= 0.01, 'Taxi must not blend with the report');
+            if (fraction === 0.735) {
+              assert.ok(opacity.slice(1).every(value => Math.abs(value - 0.5) <= 0.04),
+                'Report crossover remains centered');
+            }
+          }
+          if (screenshots && (fraction === 0.326 || fraction === 0.735)) {
+            await normalPage.screenshot({ path: path.join(screenshots,
               'advertiser-cinematic-crossover-' + (fraction < 0.5 ? 'taxi-tablet' : 'tablet-report') + '.png') });
           }
         }

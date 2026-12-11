@@ -64,7 +64,7 @@ function interpolateScrollProgress(
   return values[values.length - 1];
 }
 
-/** Complementary smoothstep blends avoid both scenes fading out independently.
+/** Smoothstep keeps the camera, spatial reveal and report fade reversible.
  * The transition centers retain the existing chapter crossover points.
  */
 function sceneBlend(progress: number, start: number, end: number): number {
@@ -75,7 +75,7 @@ function sceneBlend(progress: number, start: number, end: number): number {
 const TAXI_TO_TABLET = [0.246, 0.406] as const;
 const TABLET_TO_REPORT = [0.66, 0.81] as const;
 
-/** Artwork opacity crossovers: taxi → tablet = .326, tablet → report = .735. */
+/** Artwork transition centers: taxi → tablet = .326, tablet → report = .735. */
 function activeCaptionIndex(progress: number): number {
   return progress < 0.326 ? 0 : progress < 0.735 ? 1 : 2;
 }
@@ -235,9 +235,18 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
     target: sectionRef,
     offset: ["start start", "end end"],
   });
-  const taxiOpacity = useTransform(() => {
-    return 1 - sceneBlend(scrollYProgress.get(), ...TAXI_TO_TABLET);
+  // Two complementary stationary masks prevent photographic double exposure.
+  const taxiClip = useTransform(() => {
+    const reveal = sceneBlend(scrollYProgress.get(), ...TAXI_TO_TABLET);
+    return `inset(0 ${100 * reveal}% 0 0)`;
   });
+  const tabletClip = useTransform(() => {
+    const reveal = sceneBlend(scrollYProgress.get(), ...TAXI_TO_TABLET);
+    return `inset(0 0 0 ${100 * (1 - reveal)}%)`;
+  });
+  const taxiOpacity = useTransform(() =>
+    scrollYProgress.get() < TAXI_TO_TABLET[1] ? 1 : 0,
+  );
   // Ease camera travel without changing the approved product framing.
   const taxiX = useTransform(() => {
     return 8 * sceneBlend(scrollYProgress.get(), 0, 0.34);
@@ -246,10 +255,10 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
     return 1 + 0.045 * sceneBlend(scrollYProgress.get(), 0, 0.36);
   });
   const tabletOpacity = useTransform(() => {
-    return (
-      sceneBlend(scrollYProgress.get(), ...TAXI_TO_TABLET) -
-      sceneBlend(scrollYProgress.get(), ...TABLET_TO_REPORT)
-    );
+    const progress = scrollYProgress.get();
+    return progress < TAXI_TO_TABLET[0]
+      ? 0
+      : 1 - sceneBlend(progress, ...TABLET_TO_REPORT);
   });
   const tabletScale = useTransform(() => {
     const progress = scrollYProgress.get();
@@ -265,8 +274,7 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
   const reportY = useTransform(() => {
     return 24 * (1 - sceneBlend(scrollYProgress.get(), ...TABLET_TO_REPORT));
   });
-  // Crossfade the artwork, not overlapping text. Switch at the point where
-  // the incoming scene becomes dominant (rounded from the opacity curves).
+  // Switch captions at the spatial reveal midpoint or report fade midpoint.
   const firstCaption = useTransform(() =>
     activeCaptionIndex(scrollYProgress.get()) === 0 ? 1 : 0,
   );
@@ -346,49 +354,61 @@ export default function TaxiScrollStory({ city, brandName }: Props) {
               </span>
             </div>
             <motion.div
-              data-tad-stage="taxi"
-              className={styles.taxiScene}
-              style={{ opacity: taxiOpacity, x: taxiX, scale: taxiScale }}
+              className={styles.sceneMask}
+              data-story-mask="taxi"
+              style={{ clipPath: taxiClip }}
             >
-              <div className={styles.sun} />
-              <div className={styles.route}>
-                <i />
-                <i />
-                <i />
-                <i />
-              </div>
-              <div className={styles.taxi}>
-                <div className={styles.roofSign}>TAD TAXI</div>
-                <div className={styles.carWindow} />
-                <div className={styles.carDoor} />
-                <div className={styles.wheelLeft} />
-                <div className={styles.wheelRight} />
-                <div className={styles.carLight} />
-              </div>
-              <span className={styles.streetLabel}>
-                PUBLICIDAD EN MOVIMIENTO
-              </span>
-              <ExteriorPhoto />
+              <motion.div
+                data-tad-stage="taxi"
+                className={styles.taxiScene}
+                style={{ opacity: taxiOpacity, x: taxiX, scale: taxiScale }}
+              >
+                <div className={styles.sun} />
+                <div className={styles.route}>
+                  <i />
+                  <i />
+                  <i />
+                  <i />
+                </div>
+                <div className={styles.taxi}>
+                  <div className={styles.roofSign}>TAD TAXI</div>
+                  <div className={styles.carWindow} />
+                  <div className={styles.carDoor} />
+                  <div className={styles.wheelLeft} />
+                  <div className={styles.wheelRight} />
+                  <div className={styles.carLight} />
+                </div>
+                <span className={styles.streetLabel}>
+                  PUBLICIDAD EN MOVIMIENTO
+                </span>
+                <ExteriorPhoto />
+              </motion.div>
             </motion.div>
             <motion.div
-              data-tad-stage="tablet"
-              className={styles.tabletScene}
-              style={{ opacity: tabletOpacity, scale: tabletScale }}
+              className={styles.sceneMask}
+              data-story-mask="tablet"
+              style={{ clipPath: tabletClip }}
             >
-              <div className={styles.headrest} />
-              <div className={styles.device}>
-                <div className={styles.deviceContent}>
-                  <span>TAD · CREATIVIDAD DE EJEMPLO</span>
-                  <strong>{displayBrand}</strong>
-                  <p>Puede ir a su encuentro.</p>
-                  <span className={styles.demoPill}>SIMULACIÓN</span>
+              <motion.div
+                data-tad-stage="tablet"
+                className={styles.tabletScene}
+                style={{ opacity: tabletOpacity, scale: tabletScale }}
+              >
+                <div className={styles.headrest} />
+                <div className={styles.device}>
+                  <div className={styles.deviceContent}>
+                    <span>TAD · CREATIVIDAD DE EJEMPLO</span>
+                    <strong>{displayBrand}</strong>
+                    <p>Puede ir a su encuentro.</p>
+                    <span className={styles.demoPill}>SIMULACIÓN</span>
+                  </div>
                 </div>
-              </div>
-              <div className={styles.mount} />
-              <StoryCabinPhoto brand={displayBrand} />
-              <span className={styles.deviceCaption}>
-                PANTALLA DETRÁS DEL REPOSACABEZAS DEL COPILOTO
-              </span>
+                <div className={styles.mount} />
+                <StoryCabinPhoto brand={displayBrand} />
+                <span className={styles.deviceCaption}>
+                  PANTALLA DETRÁS DEL REPOSACABEZAS DEL COPILOTO
+                </span>
+              </motion.div>
             </motion.div>
             <motion.div
               data-tad-stage="report"

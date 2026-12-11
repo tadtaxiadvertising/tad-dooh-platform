@@ -62,7 +62,12 @@ type CtaDestination =
   | "campaign_qr";
 
 type CtaPlacement =
-  "header" | "hero" | "simulator_intro" | "simulator_result" | "final";
+  | "header"
+  | "hero"
+  | "campaign_journey"
+  | "simulator_intro"
+  | "simulator_result"
+  | "final";
 
 const content = ROLE_CONTENT.advertiser;
 const money = formatRD;
@@ -412,6 +417,7 @@ export default function LandingPage() {
         </div>
         <div id="como-funciona" className="landing-wrap landing-story-wrap">
           <CampaignJourney
+            onSimulatorClick={() => cta("advertiser_lab", "campaign_journey")}
             onStepView={(step) =>
               trackAnalyticsEvent("story_step_viewed", { step })
             }

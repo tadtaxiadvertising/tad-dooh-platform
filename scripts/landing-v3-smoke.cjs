@@ -1417,6 +1417,9 @@ async function main() {
       const production = panel.getByRole('checkbox', { name: /producción creativa opcional/i });
       const screens = panel.getByLabel('Pantallas del ejemplo');
       const months = panel.getByLabel('Duración');
+      const journeyCta = page.locator('#como-funciona').getByRole('link', { name: 'Simula tu presupuesto', exact: true });
+      assert.equal(await journeyCta.getAttribute('href'), '#experiencia');
+      const readCtaEvents = () => page.evaluate(() => window.__landingEvents.filter(event => event.name === 'cta_clicked'));
       const readBudgetEvents = () => page.evaluate(() => window.__landingEvents.filter(event => event.name === 'budget_demo_used'));
       const state = async () => ({ city: await city.inputValue(), objective: await objective.inputValue(),
         screens: Number(await screens.inputValue()), months: Number(await months.inputValue()),
@@ -1431,8 +1434,11 @@ async function main() {
       await city.selectOption('sd');
       await objective.selectOption('awareness');
       await production.check();
+      await journeyCta.focus();
+      await journeyCta.press('Enter');
+      assert.equal(new URL(page.url()).hash, '#experiencia');
       assert.equal(await page.evaluate(() => window.__landingEvents.length), 0,
-        'Actual control changes must remain silent before opt-in.');
+        'Actual control changes and the journey CTA must remain silent before opt-in.');
       await page.getByRole('button', { name: 'Configuración de cookies', exact: true }).click();
       await page.getByRole('button', { name: 'Aceptar opcionales', exact: true }).click();
       await oneEvent(() => city.selectOption('stgo'));
@@ -1456,6 +1462,13 @@ async function main() {
       const ctas = heroEvents.filter(event => event.name === 'cta_clicked');
       assert.equal(ctas.length, ctaBefore + 1);
       assert.deepEqual(ctas.at(-1).data, { role: 'advertiser', destination: 'advertiser_lab', placement: 'hero' });
+      const journeyBefore = (await readCtaEvents()).length;
+      await journeyCta.focus();
+      await journeyCta.press('Enter');
+      assert.equal(new URL(page.url()).hash, '#experiencia');
+      const journeyEvents = await readCtaEvents();
+      assert.equal(journeyEvents.length, journeyBefore + 1, 'Journey keyboard activation emits exactly one CTA event');
+      assert.deepEqual(journeyEvents.at(-1).data, { role: 'advertiser', destination: 'advertiser_lab', placement: 'campaign_journey' });
       const next = panel.locator('#campaign-next');
       assert.equal(await next.getAttribute('href'), '/advertiser/login');
       await next.scrollIntoViewIfNeeded();
@@ -1466,7 +1479,7 @@ async function main() {
       await next.press('Enter');
       const events = await page.evaluate(() => window.__landingEvents);
       const budgetCtas = events.filter(event => event.name === 'cta_clicked');
-      assert.equal(budgetCtas.length, ctaBefore + 2, 'Each CTA emits exactly one event');
+      assert.equal(budgetCtas.length, ctaBefore + 3, 'Each CTA emits exactly one event');
       assert.deepEqual(budgetCtas.at(-1).data, { role: 'advertiser', destination: 'advertiser_login', placement: 'simulator_result' });
       assert.equal(events.some(event => /onboarding_(started|completed)/.test(event.name || '')), false);
       for (const event of events) {
@@ -1490,7 +1503,9 @@ async function main() {
       await next.evaluate(element => element.addEventListener('click', event => event.preventDefault(), { once: true }));
       await next.focus();
       await next.press('Enter');
-      assert.equal(await page.evaluate(() => window.__landingEvents.length), previousCount, 'Both CTA placements remain silent after revocation');
+      await journeyCta.click();
+      assert.equal(new URL(page.url()).hash, '#experiencia');
+      assert.equal(await page.evaluate(() => window.__landingEvents.length), previousCount, 'All CTA placements remain silent after revocation');
       await setRangeWithKeyboard(screens, 3);
       await setRangeWithKeyboard(months, 2);
       await objective.selectOption('awareness');

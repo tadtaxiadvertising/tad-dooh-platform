@@ -914,6 +914,74 @@ test('App Router analytics adapter loads only after opt-in and removes script/ti
 });
 
 
+test('Pages Router driver landing emits one consented landing view while preserving generic pageviews', () => {
+  for (const landingRole of ['driver', undefined]) {
+    const { window, consent, events } = analyticsHarness();
+    const scripts = new Set();
+    const timers = new Map();
+    const routeHandlers = new Map();
+    let cleanup;
+    let nextTimer = 0;
+    const document = {
+      createElement(tag) {
+        assert.equal(tag, 'script');
+        return { dataset: {}, remove() { scripts.delete(this); } };
+      },
+      head: { appendChild: script => scripts.add(script) },
+    };
+    const Adapter = loadTs('packages/ui/components/ConsentAnalytics.tsx', {
+      env: { NEXT_PUBLIC_UMAMI_ID: 'fixture-public-id', NEXT_PUBLIC_UMAMI_URL: 'https://analytics.invalid/script.js' },
+      window, document,
+      setTimeout: (callback, delay) => { const id = ++nextTimer; timers.set(id, { callback, delay }); return id; },
+      clearTimeout: id => timers.delete(id),
+      imports: {
+        react: { useEffect: effect => { cleanup = effect(); } },
+        'next/router': { useRouter: () => ({ events: {
+          on: (name, handler) => routeHandlers.set(name, handler),
+          off: (name, handler) => { assert.equal(routeHandlers.get(name), handler); routeHandlers.delete(name); },
+        } }) },
+        '@tad/services/cookie-consent': consent,
+      },
+    }).ConsentAnalytics;
+    const accepted = { essential: true, functional: false, analytics: true, advertisement: false };
+    const landingEvents = () => events.filter(event => event.name === 'landing_view');
+    try {
+      assert.equal(Adapter({ landingRole }), null);
+      assert.equal(scripts.size, 0);
+      assert.deepEqual(events, []);
+      consent.saveCookieConsent(accepted);
+      const [script] = scripts;
+      assert.ok(script);
+      assert.equal(script.dataset.autoTrack, 'false');
+      assert.equal(script.dataset.doNotTrack, 'true');
+      script.onload();
+      assert.equal(events.filter(event => !event.name).length, 1);
+      assert.deepEqual(landingEvents(), landingRole ? [{
+        url: '/', referrer: '', title: '', name: 'landing_view', data: { role: 'driver' },
+      }] : []);
+      routeHandlers.get('routeChangeComplete')();
+      assert.equal(events.filter(event => !event.name).length, 2);
+      consent.saveCookieConsent(consent.ESSENTIAL_ONLY);
+      assert.equal(scripts.size, 0);
+      assert.equal(timers.size, 0);
+      const count = events.length;
+      script.onload();
+      assert.equal(events.length, count, 'Late removed-script callback remains silent');
+      consent.saveCookieConsent(accepted);
+      const [replacement] = scripts;
+      assert.notEqual(replacement, script);
+      script.onload();
+      assert.equal(events.length, count, 'Stale script cannot emit after opt-in again');
+      replacement.onload();
+      assert.equal(events.length, count + 1);
+      assert.equal(landingEvents().length, landingRole ? 1 : 0);
+    } finally { if (cleanup) cleanup(); }
+    assert.equal(scripts.size, 0);
+    assert.equal(timers.size, 0);
+    assert.equal(routeHandlers.size, 0);
+  }
+});
+
 test('advertiser brand editor is local-only and never alters the budget or analytics payload', () => {
   const harness = landingComponentHarness();
   harness.consent.saveCookieConsent({

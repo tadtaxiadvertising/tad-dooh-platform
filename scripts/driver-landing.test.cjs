@@ -144,6 +144,7 @@ test('driver public app root renders page and consent without loading private pr
   assert.equal(tree.filter(node => node.type === harness.CookieBanner).length, 1);
   assert.equal(tree.find(node => node.type === harness.CookieBanner).props.settingsPlacement, 'inline');
   assert.equal(tree.filter(node => node.type === harness.ConsentAnalytics).length, 1);
+  assert.equal(tree.find(node => node.type === harness.ConsentAnalytics).props.landingRole, 'driver');
   assert.equal(tree.some(node => harness.dynamicTypes.includes(node.type)), false);
   assert.equal(harness.importLog.some(name => name.includes('PrivateDriverApp')), false);
   assert.equal(harness.importLog.includes('@tad/ui'), false);

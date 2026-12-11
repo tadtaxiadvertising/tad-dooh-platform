@@ -59,11 +59,20 @@ export function hasCookieConsent(category: Exclude<keyof CookieChoices, 'essenti
 export function syncCookieConsentFromStorage(): void { memoryOnly = false; memoryConsent = null; }
 export function openCookieSettings(): void { if (typeof window !== 'undefined') window.dispatchEvent(new Event(OPEN_COOKIE_SETTINGS_EVENT)); }
 type Umami = { track: (event?: string | ((payload: Record<string, unknown>) => Record<string, unknown>), data?: Record<string, unknown>) => unknown };
-export function trackAnalyticsEvent(event: string, data?: Record<string, unknown>): void {
-  if (typeof window === 'undefined' || !hasCookieConsent('analytics')) return;
-  try { (window as Window & { umami?: Umami }).umami?.track(payload => ({
-    ...payload, url: window.location.pathname, referrer: '', title: '', name: event, data,
-  })); } catch { /* Optional telemetry never blocks a workflow. */ }
+/** True means the SDK was invoked without a synchronous error, not delivery. */
+export function trackAnalyticsEvent(event: string, data?: Record<string, unknown>): boolean {
+  if (typeof window === 'undefined' || !hasCookieConsent('analytics')) return false;
+  try {
+    const umami = (window as Window & { umami?: Umami }).umami;
+    if (typeof umami?.track !== 'function') return false;
+    const result = umami.track(payload => ({
+      ...payload, url: window.location.pathname, referrer: '', title: '', name: event, data,
+    }));
+    // SDKs may return a promise. Rejecting it must not break the application
+    // or trigger automatic replays of optional analytics.
+    void Promise.resolve(result).catch(() => {});
+    return true;
+  } catch { return false; }
 }
 export function trackAnalyticsPageview(): void {
   if (typeof window === 'undefined' || !hasCookieConsent('analytics')) return;

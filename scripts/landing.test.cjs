@@ -944,6 +944,50 @@ test('common simulator engagement requires a real consented calculator change an
   assert.deepEqual(simulatorEvents(harness), expected, 'Re-consent does not reset mounted engagement');
 });
 
+test('optional event dispatch reports invocation only and tolerates unavailable SDK', async () => {
+  const { window, consent, events } = analyticsHarness();
+  const ready = window.umami;
+  const accepted = { essential: true, functional: false, analytics: true, advertisement: false };
+  assert.equal(consent.trackAnalyticsEvent('simulator_engaged', { role: 'driver' }), false);
+  consent.saveCookieConsent(accepted);
+  delete window.umami;
+  assert.equal(consent.trackAnalyticsEvent('simulator_engaged', { role: 'driver' }), false);
+  window.umami = { track: () => { throw new Error('fixture SDK failure'); } };
+  assert.equal(consent.trackAnalyticsEvent('simulator_engaged', { role: 'driver' }), false);
+  window.umami = { track: () => Promise.reject(new Error('fixture asynchronous rejection')) };
+  assert.equal(consent.trackAnalyticsEvent('simulator_engaged', { role: 'driver' }), true);
+  await new Promise(resolve => setImmediate(resolve));
+  window.umami = ready;
+  assert.deepEqual(events, [], 'No queue or automatic replay');
+  assert.equal(consent.trackAnalyticsEvent('simulator_engaged', { role: 'driver' }), true);
+  assert.equal(events.length, 1);
+  consent.saveCookieConsent(consent.ESSENTIAL_ONLY);
+  assert.equal(consent.trackAnalyticsEvent('simulator_engaged', { role: 'driver' }), false);
+  assert.equal(events.length, 1);
+});
+
+test('advertiser engagement remains available for a new deliberate change after SDK becomes ready', () => {
+  const harness = landingComponentHarness();
+  const ready = harness.window.umami;
+  harness.consent.saveCookieConsent({ essential: true, functional: false, analytics: true, advertisement: false });
+  harness.render();
+  delete harness.window.umami;
+  harness.control('campaign-screens').onChange({ target: { value: '4' } });
+  harness.render();
+  harness.window.umami = ready;
+  assert.deepEqual(simulatorEvents(harness), []);
+  harness.control('campaign-screens').onBlur({ type: 'blur' });
+  assert.deepEqual(simulatorEvents(harness), [], 'No replay on blur');
+  harness.control('campaign-months').onChange({ target: { value: '3' } });
+  harness.render();
+  assert.deepEqual(simulatorEvents(harness), [{
+    url: '/', referrer: '', title: '', name: 'simulator_engaged', data: { role: 'advertiser' },
+  }]);
+  harness.control('campaign-screens').onChange({ target: { value: '5' } });
+  harness.render();
+  assert.equal(simulatorEvents(harness).length, 1);
+});
+
 test('existing analytics helper requires explicit consent and strips URL query/referrer/title', () => {
   const { consent, events } = analyticsHarness();
   consent.trackAnalyticsEvent('role_selected', { role: 'driver' });
@@ -989,6 +1033,11 @@ test('App Router analytics adapter loads only after opt-in and removes script/ti
     assert.equal(script.dataset.websiteId, 'fixture-public-id');
     assert.equal(script.dataset.autoTrack, 'false');
     assert.equal(script.dataset.doNotTrack, 'true');
+    const ready = window.umami;
+    delete window.umami;
+    script.onload();
+    assert.equal(events.length, 0, 'Unavailable SDK must not consume landing_view');
+    window.umami = ready;
     script.onload();
     script.onload();
     assert.equal(events.length, 1);
@@ -999,6 +1048,15 @@ test('App Router analytics adapter loads only after opt-in and removes script/ti
     consent.saveCookieConsent(consent.ESSENTIAL_ONLY);
     assert.equal(activeScripts.size, 0);
     assert.equal(timers.size, 0);
+    consent.saveCookieConsent({ essential: true, functional: false, analytics: true, advertisement: false });
+    const [replacement] = activeScripts;
+    script.onload();
+    replacement.onload();
+    assert.equal(events.length, 1, 'Neither a stale callback nor re-consent duplicates landing_view');
+    cleanup();
+    cleanup = undefined;
+    replacement.onload();
+    assert.equal(events.length, 1);
   } finally {
     if (cleanup) cleanup();
   }

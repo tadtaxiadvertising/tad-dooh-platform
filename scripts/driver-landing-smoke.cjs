@@ -387,6 +387,18 @@ async function main() {
       const hero = page.locator('section[aria-labelledby="hero-title"]');
       assert.equal(await hero.getByRole('link', { name: 'Solicitar registro', exact: true }).count(), signupExpected ? 1 : 0);
       const closing = page.locator('section[aria-labelledby="closing-title"]');
+      const closingLogin = closing.getByRole('link', { name: 'Ya tengo cuenta', exact: true });
+      assert.equal(await closingLogin.getAttribute('href'), '/driver/login');
+      assert.equal(await closingLogin.isVisible(), true);
+      assert.ok((await closingLogin.boundingBox()).height >= 44);
+      const closingCopy = await closing.innerText();
+      if (signupExpected) {
+        assert.match(closingCopy, /La participación requiere aprobación/);
+        assert.doesNotMatch(closingCopy, /El registro público no está disponible/);
+      } else {
+        assert.match(closingCopy, /El registro público no está disponible en este momento/);
+        assert.match(closingCopy, /Si ya tienes cuenta, accede a tu portal de conductor/);
+      }
       const calculator = page.locator('#calculadora');
       assert.equal(await calculator.getByRole('link', { name: signupExpected ? 'Solicitar evaluación' : 'Entender cómo participar', exact: true }).getAttribute('href'), signupExpected ? '/register' : '#como-participar');
       if (signupExpected) {
@@ -774,6 +786,11 @@ async function main() {
           assert.equal(await staticPage.locator('section[aria-labelledby="hero-title"] a[href="/register"]').count(), signupExpected ? 1 : 0);
           assert.equal(await staticPage.locator('#calculadora a[href="/register"]').count(), signupExpected ? 1 : 0);
           assert.equal(await staticPage.locator('section[aria-labelledby="closing-title"] a[href="/register"]').count(), signupExpected ? 1 : 0);
+          const staticClosing = staticPage.locator('section[aria-labelledby="closing-title"]');
+          assert.equal(await staticClosing.getByRole('link', { name: 'Ya tengo cuenta', exact: true }).getAttribute('href'), '/driver/login');
+          if (!signupExpected) {
+            assert.match(await staticClosing.innerText(), /El registro público no está disponible en este momento/);
+          }
           if (screenshots) await staticPage.screenshot({
             path: path.join(screenshots, `driver-landing-${width}-no-js.png`), fullPage: true });
         }

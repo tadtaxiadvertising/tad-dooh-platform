@@ -398,9 +398,7 @@
   border: 1px solid #ffd40055;
   border-radius: 30px;
   padding: clamp(30px, 5vw, 68px);
-  background:
-    radial-gradient(circle at 90% 12%, #ffd40033, transparent 54%),
-    linear-gradient(135deg, #22221d, #111316 86%);
+  background: linear-gradient(135deg, #242424, #111111 86%);
 }
 .closingCard h2 { font-size: clamp(35px, 4.8vw, 65px); }
 .closingCard h2 > span { color: #ffd400; }

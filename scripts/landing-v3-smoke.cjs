@@ -1165,11 +1165,37 @@ async function main() {
       assert.equal(await destination.locator('svg').evaluate(el => getComputedStyle(el).animationName),
         'none', 'Reduced-motion destination confirmation must be immediate');
       assert.match(await story.locator('[aria-live="polite"]').innerText(), /Escaneo simulado/);
+      const offerJump = story.getByRole('link', { name: 'Ver oferta simulada', exact: true });
       const reset = story.getByRole('button', { name: 'Reiniciar demostración', exact: true });
       assert.equal(await reset.evaluate(el => document.activeElement === el), true);
       await reset.press('Enter');
       assert.equal(await visual.getAttribute('data-scanned'), 'false');
       assert.equal(await scanState.getAttribute('data-qr-scan-state'), 'ready');
+      assert.equal(await offerJump.count(), 0, 'No result link before a simulated scan');
+      try {
+        for (const width of [320, 390, 800]) {
+          await page.setViewportSize({ width, height: 844 });
+          await scan.focus();
+          await scan.press('Enter');
+          assert.equal(await reset.evaluate(el => document.activeElement === el), true,
+            'Scan must not steal focus or automatically navigate');
+          assert.equal(await offerJump.getAttribute('href'), '#qr-demo-destination');
+          assert.ok((await offerJump.boundingBox()).height >= 44);
+          await offerJump.focus();
+          await offerJump.press('Enter');
+          assert.equal(new URL(page.url()).hash, '#qr-demo-destination');
+          await page.waitForFunction(() => {
+            const rect = document.querySelector('#qr-demo-destination').getBoundingClientRect();
+            return rect.top >= 88 && rect.bottom <= innerHeight;
+          });
+          assert.match(await destination.innerText(), /Explora el catálogo/);
+          assert.equal(await visual.getAttribute('data-scanned'), 'true');
+          await reset.press('Enter');
+          assert.equal(await offerJump.count(), 0);
+        }
+      } finally {
+        await page.setViewportSize(originalViewport);
+      }
       await scan.click();
       await event.click();
       assert.equal(await event.getAttribute('aria-pressed'), 'true');

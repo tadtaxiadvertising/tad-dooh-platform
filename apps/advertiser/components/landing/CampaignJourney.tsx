@@ -16,6 +16,7 @@ type JourneyStep = "campaign" | "screen" | "playback" | "report";
 
 type CampaignJourneyProps = {
   onStepView?: (step: JourneyStep) => void;
+  onSimulatorClick?: () => void;
 };
 
 const STEPS = [
@@ -76,7 +77,10 @@ const STEPS = [
   },
 ] as const;
 
-export default function CampaignJourney({ onStepView }: CampaignJourneyProps) {
+export default function CampaignJourney({
+  onStepView,
+  onSimulatorClick,
+}: CampaignJourneyProps) {
   const [activeStep, setActiveStep] = useState(0);
   const activeStepRef = useRef(0);
   const stepButtons = useRef<Array<HTMLButtonElement | null>>([]);
@@ -220,7 +224,11 @@ export default function CampaignJourney({ onStepView }: CampaignJourneyProps) {
             Demo local. No crea una campaña ni confirma aprobación, publicación
             o resultados.
           </p>
-          <a className={styles.simulatorLink} href="#experiencia">
+          <a
+            className={styles.simulatorLink}
+            href="#experiencia"
+            onClick={onSimulatorClick}
+          >
             Simula tu presupuesto <ArrowRight size={18} aria-hidden="true" />
           </a>
         </div>

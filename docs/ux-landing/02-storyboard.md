@@ -34,3 +34,38 @@ Criterios: exactamente 2 botones por selector, 2 tarjetas editoriales,
 2 conjuntos de FAQ, cero destinos comerciales de administración;
 rutas privadas operan sin cambios. Tests, screenshot y QA se registran
 en `05-qa-handoff.md`.
+
+## Contrato CRO vigente (2026-12-11)
+
+Los eventos de las landing pages son analítica comercial opcional; no son
+telemetría contractual, liquidaciones, impresiones verificadas ni registros
+de incorporación. Se envían únicamente con consentimiento vigente, sin query,
+fragmento, título ni referrer. El proveedor puede añadir metadatos propios:
+la configuración y entrega reales deben verificarse por separado.
+
+| Evento | Campos de aplicación | Semántica |
+| --- | --- | --- |
+| `landing_view` | `role` | Una visita consentida por montaje, tras cargar el script. |
+| `story_step_viewed` | `role`, `step` | Cambio deliberado de capítulo, no selección inicial. |
+| `simulator_engaged` | `role` | Primer cambio efectivo consentido en la calculadora, una vez por montaje. KPI común. |
+| `earnings_demo_used` | `role` | Indicador histórico Driver de primer cambio consentido. |
+| `budget_demo_used` | `role`, `city`, `objective`, `screens`, `months`, `includeProduction` | Indicador histórico Anunciante de cambios confirmados de configuración ilustrativa. No comparar su recuento con Driver. |
+| `cta_clicked` | `role`, `destination`, `placement` | Activación deliberada del enlace; no conversión real. |
+
+El evento histórico `perspective_selected` del storyboard no corresponde a
+un selector vigente y no debe reintroducirse por compatibilidad documental.
+
+La lista de campos del presupuesto es explícita: ciudad `sd/stgo`, objetivo
+`awareness/launch/local`, pantallas enteras 1–15, meses enteros 1–12 y
+producción booleana. Un snapshot fuera de contrato no se envía. No incorporar
+marca, creatividad, archivos, importes, códigos de referido, identificadores
+ni información de formularios. La ciudad es el escenario elegido, no la
+ubicación real del visitante.
+
+La revisión de código no identificó consumidores del detalle de presupuesto
+fuera de la landing, pruebas y documentación. No equivale a verificar informes
+externos. Mantener el contrato histórico hasta comprobar su uso en Umami y
+acordar la retirada de campos innecesarios; para nuevos KPI usar
+`simulator_engaged`. No sumar ambos eventos como usuarios únicos.
+No se confirma entrega por emitir un intento; no se almacenan ni reenvían
+eventos denegados. No modificar datos históricos ni activar el registro.

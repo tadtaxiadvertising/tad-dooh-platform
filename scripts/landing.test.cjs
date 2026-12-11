@@ -819,6 +819,30 @@ for (const scenario of [
   });
 }
 
+test('budget analytics rejects out-of-contract demo values rather than forwarding them', () => {
+  const invalid = [
+    ['campaign-city', { value: 'fixture-private-city' }],
+    ['campaign-city', { value: '__proto__' }],
+    ['campaign-objective', { value: 'fixture-private-objective' }],
+    ['campaign-objective', { value: 'constructor' }],
+    ['campaign-production', { checked: 'fixture-private-production' }],
+    ...['0', '16', '1.5', 'Infinity', 'fixture-private'].map(value => ['campaign-screens', { value }]),
+    ...['0', '13', '1.5', 'Infinity', 'fixture-private'].map(value => ['campaign-months', { value }]),
+  ];
+  for (const [id, target] of invalid) {
+    const harness = landingComponentHarness();
+    harness.consent.saveCookieConsent({ essential: true, functional: false, analytics: true, advertisement: false });
+    harness.render();
+    harness.control(id).onChange({ target });
+    if (id === 'campaign-screens' || id === 'campaign-months') {
+      harness.render();
+      harness.control(id).onPointerUp({ type: 'pointerup' });
+    }
+    assert.deepEqual(budgetEvents(harness), [], id + ' must not emit invalid snapshot data');
+    assert.equal(JSON.stringify(harness.events).includes('fixture-private'), false);
+  }
+});
+
 test('landing range analytics retains committed values and deduplicates pointer, blur and keyboard completion', () => {
   const harness = landingComponentHarness();
   harness.consent.saveCookieConsent({ essential: true, functional: false, analytics: true, advertisement: false });

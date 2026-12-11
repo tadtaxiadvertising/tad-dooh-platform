@@ -406,7 +406,11 @@ export default function PassengerQrStory({
         métricas depende de la configuración y validación de la campaña.
       </p>
       <div className={styles.nextActions}>
-        <a href="#experiencia" className={styles.cta} onClick={onSimulatorClick}>
+        <a
+          href="#experiencia"
+          className={styles.cta}
+          onClick={onSimulatorClick}
+        >
           Simula tu campaña <ArrowRight size={18} aria-hidden="true" />
         </a>
         <a

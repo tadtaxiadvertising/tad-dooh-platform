@@ -253,6 +253,15 @@ export default function DriverEarningsLab({
           <a
             className={styles.next}
             href={signupEnabled ? "/register" : "#como-participar"}
+            onClick={() =>
+              trackAnalyticsEvent("cta_clicked", {
+                role: "driver",
+                destination: signupEnabled
+                  ? "driver_signup"
+                  : "driver_participation",
+                placement: "simulator_result",
+              })
+            }
           >
             {signupEnabled
               ? "Solicitar evaluación"

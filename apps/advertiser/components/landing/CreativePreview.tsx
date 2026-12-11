@@ -13,7 +13,13 @@ const TYPES = new Set([
 ]);
 type Preview = { url: string; type: "image" | "video"; name: string };
 
-export default function CreativePreview() {
+type CreativePreviewProps = {
+  onSimulatorClick?: () => void;
+};
+
+export default function CreativePreview({
+  onSimulatorClick,
+}: CreativePreviewProps) {
   const [media, setMedia] = useState<Preview | null>(null);
   const [error, setError] = useState("");
   const [fit, setFit] = useState<"contain" | "cover">("contain");
@@ -220,7 +226,11 @@ export default function CreativePreview() {
             campaña, no confirma inventario ni garantiza compatibilidad con el
             reproductor final.
           </p>
-          <a className={styles.cta} href="#experiencia">
+          <a
+            className={styles.cta}
+            href="#experiencia"
+            onClick={onSimulatorClick}
+          >
             Calcular mi campaña <span aria-hidden="true">↗</span>
           </a>
         </div>

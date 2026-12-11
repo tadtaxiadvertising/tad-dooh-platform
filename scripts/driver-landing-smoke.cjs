@@ -452,6 +452,54 @@ async function main() {
       await page.evaluate(() => { delete window.umami; document.activeElement?.blur(); window.scrollTo(0, 0); });
     });
 
+    await check('Driver earnings demo records one consented voluntary change without financial values', async () => {
+      await page.evaluate(() => {
+        window.__driverDemoEvents = [];
+        window.umami = { track: callback => window.__driverDemoEvents.push(callback({
+          url: '/fixture-private?token=fixture', referrer: 'fixture-private', title: 'fixture-private',
+        })) };
+      });
+      const events = () => page.evaluate(() => window.__driverDemoEvents.filter(event => event.name === 'earnings_demo_used'));
+      const settings = page.getByRole('button', { name: 'Configuración de cookies', exact: true });
+      const ads = page.locator('#driver-lab-ads');
+      const sales = page.locator('#driver-lab-sales');
+      const referrals = page.locator('#driver-lab-referrals');
+      const total = page.locator(amountSelector);
+      assert.deepEqual(await events(), []);
+      await ads.focus();
+      assert.deepEqual(await events(), [], 'Focus is not usage');
+      await ads.press('Home');
+      assert.equal(await ads.inputValue(), '0');
+      assert.deepEqual(await events(), [], 'Actual changes before opt-in stay silent');
+      await settings.click();
+      await page.getByRole('button', { name: 'Aceptar opcionales', exact: true }).click();
+      assert.deepEqual(await events(), [], 'Consent does not replay earlier interactions');
+      await ads.press('ArrowLeft');
+      assert.equal(await ads.inputValue(), '0');
+      assert.deepEqual(await events(), [], 'Unchanged boundary is not usage');
+      await sales.press('ArrowRight');
+      assert.equal(await sales.inputValue(), '2');
+      assert.equal(monetaryAmount(await total.innerText()), 1500);
+      assert.deepEqual(await events(), [{
+        url: '/', referrer: '', title: '', name: 'earnings_demo_used', data: { role: 'driver' },
+      }]);
+      await referrals.press('ArrowRight');
+      await ads.press('ArrowRight');
+      await ads.press('ArrowRight');
+      await ads.press('Tab');
+      assert.equal((await events()).length, 1, 'Subsequent changes and blur do not duplicate the engagement event');
+      await settings.click();
+      const reject = page.getByRole('button', { name: 'Rechazar opcionales', exact: true });
+      await reject.click();
+      await reject.waitFor({ state: 'hidden' });
+      await setRangeWithKeyboard(ads, 8);
+      await setRangeWithKeyboard(sales, 1);
+      await setRangeWithKeyboard(referrals, 1);
+      assert.equal(monetaryAmount(await total.innerText()), 5000);
+      assert.equal((await events()).length, 1, 'Revoked consent remains silent and defaults restored');
+      await page.evaluate(() => { delete window.umami; document.activeElement?.blur(); window.scrollTo(0, 0); });
+    });
+
     await check('Approved taxi image loads publicly, decodes and preserves its complete photograph', async () => {
       const image = await assertHeroImage(page, base, 'Driver desktop');
       assert.notEqual(image.loading, 'lazy', 'The hero must load eagerly.');

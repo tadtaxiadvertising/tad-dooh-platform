@@ -35,6 +35,7 @@ export default function DriverEarningsLab({
     if (demoUseRecorded.current || !hasCookieConsent("analytics")) return;
     demoUseRecorded.current = true;
     trackAnalyticsEvent("earnings_demo_used", { role: "driver" });
+    trackAnalyticsEvent("simulator_engaged", { role: "driver" });
   }
 
   const previousEarningsTotal = useRef(result.illustrativeTotalRD);

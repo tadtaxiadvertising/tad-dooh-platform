@@ -309,6 +309,20 @@
   cursor: pointer;
 }
 .scanButton:focus-visible { outline: 3px solid #fff; outline-offset: 4px; }
+/* Stacked scenes need an explicit way to reach the result, not forced scroll. */
+.offerJump { display: none; }
+.destination { scroll-margin-top: 110px; }
+.destination:focus-visible { outline: 3px solid #ffd400; outline-offset: -4px; }
+@media (max-width: 1020px) {
+  .offerJump {
+    display: inline-flex; align-items: center; justify-content: center;
+    gap: 8px; min-height: 44px; padding: 10px 12px;
+    width: min(100%, 300px); color: #ffd400; font-size: 14px;
+    font-weight: 750; text-decoration: underline; text-underline-offset: 3px;
+  }
+  .offerJump:focus-visible { outline: 3px solid #fff; outline-offset: 4px; }
+  .offerJump svg { flex-shrink: 0; }
+}
 .scanActions p { margin: 0; color: #deded4; font-size: 14px; line-height: 1.5; text-align: center; }
 .visual[data-scanned="true"] .scanCorner { border-color: #86efac; color: #86efac; }
 .visual[data-scanned="true"] .destination { box-shadow: inset 0 0 0 2px #15803d; }

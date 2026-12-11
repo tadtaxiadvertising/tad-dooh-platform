@@ -232,6 +232,25 @@ test('driver login links report exact bounded CTA placements without changing ro
   })));
 });
 
+test('driver calculator links report bounded placements and retain mobile disclosure behavior', () => {
+  const { tree, events } = landingHarness();
+  const links = tree.filter(node => node.type === 'a' && node.props.href === '#calculadora');
+  assert.equal(links.length, 4);
+  let closed = 0;
+  const event = { currentTarget: { closest: selector => {
+    assert.equal(selector, 'details');
+    return { removeAttribute: name => { assert.equal(name, 'open'); closed++; } };
+  } } };
+  for (const link of links) {
+    assert.equal(typeof link.props.onClick, 'function');
+    link.props.onClick(event);
+  }
+  assert.equal(closed, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(events)), ['header', 'header', 'hero', 'benefits'].map(placement => ({
+    name: 'cta_clicked', data: { role: 'driver', destination: 'driver_lab', placement },
+  })));
+});
+
 test('driver hero renders the local approved PNG through next/image with intrinsic dimensions and priority', () => {
   const { tree, Image, taxiImage } = landingHarness();
   const hero = tree.find(node => node.type === 'section' && node.props['aria-labelledby'] === 'hero-title');

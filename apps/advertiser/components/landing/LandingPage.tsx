@@ -16,7 +16,10 @@ import {
   MonitorPlay,
 } from "lucide-react";
 import CookieBanner from "@tad/ui/components/CookieBanner";
-import { trackAnalyticsEvent } from "@tad/services/cookie-consent";
+import {
+  hasCookieConsent,
+  trackAnalyticsEvent,
+} from "@tad/services/cookie-consent";
 import {
   CITIES,
   campaignSignupHref,
@@ -96,6 +99,7 @@ export default function LandingPage() {
     setReferral(code);
   }, []);
   const previousPreview = useRef("");
+  const simulatorEngaged = useRef(false);
   const links = landingLinks();
   const config = {
     screens,
@@ -156,6 +160,12 @@ export default function LandingPage() {
       placement,
     });
   }
+  function recordSimulatorEngagement() {
+    if (simulatorEngaged.current || !hasCookieConsent("analytics")) return;
+    simulatorEngaged.current = true;
+    trackAnalyticsEvent("simulator_engaged", { role: "advertiser" });
+  }
+
   const recordPreview = (
     patch: Partial<{
       city: DemoCity;
@@ -514,6 +524,7 @@ export default function LandingPage() {
                 value={city}
                 onChange={(e) => {
                   const nextCity = e.target.value as DemoCity;
+                  if (nextCity !== city) recordSimulatorEngagement();
                   setCity(nextCity);
                   recordPreview({ city: nextCity });
                 }}
@@ -532,6 +543,7 @@ export default function LandingPage() {
                 value={objective}
                 onChange={(e) => {
                   const nextObjective = e.target.value as DemoObjective;
+                  if (nextObjective !== objective) recordSimulatorEngagement();
                   setObjective(nextObjective);
                   recordPreview({ objective: nextObjective });
                 }}
@@ -553,7 +565,11 @@ export default function LandingPage() {
                 step={1}
                 value={screens}
                 aria-valuetext={`${screens} pantallas`}
-                onChange={(e) => setScreens(Number(e.target.value))}
+                onChange={(e) => {
+                  const next = Number(e.target.value);
+                  if (next !== screens) recordSimulatorEngagement();
+                  setScreens(next);
+                }}
                 onBlur={() => recordPreview()}
                 onPointerUp={() => recordPreview()}
                 onKeyUp={(e) => {
@@ -578,7 +594,11 @@ export default function LandingPage() {
                 step={1}
                 value={months}
                 aria-valuetext={`${months} meses`}
-                onChange={(e) => setMonths(Number(e.target.value))}
+                onChange={(e) => {
+                  const next = Number(e.target.value);
+                  if (next !== months) recordSimulatorEngagement();
+                  setMonths(next);
+                }}
                 onBlur={() => recordPreview()}
                 onPointerUp={() => recordPreview()}
                 onKeyUp={(e) => {
@@ -599,6 +619,8 @@ export default function LandingPage() {
                   checked={includeProduction}
                   onChange={(e) => {
                     const checked = e.target.checked;
+                    if (checked !== includeProduction)
+                      recordSimulatorEngagement();
                     setIncludeProduction(checked);
                     recordPreview({ includeProduction: checked });
                   }}

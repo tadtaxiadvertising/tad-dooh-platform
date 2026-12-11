@@ -895,3 +895,12 @@
   .landing :global(.landing-hero-actions .landing-text-link svg) { flex-shrink: 0; }
   .landing :global(.landing-hero-proof) { margin-top: 12px; }
 }
+
+/* The 320px capture shows a second header row. Recover hero space while
+   keeping readable labels, 44px controls and the existing wrapping fallback. */
+@media (min-width: 320px) and (max-width: 359px) {
+  .landing :global(.landing-header.landing-wrap) { width: calc(100% - 24px); gap: 4px; }
+  .landing :global(.landing-header .landing-brand > :not(small)) { max-width: 100px; }
+  .landing :global(.landing-mobile-menu summary) { padding-inline: 4px; }
+  .landing :global(.landing-access) { padding-inline: 9px; gap: 6px; }
+}

@@ -190,6 +190,14 @@ function trackLoginClick(placement: "header" | "final" | "footer") {
   });
 }
 
+function trackCalculatorClick(placement: "header" | "hero" | "benefits") {
+  trackAnalyticsEvent("cta_clicked", {
+    role: "driver",
+    destination: "driver_lab",
+    placement,
+  });
+}
+
 export default function DriverLandingPage() {
   const [channel, setChannel] = useState<DriverChannel>("screen");
   const selectedChannel =
@@ -227,7 +235,11 @@ export default function DriverLandingPage() {
               <span>PARA TAXISTAS</span>
             </a>
             <nav aria-label="Navegación principal" className={styles.nav}>
-              <a href="#calculadora" className={styles.navSection}>
+              <a
+                href="#calculadora"
+                className={styles.navSection}
+                onClick={() => trackCalculatorClick("header")}
+              >
                 Calcula tus oportunidades
               </a>
               <a href="#como-participar" className={styles.navSection}>
@@ -241,11 +253,12 @@ export default function DriverLandingPage() {
                 <div>
                   <a
                     href="#calculadora"
-                    onClick={(e) =>
+                    onClick={(e) => {
+                      trackCalculatorClick("header");
                       e.currentTarget
                         .closest("details")
-                        ?.removeAttribute("open")
-                    }
+                        ?.removeAttribute("open");
+                    }}
                   >
                     Calcular oportunidades
                   </a>
@@ -302,7 +315,11 @@ export default function DriverLandingPage() {
                 publicitarias aprobadas y conductores referidos activados.
               </p>
               <div className={styles.actions}>
-                <a className={styles.primaryButton} href="#calculadora">
+                <a
+                  className={styles.primaryButton}
+                  href="#calculadora"
+                  onClick={() => trackCalculatorClick("hero")}
+                >
                   Calcula tus ingresos potenciales
                   <ArrowRight size={18} aria-hidden="true" />
                 </a>
@@ -416,7 +433,11 @@ export default function DriverLandingPage() {
             </div>
             <div className={styles.benefitNext}>
               <p>Explora un escenario de ingresos antes de decidir.</p>
-              <a className={styles.primaryButton} href="#calculadora">
+              <a
+                className={styles.primaryButton}
+                href="#calculadora"
+                onClick={() => trackCalculatorClick("benefits")}
+              >
                 Simula tus ingresos <ArrowRight size={18} aria-hidden="true" />
               </a>
             </div>

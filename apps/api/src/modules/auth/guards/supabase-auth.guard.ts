@@ -15,6 +15,11 @@ import { createHash } from "node:crypto";
 import { AuthUser } from "../auth.types";
 import { PrismaService } from "../../prisma/prisma.service";
 import { assertCommittedAdvertiserRegistration } from "../committed-advertiser-registration";
+import {
+  LEGACY_DRIVER_HUB_READ_KEY,
+  verifyLegacyDriverIdentity,
+} from "../legacy-driver-session";
+import { BUSINESS_RULES } from "../../../common/constants/business-rules";
 
 type VerifiedSession = { user: AuthUser; correlation?: unknown };
 
@@ -238,6 +243,46 @@ export class SupabaseAuthGuard implements CanActivate {
         return;
       } catch {
         throw new UnauthorizedException("Sesión de anunciante inválida.");
+      }
+    }
+
+    // Password-login identity is supported only on explicitly opted-in reads.
+    // Never fall back to another issuer or reuse a cached authorization.
+    if (tokenClaims?.role === "DRIVER") {
+      if (!strict) return;
+      const allowed = this.reflector.get<boolean>(
+        LEGACY_DRIVER_HUB_READ_KEY,
+        context.getHandler(),
+      );
+      if (
+        allowed !== true ||
+        request.method !== "GET" ||
+        authHeader !== "Bearer " + token
+      ) {
+        throw new UnauthorizedException("Sesión de conductor inválida.");
+      }
+      const secret =
+        this.configService.get<string>("SUPABASE_JWT_SECRET") ||
+        this.configService.get<string>("JWT_SECRET");
+      try {
+        const verified = await verifyLegacyDriverIdentity(
+          token,
+          secret,
+          this.prisma,
+        );
+        const { INITIAL, ACTIVE } = BUSINESS_RULES.STATUS.DRIVER;
+        if (verified.status !== INITIAL && verified.status !== ACTIVE) {
+          throw new UnauthorizedException("Sesión de conductor inválida.");
+        }
+        request.user = {
+          id: verified.driverId,
+          email: "",
+          role: verified.role,
+          entityId: verified.driverId,
+        };
+        return;
+      } catch {
+        throw new UnauthorizedException("Sesión de conductor inválida.");
       }
     }
 

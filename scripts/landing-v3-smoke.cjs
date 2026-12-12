@@ -1744,6 +1744,44 @@ async function main() {
         await preview.waitFor({ state: 'detached' });
         await page.waitForFunction(() => window.__creativeUrlFixture.counts().live === 0);
         assert.deepEqual(await counts(), { allocated: baseline + 3, live: 0, duplicateRevocations: 0 });
+        // Tiny valid 2x3 fixtures generated offline with Pillow/libwebp.
+        const webpFixtures = [
+          ['VP8', '524946463c000000574542505650382030000000d001009d012a0200030001402625a00274ba01f80003b000fef746afff35dbe6bb7cd76ff9aedffc94d7f8dba9000000'],
+          ['VP8L', '524946461c000000574542505650384c100000002f018000000750eafe47ff0311d1ff00'],
+          ['VP8X', '524946465e00000057454250565038580a00000010000000010000020000414c50480700000000808080808080005650382030000000d001009d012a0200030001402625a00274ba01f80003b000fef746afff35dbe6bb7cd76ff9aedffc94d7f8dba9000000'],
+        ];
+        let expectedAllocated = baseline + 3;
+        for (const [kind, hex] of webpFixtures) {
+          const bytes = Buffer.from(hex, 'hex');
+          const oversized = Buffer.from(bytes);
+          // Mutate declared dimensions only; rejection must precede decoding.
+          if (kind === 'VP8') {
+            oversized.writeUInt16LE(4001, 26);
+            oversized.writeUInt16LE(4000, 28);
+          } else if (kind === 'VP8L') {
+            oversized.writeUInt32LE(4000 | (3999 << 14), 21);
+          } else {
+            oversized.writeUIntLE(4000, 24, 3);
+            oversized.writeUIntLE(3999, 27, 3);
+          }
+          await input.setInputFiles({ name: 'oversized-' + kind + '.png', mimeType: 'image/png', buffer: oversized });
+          await studio.getByRole('alert').waitFor({ state: 'visible' });
+          assert.match(await studio.getByRole('alert').innerText(), /WebP supera el límite de 16 megapíxeles/);
+          await preview.waitFor({ state: 'detached' });
+          assert.deepEqual(await counts(), { allocated: expectedAllocated, live: 0, duplicateRevocations: 0 });
+          await input.setInputFiles({ name: kind + '.webp', mimeType: 'image/webp', buffer: bytes });
+          await page.waitForFunction(() => {
+            const image = document.querySelector('img[alt="Vista previa de la creatividad seleccionada"]');
+            return image && image.complete && image.naturalWidth === 2 && image.naturalHeight === 3;
+          });
+          expectedAllocated++;
+          assert.equal(await studio.getByRole('alert').count(), 0);
+          assert.deepEqual(await counts(), { allocated: expectedAllocated, live: 1, duplicateRevocations: 0 });
+          await studio.getByRole('button', { name: 'Quitar', exact: true }).click();
+          await preview.waitFor({ state: 'detached' });
+          await page.waitForFunction(() => window.__creativeUrlFixture.counts().live === 0);
+          assert.deepEqual(await counts(), { allocated: expectedAllocated, live: 0, duplicateRevocations: 0 });
+        }
       } finally {
         if (await studio.getByRole('button', { name: 'Quitar', exact: true }).count())
           await studio.getByRole('button', { name: 'Quitar', exact: true }).click();

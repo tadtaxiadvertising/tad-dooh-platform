@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import styles from "./creative-preview.module.css";
 
 const MAX_BYTES = 30 * 1024 * 1024;
-const MAX_PNG_PIXELS = 16_000_000;
+const MAX_IMAGE_PIXELS = 16_000_000;
 const TYPES = new Set([
   "image/jpeg",
   "image/png",
@@ -45,7 +45,54 @@ function pngExceedsPixelBudget(header: ArrayBuffer): boolean {
     return false;
   const width = view.getUint32(16);
   const height = view.getUint32(20);
-  return width > 0 && height > Math.floor(MAX_PNG_PIXELS / width);
+  return width > 0 && height > Math.floor(MAX_IMAGE_PIXELS / width);
+}
+
+// RFC 9649 / RFC 6386: dimensions in the first VP8X, VP8L or VP8 chunk.
+// Unknown or incomplete metadata remains the native decoder's responsibility.
+function webpExceedsPixelBudget(header: ArrayBuffer): boolean {
+  if (header.byteLength < 20) return false;
+  const view = new DataView(header);
+  if (view.getUint32(0) !== 0x52494646 || view.getUint32(8) !== 0x57454250)
+    return false;
+  const chunk = view.getUint32(12);
+  const size = view.getUint32(16, true);
+  if (view.getUint32(4, true) < 12 + size + (size % 2)) return false;
+
+  let width: number;
+  let height: number;
+  if (chunk === 0x56503858 && size === 10 && header.byteLength >= 30) {
+    // VP8X canvas dimensions are stored as 24-bit little-endian minus one.
+    const read24 = (offset: number) =>
+      view.getUint8(offset) + 256 * view.getUint16(offset + 1, true);
+    width = read24(24) + 1;
+    height = read24(27) + 1;
+  } else if (
+    chunk === 0x5650384c &&
+    size >= 5 &&
+    header.byteLength >= 25 &&
+    view.getUint8(20) === 0x2f
+  ) {
+    // VP8L: 14-bit width and height minus one, followed by alpha/version bits.
+    const bits = view.getUint32(21, true);
+    if (bits >>> 29 !== 0) return false;
+    width = (bits & 0x3fff) + 1;
+    height = ((bits >>> 14) & 0x3fff) + 1;
+  } else if (
+    chunk === 0x56503820 &&
+    size >= 10 &&
+    header.byteLength >= 30 &&
+    (view.getUint8(20) & 1) === 0 &&
+    view.getUint8(23) === 0x9d &&
+    view.getUint16(24) === 0x012a
+  ) {
+    // VP8 key frame: 14-bit dimensions, excluding scaling bits.
+    width = view.getUint16(26, true) & 0x3fff;
+    height = view.getUint16(28, true) & 0x3fff;
+  } else {
+    return false;
+  }
+  return width > 0 && height > Math.floor(MAX_IMAGE_PIXELS / width);
 }
 
 export default function CreativePreview({
@@ -81,12 +128,19 @@ export default function CreativePreview({
     const prepare = async () => {
       try {
         // Inspect all accepted files by signature, not their declared MIME.
-        const header = await file.slice(0, 24).arrayBuffer();
+        const header = await file.slice(0, 30).arrayBuffer();
         if (cancelled || activeSelection.current !== selection) return;
-        if (pngExceedsPixelBudget(header)) {
+        const oversizedFormat = pngExceedsPixelBudget(header)
+          ? "PNG"
+          : webpExceedsPixelBudget(header)
+            ? "WebP"
+            : null;
+        if (oversizedFormat) {
           activeSelection.current = null;
           setSelection(null);
-          setError("La imagen PNG supera el límite de 16 megapíxeles.");
+          setError(
+            `La imagen ${oversizedFormat} supera el límite de 16 megapíxeles.`,
+          );
           return;
         }
         url = URL.createObjectURL(file);
@@ -300,7 +354,7 @@ export default function CreativePreview({
             />
             <small id="creative-preview-help">
               También puedes arrastrar un archivo aquí. JPG, PNG, WebP, MP4 o
-              WebM · Máximo 30 MB · PNG hasta 16 megapíxeles.
+              WebM · Máximo 30 MB · PNG y WebP hasta 16 megapíxeles.
             </small>
           </div>
           <p role="status" className={styles.selectionStatus}>

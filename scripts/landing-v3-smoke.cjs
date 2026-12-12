@@ -1168,6 +1168,13 @@ async function main() {
       const offerJump = story.getByRole('link', { name: 'Ver oferta simulada', exact: true });
       const reset = story.getByRole('button', { name: 'Reiniciar demostración', exact: true });
       assert.equal(await reset.evaluate(el => document.activeElement === el), true);
+      await commerce.focus();
+      await commerce.press('Enter');
+      assert.equal(await commerce.getAttribute('aria-pressed'), 'true');
+      assert.equal(await visual.getAttribute('data-scanned'), 'true',
+        'Re-selecting the current promotion must preserve the simulated offer');
+      assert.equal(await scanState.getAttribute('data-qr-scan-state'), 'complete');
+      assert.match(await destination.innerText(), /Explora el catálogo/);
       await reset.press('Enter');
       assert.equal(await visual.getAttribute('data-scanned'), 'false');
       assert.equal(await scanState.getAttribute('data-qr-scan-state'), 'ready');
@@ -1179,6 +1186,10 @@ async function main() {
           await scan.press('Enter');
           assert.equal(await reset.evaluate(el => document.activeElement === el), true,
             'Scan must not steal focus or automatically navigate');
+          await commerce.click();
+          assert.equal(await visual.getAttribute('data-scanned'), 'true',
+            'Current promotion remains open at ' + width + 'px');
+          assert.match(await destination.innerText(), /Explora el catálogo/);
           assert.equal(await offerJump.getAttribute('href'), '#qr-demo-destination');
           assert.ok((await offerJump.boundingBox()).height >= 44);
           await offerJump.focus();

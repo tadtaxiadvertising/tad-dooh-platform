@@ -870,6 +870,58 @@ async function main() {
       await assertNoHorizontalOverflow(page, 'Driver after mobile menu navigation');
     });
 
+    await check('Driver section links move keyboard focus to their named destination', async () => {
+      const original = page.viewportSize();
+      const cases = [
+        ['#calculadora', '#driver-lab-ads'],
+        ['#como-participar', 'a[href="#condiciones"]'],
+        ['#condiciones', 'a[href="/aviso-legal"]'],
+        ['#preguntas', 'summary'],
+      ];
+      try {
+        for (const width of [390, 1440]) {
+          await page.setViewportSize({ width, height: 844 });
+          const menu = page.locator('header details');
+          for (const [hash, nextSelector] of cases) {
+            let link;
+            if (hash === '#condiciones') {
+              link = page.locator('#como-participar a[href="#condiciones"]');
+            } else if (width === 390) {
+              const summary = menu.locator('summary');
+              await summary.focus();
+              if (!(await menu.evaluate(el => el.open))) await summary.press('Enter');
+              link = menu.locator('a[href="' + hash + '"]');
+            } else {
+              link = page.locator('header a[href="' + hash + '"]:visible').first();
+            }
+            await link.focus();
+            await link.press('Enter');
+            assert.equal(new URL(page.url()).hash, hash);
+            const target = page.locator(hash);
+            const state = await target.evaluate(el => ({
+              focused: document.activeElement === el,
+              focusVisible: el.matches(':focus-visible'),
+              tabIndex: el.tabIndex,
+              outlineStyle: getComputedStyle(el).outlineStyle,
+              outlineWidth: parseFloat(getComputedStyle(el).outlineWidth),
+            }));
+            assert.equal(state.tabIndex, -1);
+            assert.ok(state.focused && state.focusVisible &&
+              state.outlineStyle === 'solid' && state.outlineWidth >= 3,
+              'Visible fragment focus at ' + width + ' ' + hash + ': ' + JSON.stringify(state));
+            if (width === 390) assert.equal(await menu.evaluate(el => el.open), false);
+            await page.keyboard.press('Tab');
+            assert.equal(await target.locator(nextSelector).first().evaluate(el =>
+              document.activeElement === el), true, 'Next keyboard stop in ' + hash);
+            await assertNoHorizontalOverflow(page, 'Driver fragment focus ' + width + ' ' + hash);
+          }
+        }
+      } finally {
+        if (original) await page.setViewportSize(original);
+        await page.goto(base.href, { waitUntil: 'networkidle', timeout: 60_000 });
+      }
+    });
+
     await check('Driver landing and complete taxi image fit all required widths', async () => {
       for (const width of DRIVER_VIEWPORT_WIDTHS) {
         await page.setViewportSize({ width, height: width >= 1440 ? 1000 : 844 });

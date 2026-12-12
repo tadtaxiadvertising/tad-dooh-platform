@@ -477,6 +477,7 @@ export default function DriverLandingPage() {
 
           <section
             id="como-participar"
+            tabIndex={-1}
             className={`${styles.processSection} ${styles.anchor}`}
             aria-labelledby="process-title"
           >
@@ -521,6 +522,7 @@ export default function DriverLandingPage() {
 
           <section
             id="condiciones"
+            tabIndex={-1}
             className={`${styles.container} ${styles.section} ${styles.anchor}`}
             aria-labelledby="requirements-title"
           >
@@ -610,6 +612,7 @@ export default function DriverLandingPage() {
 
           <section
             id="preguntas"
+            tabIndex={-1}
             className={`${styles.container} ${styles.faqSection} ${styles.anchor}`}
             aria-labelledby="faq-title"
           >

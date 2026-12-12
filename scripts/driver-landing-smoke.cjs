@@ -771,6 +771,41 @@ async function main() {
       assert.match(await page.locator('#driver-lab-range-note').innerText(), /no define condiciones ni posibles límites contractuales/);
       assert.equal(await lab.getByRole('status', { name: 'Ejemplo combinado: un mes de anuncios y bonos por eventos', exact: true }).count(), 1);
       assert.equal(await total.getAttribute('aria-describedby'), 'driver-lab-result-notice');
+
+      // The range announces its own value; only the combined amount should
+      // remain a live output. Inspect Chromium's computed AX properties.
+      const ax = await page.context().newCDPSession(page);
+      try {
+        const { root } = await ax.send('DOM.getDocument');
+        for (const [id, live] of [
+          ['driver-lab-ads', false],
+          ['driver-lab-sales', false],
+          ['driver-lab-referrals', false],
+          ['driver-lab-ads driver-lab-sales driver-lab-referrals', true],
+        ]) {
+          const selector = 'output[for="' + id + '"]';
+          const output = lab.locator(selector);
+          assert.equal(await output.count(), 1);
+          assert.equal(await output.getAttribute('aria-live'), live ? null : 'off');
+          const { nodeId } = await ax.send('DOM.querySelector', {
+            nodeId: root.nodeId, selector: '#calculadora ' + selector,
+          });
+          assert.ok(nodeId, 'Expected output in DOM: ' + id);
+          const { node } = await ax.send('DOM.describeNode', { nodeId });
+          const { nodes } = await ax.send('Accessibility.getPartialAXTree', {
+            nodeId, fetchRelatives: false,
+          });
+          const status = nodes.find(item => item.backendDOMNodeId === node.backendNodeId);
+          assert.ok(status && !status.ignored, 'Output remains accessible: ' + id);
+          assert.equal(status.role.value, 'status');
+          const computedLive = status.properties?.find(property => property.name === 'live')?.value?.value;
+          if (live) assert.equal(computedLive, 'polite');
+          else assert.ok(computedLive === undefined || computedLive === 'off',
+            'Individual value must not be a live announcement: ' + id);
+        }
+      } finally {
+        await ax.detach();
+      }
       assert.match(await page.locator('#driver-lab-result-notice').innerText(), /No representa una nómina, balance, ingreso neto o pago prometido/);
       const read = async locator => monetaryAmount(await locator.innerText());
       assert.equal(await read(total), 5000); // 8 monthly ads + one sale + one referral.

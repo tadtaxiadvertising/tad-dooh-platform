@@ -317,3 +317,13 @@ test("advertiser-only landing does not ship styles for its retired role selector
   assert.match(css, /\.landing :global\(\.landing-campaign-panel\)/);
   assert.match(landing, /landing-campaign-panel/);
 });
+
+test("advertiser-only landing omits retired mixed-portal styles", () => {
+  const retired = /\b(?:landing-perspectives|landing-slots|landing-driver-path|landing-profiles|landing-profile-grid|landing-profile-index)\b(?!-)/;
+  assert.doesNotMatch(css, retired);
+  assert.doesNotMatch(landing, retired);
+  assert.match(css, /\.landing :global\(\.landing-campaign-panel\)/);
+  assert.match(landing, /landing-campaign-panel/);
+  assert.match(css, /\.landing :global\(\.landing-hero-cities\)/);
+  assert.match(landing, /landing-hero-cities/);
+});

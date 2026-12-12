@@ -1889,6 +1889,74 @@ async function main() {
         await preview.waitFor({ state: 'detached' });
         await page.waitForFunction(() => window.__creativeUrlFixture.counts().live === 0);
         assert.deepEqual(await counts(), { allocated: expectedAllocated, live: 0, duplicateRevocations: 0 });
+
+        // Hold only the initial header read of this named local fixture.
+        // The existing selection must be visible and cancellable before a URL exists.
+        const pendingBaseline = expectedAllocated;
+        await page.evaluate(() => {
+          const slice = Blob.prototype.slice;
+          let release;
+          const gate = new Promise(resolve => { release = resolve; });
+          let started = false;
+          let completion;
+          Blob.prototype.slice = function (...args) {
+            const part = slice.apply(this, args);
+            if (!(this instanceof File) || this.name !== 'pending.png' ||
+                args[0] !== 0 || args[1] !== 30) return part;
+            const read = part.arrayBuffer.bind(part);
+            part.arrayBuffer = () => {
+              started = true;
+              completion = gate.then(read);
+              return completion;
+            };
+            return part;
+          };
+          window.__creativeReadFixture = {
+            started: () => started,
+            finish: async () => { release(); await completion; },
+            restore: () => { release(); Blob.prototype.slice = slice; },
+          };
+        });
+        try {
+          await input.setInputFiles({ name: 'pending.png', mimeType: 'image/png', buffer: Buffer.from(png, 'hex') });
+          await page.waitForFunction(() => window.__creativeReadFixture.started());
+          const status = studio.getByRole('status');
+          assert.equal(await status.innerText(), 'Preparando vista previa.');
+          assert.equal(await studio.getByText('pending.png', { exact: true }).count(), 1);
+          assert.equal(await preview.count(), 0);
+          assert.deepEqual(await counts(), { allocated: pendingBaseline, live: 0, duplicateRevocations: 0 });
+          for (const name of ['Mostrar completa', 'Llenar pantalla']) {
+            const control = studio.getByRole('button', { name, exact: true });
+            assert.equal(await control.isDisabled(), true);
+            assert.equal(await control.getAttribute('aria-pressed'), 'false');
+          }
+          const remove = studio.getByRole('button', { name: 'Quitar', exact: true });
+          await remove.focus();
+          await remove.press('Enter');
+          assert.equal(await input.evaluate(el => el === document.activeElement), true);
+          await remove.waitFor({ state: 'detached' });
+          assert.equal(await status.innerText(), 'Ningún archivo seleccionado.');
+          await page.evaluate(async () => {
+            await window.__creativeReadFixture.finish();
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          });
+          assert.equal(await preview.count(), 0);
+          assert.equal(await studio.getByRole('alert').count(), 0);
+          assert.deepEqual(await counts(), { allocated: pendingBaseline, live: 0, duplicateRevocations: 0 });
+        } finally {
+          await page.evaluate(() => {
+            window.__creativeReadFixture.restore();
+            delete window.__creativeReadFixture;
+          });
+        }
+        await input.setInputFiles({ name: 'after-cancel.png', mimeType: 'image/png', buffer: Buffer.from(png, 'hex') });
+        await assertDecoded();
+        assert.equal(await studio.getByRole('status').innerText(), 'Archivo seleccionado.');
+        assert.deepEqual(await counts(), { allocated: pendingBaseline + 1, live: 1, duplicateRevocations: 0 });
+        await studio.getByRole('button', { name: 'Quitar', exact: true }).click();
+        await preview.waitFor({ state: 'detached' });
+        await page.waitForFunction(() => window.__creativeUrlFixture.counts().live === 0);
+        assert.deepEqual(await counts(), { allocated: pendingBaseline + 1, live: 0, duplicateRevocations: 0 });
       } finally {
         if (await studio.getByRole('button', { name: 'Quitar', exact: true }).count())
           await studio.getByRole('button', { name: 'Quitar', exact: true }).click();

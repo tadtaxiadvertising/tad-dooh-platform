@@ -269,9 +269,11 @@ test("QR editorial photo reuses the V3 geometry and has a two-layer fallback", (
   for (const name of ["tad-cabin-desktop-v3.webp", "tad-cabin-mobile-v3.webp", "tad-phone-hand-v1.webp"]) {
     assert.ok(story.includes("/" + name));
   }
-  for (const coordinate of ["44.53665284%", "17.21991701%", "29.66804979%",
-    "27.07468880%", "20.44444444%", "18.44444444%", "47.66666667%", "29%"]) {
-    assert.ok(css.includes(coordinate) && heroCss.includes(coordinate));
+  for (const rendition of ["desktop", "mobile"]) {
+    for (const axis of ["x", "y", "w", "h"]) {
+      const coordinate = "var(--tad-cabin-" + rendition + "-" + axis + ")";
+      assert.ok(css.includes(coordinate) && heroCss.includes(coordinate));
+    }
   }
   assert.match(story, /<QrEditorialPhoto brand=\{displayBrand\} action=\{example.action\} \/>/);
   assert.match(story, /onError=\{\(\) => setRendition\(null\)\}/);

@@ -366,7 +366,10 @@ export default function DriverLandingPage() {
                   )}
                 </a>
               </div>
-              <p id="driver-hero-participation-note" className={styles.heroNote}>
+              <p
+                id="driver-hero-participation-note"
+                className={styles.heroNote}
+              >
                 <ShieldCheck size={15} aria-hidden="true" />
                 {signupEnabled
                   ? "Incorporación e instalación sujetas a revisión, disponibilidad y condiciones del programa."

@@ -312,11 +312,15 @@ function installLabObservers() {
 function installInteractionObserver() {
   const supported = PerformanceObserver.supportedEntryTypes.includes('event');
   const entries = [];
+  let overflowed = false;
   const collect = records => {
     for (const entry of records) {
       if (!['keydown', 'keyup', 'click'].includes(entry.name) || !(entry.interactionId > 0)) continue;
       entries.push({ id: entry.interactionId, start: entry.startTime, duration: entry.duration });
-      if (entries.length > 128) entries.shift();
+      if (entries.length > 128) {
+        entries.shift();
+        overflowed = true;
+      }
     }
   };
   const observer = supported ? new PerformanceObserver(list => collect(list.getEntries())) : null;
@@ -325,10 +329,13 @@ function installInteractionObserver() {
     begin() {
       if (observer) observer.takeRecords();
       entries.length = 0;
+      overflowed = false;
       return performance.now();
     },
     finish(start, end) {
       if (observer) collect(observer.takeRecords());
+      // A truncated sample cannot establish uniqueness or a complete count.
+      if (overflowed) return { status: 'OVERFLOW', durationMs: null, interactionCount: null };
       const durations = new Map();
       for (const entry of entries) {
         if (!Number.isFinite(entry.start) || !Number.isFinite(entry.duration) ||
@@ -475,7 +482,7 @@ async function browserSamples(base, bundle) {
     median: { lcpMs: median('lcpMs'), cls: median('cls'), fcpMs: median('fcpMs') },
     limitations: ['Not Lighthouse; no Lighthouse scores are claimed.', 'Not real Android hardware or field p75.',
       'No field or lab INP claim: selected synthetic keyboard interactions are diagnostic only.',
-      'Interaction diagnostics run after initial navigation metrics, with optional cookies rejected; Event Timing threshold 16 ms and browser rounding apply. Missing or ambiguous entries are null, not zero.',
+      'Interaction diagnostics run after initial navigation metrics, with optional cookies rejected; Event Timing threshold 16 ms and browser rounding apply. Missing, ambiguous or truncated samples have null durations, not zero.',
       ...(developmentAllowed ? ['Development mode is explicitly permitted. These timings do not certify the production build or production performance budgets.'] : []),
       'Cookie prompt is part of the fresh visitor page.', 'Local transport compression/config may differ from deployment.',
       'Static HTML identity verifies the root response, not the bytes of every served chunk.',

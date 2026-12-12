@@ -253,6 +253,7 @@ export default function PassengerQrStory({
               type="button"
               aria-pressed={selected === key}
               onClick={() => {
+                if (key === selected) return;
                 setSelected(key);
                 setScanned(false);
               }}

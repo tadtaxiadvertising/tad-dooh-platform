@@ -236,7 +236,8 @@ describe("DriversService login contract", () => {
 
   it("logs only a fixed diagnostic when the credential lookup fails", async () => {
     const { service, prisma } = createService();
-    const log = jest.spyOn(Logger.prototype, "error").mockImplementation(() => {});
+    const log = jest.spyOn(Logger.prototype, "error");
+    log.mockImplementation(() => {});
     try {
       for (const failure of [
         new Error("fixture-sensitive-database-error"),

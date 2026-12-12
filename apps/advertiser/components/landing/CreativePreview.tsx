@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import styles from "./creative-preview.module.css";
 
 const MAX_BYTES = 30 * 1024 * 1024;
+const MAX_PNG_PIXELS = 16_000_000;
 const TYPES = new Set([
   "image/jpeg",
   "image/png",
@@ -28,6 +29,23 @@ function cabinRendition(image: HTMLImageElement): "desktop" | "mobile" | null {
   if (image.currentSrc.endsWith("/tad-cabin-desktop-v3.webp")) return "desktop";
   if (image.currentSrc.endsWith("/tad-cabin-mobile-v3.webp")) return "mobile";
   return null;
+}
+
+// PNG signature, first IHDR chunk length/type, and unsigned dimensions.
+// This is a bounded metadata check, not complete validation of the image.
+function pngExceedsPixelBudget(header: ArrayBuffer): boolean {
+  if (header.byteLength < 24) return false;
+  const view = new DataView(header);
+  if (
+    view.getUint32(0) !== 0x89504e47 ||
+    view.getUint32(4) !== 0x0d0a1a0a ||
+    view.getUint32(8) !== 13 ||
+    view.getUint32(12) !== 0x49484452
+  )
+    return false;
+  const width = view.getUint32(16);
+  const height = view.getUint32(20);
+  return width > 0 && height > Math.floor(MAX_PNG_PIXELS / width);
 }
 
 export default function CreativePreview({
@@ -55,19 +73,44 @@ export default function CreativePreview({
       setPreview(null);
       return;
     }
-    // Allocate only for a committed selection, never in the input handler.
+    // Allocate only for a committed, still-current selection.
     const file = selection.file;
-    const url = URL.createObjectURL(file);
-    activeUrl.current = url;
-    setPreview({
-      selection,
-      url,
-      type: file.type.startsWith("video/") ? "video" : "image",
-      name: file.name,
-    });
+    let cancelled = false;
+    let url: string | null = null;
+
+    const prepare = async () => {
+      try {
+        // Inspect all accepted files by signature, not their declared MIME.
+        const header = await file.slice(0, 24).arrayBuffer();
+        if (cancelled || activeSelection.current !== selection) return;
+        if (pngExceedsPixelBudget(header)) {
+          activeSelection.current = null;
+          setSelection(null);
+          setError("La imagen PNG supera el límite de 16 megapíxeles.");
+          return;
+        }
+        url = URL.createObjectURL(file);
+        activeUrl.current = url;
+        setPreview({
+          selection,
+          url,
+          type: file.type.startsWith("video/") ? "video" : "image",
+          name: file.name,
+        });
+      } catch {
+        if (cancelled || activeSelection.current !== selection) return;
+        activeSelection.current = null;
+        setSelection(null);
+        setError("No se pudo leer el archivo. Selecciónalo de nuevo.");
+      }
+    };
+    void prepare();
     return () => {
-      if (activeUrl.current === url) activeUrl.current = null;
-      URL.revokeObjectURL(url);
+      cancelled = true;
+      if (url) {
+        if (activeUrl.current === url) activeUrl.current = null;
+        URL.revokeObjectURL(url);
+      }
     };
   }, [selection]);
 
@@ -257,7 +300,7 @@ export default function CreativePreview({
             />
             <small id="creative-preview-help">
               También puedes arrastrar un archivo aquí. JPG, PNG, WebP, MP4 o
-              WebM · Máximo 30 MB.
+              WebM · Máximo 30 MB · PNG hasta 16 megapíxeles.
             </small>
           </div>
           <p role="status" className={styles.selectionStatus}>

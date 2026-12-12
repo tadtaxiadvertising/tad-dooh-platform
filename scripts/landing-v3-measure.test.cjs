@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { computeCls, medianFinite, runtimeIdentity, measurementPortal, resolveBuildDirectory,
-  assertPortalLinks, assertBaselinePortal, workingTreeObservation, installLabObservers, compareLabReports } = require('./landing-v3-measure.cjs');
+  assertPortalLinks, assertBaselinePortal, workingTreeObservation, installLabObservers, compareLabReports, installInteractionObserver } = require('./landing-v3-measure.cjs');
 const vm = require('node:vm');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -232,4 +232,46 @@ test('lab comparison reports observed medians and overlapping sample ranges with
   const missingFcp = report([2288, 2240, 2220]);
   missingFcp.performance.samples[0].fcpMs = null;
   assert.equal(compareLabReports(missingFcp, baseline).metrics.fcpMs, null);
+});
+
+test('interaction timing retains only bounded numeric diagnostics and distinguishes missing or ambiguous samples', () => {
+  const setup = supported => {
+    let callback;
+    let pending = [];
+    class Observer {
+      static supportedEntryTypes = supported ? ['event'] : [];
+      constructor(fn) { callback = fn; }
+      observe(options) { assert.equal(options.type, 'event'); assert.equal(options.durationThreshold, 16); }
+      takeRecords() { const records = pending; pending = []; return records; }
+    }
+    const sandbox = { window: {}, performance: { now: () => 100 }, PerformanceObserver: Observer };
+    vm.runInNewContext('(' + installInteractionObserver.toString() + ')()', sandbox);
+    return { lab: sandbox.window.__landingInteractionLab,
+      emit(entries) { callback({ getEntries: () => entries }); },
+      queue(entries) { pending = entries; } };
+  };
+  const entry = (id, startTime, duration, name = 'keydown') => ({
+    interactionId: id, startTime, duration, name, target: { value: 'private-fixture' },
+  });
+  const lab = setup(true);
+  const start = lab.lab.begin();
+  assert.equal(start, 100);
+  lab.emit([entry(4, 99, 200), entry(5, 101, 24), entry(0, 102, 300),
+    entry(8, 103, 100, 'mousemove'), entry(9, 131, 200)]);
+  lab.queue([entry(5, 110, 40, 'keyup')]);
+  const result = lab.lab.finish(start, 130);
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), { status: 'OBSERVED', durationMs: 40, interactionCount: 1 });
+  assert.doesNotMatch(JSON.stringify(result), /private-fixture|target|keydown/);
+  lab.lab.begin();
+  assert.equal(lab.lab.finish(100, 130).status, 'NOT OBSERVED');
+  assert.equal(lab.lab.finish(100, 130).durationMs, null);
+  lab.emit([entry(1, 101, 16), entry(2, 102, 24)]);
+  assert.equal(lab.lab.finish(100, 130).status, 'AMBIGUOUS');
+  assert.equal(lab.lab.finish(100, 130).durationMs, null);
+  lab.lab.begin();
+  lab.emit([entry(1, 101, NaN), entry(2, 102, -1)]);
+  assert.equal(lab.lab.finish(100, 130).status, 'NOT OBSERVED');
+  const unsupported = setup(false);
+  assert.equal(unsupported.lab.finish(100, 130).status, 'UNSUPPORTED');
+  assert.equal(unsupported.lab.finish(100, 130).durationMs, null);
 });

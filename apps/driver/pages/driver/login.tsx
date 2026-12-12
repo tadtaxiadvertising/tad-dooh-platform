@@ -95,8 +95,16 @@ export default function DriverLoginPage() {
         router.replace("/driver/dashboard");
       }
     } catch (err: unknown) {
-      console.error("Login Error:", err);
       const status = getErrorResponse(err)?.status;
+      // Axios errors may retain the submitted credentials in request config.
+      const httpStatus =
+        typeof status === "number" &&
+        Number.isInteger(status) &&
+        status >= 100 &&
+        status <= 599
+          ? status
+          : null;
+      console.error("Driver login failed", { status: httpStatus });
       if (status === 401 || status === 403) {
         setError("Teléfono o contraseña incorrectos.");
       } else if (status === 402) {

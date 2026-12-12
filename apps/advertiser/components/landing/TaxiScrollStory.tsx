@@ -2,7 +2,9 @@
 
 import { memo, useEffect, useRef, useState } from "react";
 import {
-  motion,
+  LazyMotion,
+  domAnimation,
+  m,
   useReducedMotion,
   useScroll,
   useTransform,
@@ -227,7 +229,7 @@ function ReportMetricGuide() {
  * Without JavaScript, on mobile, and with reduced motion, the three chapters
  * remain readable as static editorial cards.
  */
-function TaxiScrollStory({ city, brandName, onQrClick }: Props) {
+function TaxiScrollStoryContent({ city, brandName, onQrClick }: Props) {
   const sectionRef = useRef<HTMLElement>(null);
   const [ready, setReady] = useState(false);
   const reducedMotion = useReducedMotion();
@@ -331,7 +333,7 @@ function TaxiScrollStory({ city, brandName, onQrClick }: Props) {
             </h2>
             <div className={styles.chapterWindow} aria-hidden="true">
               {scenes.map((chapter, index) => (
-                <motion.div
+                <m.div
                   key={chapter.number}
                   className={styles.chapter}
                   data-story-caption={index}
@@ -343,7 +345,7 @@ function TaxiScrollStory({ city, brandName, onQrClick }: Props) {
                   <p className={styles.chapterDescription}>
                     {chapter.description}
                   </p>
-                </motion.div>
+                </m.div>
               ))}
             </div>
             <ol className={styles.accessibleSummary}>
@@ -370,19 +372,19 @@ function TaxiScrollStory({ city, brandName, onQrClick }: Props) {
                 CIUDAD ELEGIDA · {CITIES[city].toUpperCase()}
               </span>
             </div>
-            <motion.div
+            <m.div
               className={styles.reportHandoff}
               data-report-handoff
               style={{ opacity: handoffOpacity }}
             >
               <span>De la pantalla al reporte</span>
-            </motion.div>
-            <motion.div
+            </m.div>
+            <m.div
               className={styles.sceneMask}
               data-story-mask="taxi"
               style={{ clipPath: taxiClip }}
             >
-              <motion.div
+              <m.div
                 data-tad-stage="taxi"
                 className={styles.taxiScene}
                 style={{ opacity: taxiOpacity, x: taxiX, scale: taxiScale }}
@@ -403,14 +405,14 @@ function TaxiScrollStory({ city, brandName, onQrClick }: Props) {
                   <div className={styles.carLight} />
                 </div>
                 <ExteriorPhoto />
-              </motion.div>
-            </motion.div>
-            <motion.div
+              </m.div>
+            </m.div>
+            <m.div
               className={styles.sceneMask}
               data-story-mask="tablet"
               style={{ clipPath: tabletClip }}
             >
-              <motion.div
+              <m.div
                 data-tad-stage="tablet"
                 className={styles.tabletScene}
                 style={{ opacity: tabletOpacity, scale: tabletScale }}
@@ -426,9 +428,9 @@ function TaxiScrollStory({ city, brandName, onQrClick }: Props) {
                 </div>
                 <div className={styles.mount} />
                 <StoryCabinPhoto brand={displayBrand} />
-              </motion.div>
-            </motion.div>
-            <motion.div
+              </m.div>
+            </m.div>
+            <m.div
               data-tad-stage="report"
               className={styles.reportScene}
               style={{ opacity: reportOpacity, y: reportY }}
@@ -450,21 +452,21 @@ function TaxiScrollStory({ city, brandName, onQrClick }: Props) {
                   SIN DATOS OPERATIVOS NI MÉTRICAS REALES
                 </div>
               </div>
-            </motion.div>
-            <motion.span
+            </m.div>
+            <m.span
               className={styles.artSceneLabel}
               data-story-art-caption="0"
               style={{ opacity: firstCaption }}
             >
               PUBLICIDAD EN MOVIMIENTO
-            </motion.span>
-            <motion.span
+            </m.span>
+            <m.span
               className={styles.artSceneLabel}
               data-story-art-caption="1"
               style={{ opacity: secondCaption }}
             >
               PANTALLA DETRÁS DEL REPOSACABEZAS DEL COPILOTO
-            </motion.span>
+            </m.span>
             <div className={styles.artBottom}>
               <span>CONCEPTO VISUAL · NO REPRESENTA UNA CAMPAÑA PUBLICADA</span>
               <span>↗</span>
@@ -475,7 +477,7 @@ function TaxiScrollStory({ city, brandName, onQrClick }: Props) {
           {chapterLabels.map((label, index) => (
             <div className={styles.progressChapter} key={label}>
               <span className={styles.progressSegment}>
-                <motion.span
+                <m.span
                   data-story-progress={index}
                   style={{ opacity: captions[index] }}
                 />
@@ -526,6 +528,16 @@ function TaxiScrollStory({ city, brandName, onQrClick }: Props) {
         </a>
       </div>
     </section>
+  );
+}
+
+// Load only the DOM animation features used by the scroll-driven scene.
+// Synchronous features preserve first paint and the static SSR fallback.
+function TaxiScrollStory(props: Props) {
+  return (
+    <LazyMotion features={domAnimation} strict>
+      <TaxiScrollStoryContent {...props} />
+    </LazyMotion>
   );
 }
 

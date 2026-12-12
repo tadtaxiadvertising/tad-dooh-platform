@@ -1617,6 +1617,72 @@ async function main() {
       }
     });
 
+
+    await check('Creative Studio releases every allocated local URL, including batched selections', async () => {
+      const studio = page.locator('section[aria-labelledby="creative-preview-title"]');
+      const input = studio.locator('#creative-preview-file');
+      const preview = studio.getByAltText('Vista previa de la creatividad seleccionada');
+      const png = '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63f87f95e13f00077f02d4680bdf0b0000000049454e44ae426082';
+      await input.scrollIntoViewIfNeeded();
+      await page.evaluate(() => {
+        const create = URL.createObjectURL;
+        const revoke = URL.revokeObjectURL;
+        const allocated = new Set();
+        const live = new Set();
+        let duplicateRevocations = 0;
+        URL.createObjectURL = function (file) {
+          const url = create.call(URL, file);
+          allocated.add(url);
+          live.add(url);
+          return url;
+        };
+        URL.revokeObjectURL = function (url) {
+          if (allocated.has(url) && !live.delete(url)) duplicateRevocations++;
+          return revoke.call(URL, url);
+        };
+        window.__creativeUrlFixture = {
+          counts: () => ({ allocated: allocated.size, live: live.size, duplicateRevocations }),
+          restore: () => { URL.createObjectURL = create; URL.revokeObjectURL = revoke; },
+        };
+      });
+      const counts = () => page.evaluate(() => window.__creativeUrlFixture.counts());
+      try {
+        // Native change events in one JS task can be batched by React.
+        await input.evaluate((element, hex) => {
+          const bytes = Uint8Array.from(hex.match(/../g), byte => parseInt(byte, 16));
+          for (const name of ['first.png', 'second.png', 'third.png']) {
+            const transfer = new DataTransfer();
+            transfer.items.add(new File([bytes], name, { type: 'image/png' }));
+            element.files = transfer.files;
+            element.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+        }, png);
+        await page.waitForFunction(() => {
+          const image = document.querySelector('img[alt="Vista previa de la creatividad seleccionada"]');
+          return image && image.complete && image.naturalWidth > 0;
+        });
+        assert.deepEqual(await counts(), { allocated: 3, live: 1, duplicateRevocations: 0 });
+        assert.equal(await studio.getByText('third.png', { exact: true }).count(), 1);
+        await input.setInputFiles({ name: 'broken.png', mimeType: 'image/png', buffer: Buffer.from('bad image') });
+        await studio.getByRole('alert').waitFor({ state: 'visible' });
+        await preview.waitFor({ state: 'detached' });
+        assert.deepEqual(await counts(), { allocated: 4, live: 0, duplicateRevocations: 0 });
+        await input.setInputFiles({ name: 'valid.png', mimeType: 'image/png', buffer: Buffer.from(png, 'hex') });
+        await preview.waitFor({ state: 'visible' });
+        assert.deepEqual(await counts(), { allocated: 5, live: 1, duplicateRevocations: 0 });
+        await studio.getByRole('button', { name: 'Quitar', exact: true }).click();
+        await preview.waitFor({ state: 'detached' });
+        assert.deepEqual(await counts(), { allocated: 5, live: 0, duplicateRevocations: 0 });
+      } finally {
+        if (await studio.getByRole('button', { name: 'Quitar', exact: true }).count())
+          await studio.getByRole('button', { name: 'Quitar', exact: true }).click();
+        await page.evaluate(() => {
+          window.__creativeUrlFixture.restore();
+          delete window.__creativeUrlFixture;
+        });
+      }
+    });
+
     await check('Advertiser campaign calculator shares screen/month pricing and optional production', async () => {
       const screens = panel.getByLabel('Pantallas del ejemplo');
       const months = panel.getByLabel('Duración');

@@ -156,6 +156,22 @@ test('lab attribution keeps latest LCP and bounded local resource paths without 
   assert.equal(lab.lcpCandidate.path, '/cabin.webp');
   assert.equal(lab.lcpCandidate.renderMs, 2200);
   assert.equal(lab.shifts.length, 1);
+  const navigation = { responseStart: 150 };
+  const imageTiming = { name: 'http://127.0.0.1:3003/cabin.webp?fixture=private-query',
+    startTime: 200, responseEnd: 1800 };
+  const timings = lab.lcpImageTiming(navigation, [imageTiming]);
+  assert.deepEqual(JSON.parse(JSON.stringify(timings)), {
+    navigationResponseStartMs: 150, resourceStartDelayMs: 50,
+    resourceElapsedMs: 1600, postResourceRenderDelayMs: 400,
+  });
+  assert.equal(Object.values(timings).reduce((sum, value) => sum + value, 0), 2200);
+  assert.equal(lab.lcpImageTiming(navigation, []), null);
+  assert.equal(lab.lcpImageTiming(navigation, [imageTiming, imageTiming]), null);
+  assert.equal(lab.lcpImageTiming(navigation, [{ ...imageTiming, name: imageTiming.name + '2' }]), null);
+  assert.equal(lab.lcpImageTiming(navigation, [{ ...imageTiming, startTime: 100 }]), null);
+  assert.equal(lab.lcpImageTiming(navigation, [{ ...imageTiming, responseEnd: 2300 }]), null);
+  assert.equal(lab.lcpImageTiming({ responseStart: 0 }, [imageTiming]), null);
+  assert.doesNotMatch(JSON.stringify(timings), /private-query|cabin\.webp/);
   const resources = Array.from({ length: 7 }, (_, i) => ({
     name: 'http://127.0.0.1:3003/a' + i + '.webp?fixture=private-query',
     initiatorType: 'img', transferSize: 100 + i, encodedBodySize: 80, startTime: i, responseEnd: i + 1,
@@ -171,4 +187,5 @@ test('lab attribution keeps latest LCP and bounded local resource paths without 
   emit('largest-contentful-paint', [{ startTime: 2400, size: 300, url: 'https://remote.invalid/hidden-path' }]);
   assert.equal(lab.lcpCandidate.path, null);
   assert.equal(lab.lcpCandidate.tag, null);
+  assert.equal(lab.lcpImageTiming(navigation, [imageTiming]), null);
 });

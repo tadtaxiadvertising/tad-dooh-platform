@@ -193,8 +193,31 @@ function installLabObservers() {
         ? url.pathname : null;
     } catch { return null; }
   };
+  // Keep the exact URL in this closure for matching only; never report it.
+  let candidateUrl = null;
   const lab = window.__landingLab = {
     lcp: [], shifts: [], supported: PerformanceObserver.supportedEntryTypes, lcpCandidate: null,
+    lcpImageTiming(navigation, resources) {
+      // Only attribute a local image with an unambiguous resource timing entry.
+      if (lab.lcpCandidate?.tag !== 'IMG' || !candidateUrl) return null;
+      const matches = resources.filter(entry => entry.name === candidateUrl);
+      if (matches.length !== 1) return null;
+      const resource = matches[0];
+      const ttfb = navigation?.responseStart;
+      const start = resource.startTime;
+      const end = resource.responseEnd;
+      const render = lab.lcpCandidate.renderMs;
+      // Early hints/preloads or unavailable timing can violate this ordering.
+      // Do not invent a breakdown or clamp away that uncertainty.
+      if (![ttfb, start, end, render].every(Number.isFinite) ||
+          ttfb <= 0 || start < ttfb || end < start || render < end) return null;
+      return {
+        navigationResponseStartMs: ttfb,
+        resourceStartDelayMs: start - ttfb,
+        resourceElapsedMs: end - start,
+        postResourceRenderDelayMs: render - end,
+      };
+    },
     resourceEvidence(resources) {
       const byType = new Map();
       for (const entry of resources) {
@@ -221,6 +244,7 @@ function installLabObservers() {
       for (const entry of list.getEntries()) {
         if (type === 'largest-contentful-paint') {
           lab.lcp.push(entry.startTime);
+          candidateUrl = localPath(entry.url) === null ? null : new URL(entry.url, location.href).href;
           lab.lcpCandidate = {
             tag: entry.element?.tagName ?? null, path: localPath(entry.url),
             size: entry.size, loadMs: entry.loadTime, renderMs: entry.renderTime,
@@ -273,6 +297,7 @@ async function browserSamples(base, bundle) {
         return {
           lcpMs: lab.lcp.length ? lab.lcp.at(-1) : null,
           lcpCandidate: lab.lcpCandidate,
+          lcpImageTiming: lab.lcpImageTiming(navigation, resources),
           resourceEvidence: lab.resourceEvidence(resources),
           layoutShifts: lab.supported.includes('layout-shift') ? lab.shifts : null,
           fcpMs: fcp?.startTime ?? null,
@@ -322,7 +347,8 @@ async function browserSamples(base, bundle) {
       ...(developmentAllowed ? ['Development mode is explicitly permitted. These timings do not certify the production build or production performance budgets.'] : []),
       'Cookie prompt is part of the fresh visitor page.', 'Local transport compression/config may differ from deployment.',
       'Static HTML identity verifies the root response, not the bytes of every served chunk.',
-      'LCP and CLS reflect the initial viewport through network idle, not the entire visit.'] };
+      'LCP and CLS reflect the initial viewport through network idle, not the entire visit.',
+      'LCP image timing is diagnostic, not CPU/decode attribution; null when local resource matching or chronological ordering is unavailable.'] };
 }
 
 async function main() {

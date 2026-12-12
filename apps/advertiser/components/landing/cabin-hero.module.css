@@ -175,8 +175,8 @@
 @media (width > 960px) {
   .frame[data-photo-ready="desktop"] .photo { visibility: visible; }
   .frame[data-photo-ready="desktop"] {
-    --screen-x: 44.53665284%; --screen-y: 17.21991701%;
-    --screen-w: 29.66804979%; --screen-h: 27.07468880%;
+    --screen-x: var(--tad-cabin-desktop-x); --screen-y: var(--tad-cabin-desktop-y);
+    --screen-w: var(--tad-cabin-desktop-w); --screen-h: var(--tad-cabin-desktop-h);
   }
   .cabin[data-perspective="advertiser"] .frame[data-photo-ready="desktop"] :global(.landing-screen) {
     left: var(--screen-x); top: var(--screen-y); width: var(--screen-w); height: var(--screen-h);
@@ -186,8 +186,8 @@
 @media (max-width: 960px) {
   .frame[data-photo-ready="mobile"] .photo { visibility: visible; }
   .frame[data-photo-ready="mobile"] {
-    --screen-x: 20.44444444%; --screen-y: 18.44444444%;
-    --screen-w: 47.66666667%; --screen-h: 29%;
+    --screen-x: var(--tad-cabin-mobile-x); --screen-y: var(--tad-cabin-mobile-y);
+    --screen-w: var(--tad-cabin-mobile-w); --screen-h: var(--tad-cabin-mobile-h);
   }
   .cabin[data-perspective="advertiser"] .frame[data-photo-ready="mobile"] :global(.landing-screen) {
     left: var(--screen-x); top: var(--screen-y); width: var(--screen-w); height: var(--screen-h);

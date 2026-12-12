@@ -1223,6 +1223,43 @@ async function main() {
               await mobile.waitForFunction(id => document.getElementById('driver-lab-' + id).value === '0', ids[i]);
               await assertAmounts();
               await assertStationary(before, label + ' drag');
+
+              if (maxima[i] === 100) {
+                // Check adjacent integer values without assuming a browser-specific
+                // thumb width. A bounded search measures addressable CSS-pixel
+                // positions, not the precision of a human finger.
+                for (const target of [49, 50, 51]) {
+                  let low = Math.ceil(left);
+                  let high = Math.floor(right);
+                  let attempts = 0;
+                  let reached = false;
+                  while (low <= high && attempts < 10) {
+                    const x = Math.floor((low + high) / 2);
+                    const beforeTap = await scroll();
+                    await mobile.touchscreen.tap(x, y);
+                    const observed = Number(await control.inputValue());
+                    assert.ok(Number.isInteger(observed) && observed >= 0 && observed <= maxima[i],
+                      label + ': native range value');
+                    values[i] = observed;
+                    await assertAmounts();
+                    await assertStationary(beforeTap, label + ' intermediate tap');
+                    attempts++;
+                    if (observed === target) {
+                      reached = true;
+                      break;
+                    }
+                    if (observed < target) low = x + 1;
+                    else high = x - 1;
+                  }
+                  assert.ok(reached, label + ': adjacent value ' + target + ' not addressable');
+                }
+                const beforeReset = await scroll();
+                await mobile.touchscreen.tap(left, y);
+                values[i] = 0;
+                await mobile.waitForFunction(id => document.getElementById('driver-lab-' + id).value === '0', ids[i]);
+                await assertAmounts();
+                await assertStationary(beforeReset, label + ' intermediate reset');
+              }
             }
             await assertNoHorizontalOverflow(mobile, 'Driver touch ' + width);
             await assertLabGeometry(mobile, 'Driver touch ' + width);

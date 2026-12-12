@@ -1334,18 +1334,29 @@ async function main() {
       const studio = page.locator('section[aria-labelledby="creative-preview-title"]');
       const preview = studio.getByAltText('Vista previa de la creatividad seleccionada');
       const status = studio.getByRole('status');
+      const complete = studio.getByRole('button', { name: 'Mostrar completa', exact: true });
+      const fill = studio.getByRole('button', { name: 'Llenar pantalla' });
+      const assertFitUnavailable = async () => {
+        for (const control of [complete, fill]) {
+          assert.equal(await control.isDisabled(), true, 'Framing requires a selected creative');
+          assert.equal(await control.getAttribute('aria-pressed'), 'false');
+        }
+      };
       await input.scrollIntoViewIfNeeded();
-      await input.setInputFiles({
+      await assertFitUnavailable();
+      const fixture = {
         name: 'fixture.png',
         mimeType: 'image/png',
         buffer: Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63f87f95e13f00077f02d4680bdf0b0000000049454e44ae426082', 'hex'),
-      });
+      };
+      await input.setInputFiles(fixture);
       await page.waitForFunction(() => {
         const image = document.querySelector('img[alt="Vista previa de la creatividad seleccionada"]');
         return image && image.complete && image.naturalWidth > 0;
       });
       assert.match(await status.innerText(), /Archivo seleccionado/);
-      const complete = studio.getByRole('button', { name: 'Mostrar completa', exact: true });
+      assert.equal(await complete.isEnabled(), true);
+      assert.equal(await fill.isEnabled(), true);
       const assertCreativePalette = async (active, inactive) => {
         const palette = await active.evaluate(element => {
           const style = getComputedStyle(element);
@@ -1359,7 +1370,6 @@ async function main() {
         assert.equal(palette.color, 'rgb(23, 23, 23)');
         assert.notEqual(palette.shadow, 'none');
       };
-      const fill = studio.getByRole('button', { name: 'Llenar pantalla' });
       await assertCreativePalette(complete, fill);
       await fill.focus();
       await fill.press('Enter');
@@ -1416,6 +1426,8 @@ async function main() {
       } finally {
         await page.setViewportSize(originalViewport);
       }
+      await fill.click();
+      assert.equal(await fill.getAttribute('aria-pressed'), 'true');
       const remove = studio.getByRole('button', { name: 'Quitar', exact: true });
       assert.ok((await remove.boundingBox()).height >= 44, 'Remove control touch target');
       await remove.focus();
@@ -1424,6 +1436,16 @@ async function main() {
       assert.equal(await input.evaluate(element => element === document.activeElement), true, 'Return focus to the file picker');
       assert.equal(await input.inputValue(), '');
       assert.match(await status.innerText(), /Ningún archivo seleccionado/);
+      await assertFitUnavailable();
+      await input.setInputFiles(fixture);
+      await preview.waitFor({ state: 'visible' });
+      assert.equal(await complete.isEnabled(), true);
+      assert.equal(await fill.isEnabled(), true);
+      await assertCreativePalette(complete, fill);
+      await input.setInputFiles({ name: 'invalid.txt', mimeType: 'text/plain', buffer: Buffer.from('invalid') });
+      await preview.waitFor({ state: 'detached' });
+      await assertFitUnavailable();
+      assert.match(await studio.getByRole('alert').innerText(), /Formato no admitido/);
       await assertNoHorizontalOverflow(page, 'Advertiser after creative removal');
     });
 

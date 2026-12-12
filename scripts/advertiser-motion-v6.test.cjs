@@ -327,3 +327,14 @@ test("advertiser-only landing omits retired mixed-portal styles", () => {
   assert.match(css, /\.landing :global\(\.landing-hero-cities\)/);
   assert.match(landing, /landing-hero-cities/);
 });
+
+test("advertiser shell uses one existing yellow token without changing translucent shades", () => {
+  const declarations = [...css.matchAll(/--yellow\s*:\s*([^;{}]+);/g)];
+  assert.equal(declarations.length, 1);
+  assert.equal(declarations[0][1].trim(), "#ffd400");
+  assert.match(css, /^\.landing\s*\{[^{}]*--yellow:\s*#ffd400;/);
+  assert.equal((css.match(/#ffd400(?![0-9a-f])/gi) || []).length, 1);
+  assert.match(css, /background:\s*var\(--yellow\)/);
+  assert.match(css, /outline:\s*3px solid var\(--yellow\)/);
+  assert.match(css, /#ffd40025\b/i);
+});

@@ -90,6 +90,10 @@
     margin: 0; border: 0; border-radius: 2px; box-shadow: none; min-height: 0;
   }
 }
+/* Intrinsic media ratios must not expand an implicit grid row beyond the
+   calibrated screen. Keep object-fit responsible for the media presentation. */
+.screen { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.screen > :is(img,video) { min-width: 0; min-height: 0; }
 /* Compact demo art is sized to the calibrated screen, not the viewport. */
 .cabin[data-creative-rendition]:not([data-creative-media="video"]) .placeholder {
   gap: 2px; padding: 2px; min-width: 0;

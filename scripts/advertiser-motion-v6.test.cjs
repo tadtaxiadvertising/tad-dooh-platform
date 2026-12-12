@@ -309,3 +309,11 @@ test("cinematic story uses the minimal synchronous DOM feature bundle", () => {
   assert.doesNotMatch(story, /\bdomMax\b|\blayoutId=|\bdrag=|\blayout=/);
   assert.match(story, /export default memo\(TaxiScrollStory\);/);
 });
+
+test("advertiser-only landing does not ship styles for its retired role selector", () => {
+  assert.doesNotMatch(css, /\.landing-roles\b|\.landing-role-number\b/);
+  assert.doesNotMatch(landing, /\blanding-roles\b|\blanding-role-number\b/);
+  // The active campaign panel and its responsive rules must remain.
+  assert.match(css, /\.landing :global\(\.landing-campaign-panel\)/);
+  assert.match(landing, /landing-campaign-panel/);
+});

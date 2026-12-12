@@ -2,7 +2,7 @@
 
 import { TADLogo } from "@tad/ui/components/TADLogo";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpRight,
   ArrowRight,
@@ -106,14 +106,17 @@ export default function LandingPage() {
   const pendingRangeConsent = useRef<number | null>(null);
   const simulatorEngaged = useRef(false);
   const links = landingLinks();
-  const config = {
-    screens,
-    months,
-    frequencySeconds: FIXED_FREQUENCY_SECONDS,
-    includeProduction,
-  };
-  // A single projection keeps costs, impact ranges and warnings consistent.
-  const projection = estimateCampaignDetailed(config);
+  // The pure, illustrative projection depends only on commercial inputs.
+  // Brand, city, objective and referral edits must not recompute it.
+  const projection = useMemo(() => {
+    const config = {
+      screens,
+      months,
+      frequencySeconds: FIXED_FREQUENCY_SECONDS,
+      includeProduction,
+    };
+    return estimateCampaignDetailed(config);
+  }, [screens, months, includeProduction]);
   const budgetOutputRef = useRef<HTMLOutputElement>(null);
   const previousBudgetTotal = useRef(projection.totalCost);
   useEffect(() => {

@@ -53,15 +53,15 @@
 @media (width > 960px) {
   .cabin[data-creative-rendition="desktop"]:not([data-creative-media="video"]) {
     --creative-ratio: 3 / 2;
-    --creative-x: 44.53665284%; --creative-y: 17.21991701%;
-    --creative-w: 29.66804979%; --creative-h: 27.07468880%;
+    --creative-x: var(--tad-cabin-desktop-x); --creative-y: var(--tad-cabin-desktop-y);
+    --creative-w: var(--tad-cabin-desktop-w); --creative-h: var(--tad-cabin-desktop-h);
   }
 }
 @media (max-width: 960px) {
   .cabin[data-creative-rendition="mobile"]:not([data-creative-media="video"]) {
     --creative-ratio: 1;
-    --creative-x: 20.44444444%; --creative-y: 18.44444444%;
-    --creative-w: 47.66666667%; --creative-h: 29%;
+    --creative-x: var(--tad-cabin-mobile-x); --creative-y: var(--tad-cabin-mobile-y);
+    --creative-w: var(--tad-cabin-mobile-w); --creative-h: var(--tad-cabin-mobile-h);
   }
 }
 @media (width > 960px) {

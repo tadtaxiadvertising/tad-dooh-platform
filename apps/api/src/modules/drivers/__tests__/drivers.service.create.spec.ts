@@ -153,7 +153,6 @@ describe("DriversService read response security", () => {
   });
 });
 
-
 describe("DriversService login contract", () => {
   const secret = "synthetic-driver-login-signing-key";
   const driver = {
@@ -237,9 +236,7 @@ describe("DriversService login contract", () => {
 
   it("logs only a fixed diagnostic when the credential lookup fails", async () => {
     const { service, prisma } = createService();
-    const log = jest
-      .spyOn(Logger.prototype, "error")
-      .mockImplementation(() => {});
+    const log = jest.spyOn(Logger.prototype, "error").mockImplementation(() => {});
     try {
       for (const failure of [
         new Error("fixture-sensitive-database-error"),

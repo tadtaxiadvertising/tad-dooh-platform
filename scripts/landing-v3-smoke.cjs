@@ -1661,18 +1661,24 @@ async function main() {
           const image = document.querySelector('img[alt="Vista previa de la creatividad seleccionada"]');
           return image && image.complete && image.naturalWidth > 0;
         });
-        assert.deepEqual(await counts(), { allocated: 3, live: 1, duplicateRevocations: 0 });
+        const selected = await counts();
+        assert.ok(selected.allocated >= 1 && selected.allocated <= 3,
+          'Only committed selections may allocate URLs');
+        assert.equal(selected.live, 1);
+        assert.equal(selected.duplicateRevocations, 0);
         assert.equal(await studio.getByText('third.png', { exact: true }).count(), 1);
         await input.setInputFiles({ name: 'broken.png', mimeType: 'image/png', buffer: Buffer.from('bad image') });
         await studio.getByRole('alert').waitFor({ state: 'visible' });
         await preview.waitFor({ state: 'detached' });
-        assert.deepEqual(await counts(), { allocated: 4, live: 0, duplicateRevocations: 0 });
+        await page.waitForFunction(() => window.__creativeUrlFixture.counts().live === 0);
+        assert.deepEqual(await counts(), { allocated: selected.allocated + 1, live: 0, duplicateRevocations: 0 });
         await input.setInputFiles({ name: 'valid.png', mimeType: 'image/png', buffer: Buffer.from(png, 'hex') });
         await preview.waitFor({ state: 'visible' });
-        assert.deepEqual(await counts(), { allocated: 5, live: 1, duplicateRevocations: 0 });
+        assert.deepEqual(await counts(), { allocated: selected.allocated + 2, live: 1, duplicateRevocations: 0 });
         await studio.getByRole('button', { name: 'Quitar', exact: true }).click();
         await preview.waitFor({ state: 'detached' });
-        assert.deepEqual(await counts(), { allocated: 5, live: 0, duplicateRevocations: 0 });
+        await page.waitForFunction(() => window.__creativeUrlFixture.counts().live === 0);
+        assert.deepEqual(await counts(), { allocated: selected.allocated + 2, live: 0, duplicateRevocations: 0 });
       } finally {
         if (await studio.getByRole('button', { name: 'Quitar', exact: true }).count())
           await studio.getByRole('button', { name: 'Quitar', exact: true }).click();

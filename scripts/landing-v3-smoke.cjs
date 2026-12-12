@@ -1602,6 +1602,44 @@ async function main() {
           for (let i = 0; i < 4; i++) assert.ok(Math.abs(geometry[i]-expected[i]) < .005,
             'Restored photo geometry at ' + width + ': ' + JSON.stringify(geometry));
         }
+
+        // Real 4098x16 VP8 WebM generated offline with FFmpeg.
+        const oversizedVideo = Buffer.from('GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAJWEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEkTbuMU6uEHFO7a1OsggJA7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjEuNy4xMDNXQYxMYXZmNjEuNy4xMDNEiYhAj0AAAAAAABZUrmvJrgEAAAAAAABA14EBc8WImvRJx1jrziicgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4Q7msoA4JGwghACuoEQmoECVbCEVbmBARJUw2f7c3OfY8CAZ8iZRaOHRU5DT0RFUkSHjExhdmY2MS43LjEwM3Nz1mPAi2PFiJr0ScdY684oZ8ihRaOHRU5DT0RFUkSHlExhdmM2MS4xOS4xMDEgbGlidnB4Z8ihRaOIRFVSQVRJT05Eh5MwMDowMDowMS4wMDAwMDAwMDAAH0O2dUCW54EAo0CQgQAAgNAPAJ0BKgIQEAAFBwiFhYiZhIgbggAGFgT3BoFkn2vbmyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eyc4eQD+8qEAHFO7a5G7j7OBALeK94EB8YIBpPCBAw==', 'base64');
+        assert.equal(oversizedVideo.length, 646);
+        const assertResolutionRejected = async () => {
+          await studio.getByRole('alert').waitFor({ state: 'visible' });
+          assert.match(await studio.getByRole('alert').innerText(), /video supera el límite de resolución/);
+          await video.waitFor({ state: 'detached' });
+          assert.equal(await cabin.getAttribute('data-creative-media'), 'empty');
+          assert.equal(await contain.isDisabled(), true);
+          assert.equal(await cover.isDisabled(), true);
+        };
+        await input.setInputFiles({ name: 'wide.webm', mimeType: 'video/webm', buffer: oversizedVideo });
+        await assertResolutionRejected();
+        await input.setInputFiles(fixture);
+        await page.waitForFunction(() => {
+          const v = document.querySelector('[data-creative-screen] video');
+          return v && v.readyState >= 2 && v.videoWidth === 32 && v.videoHeight === 24;
+        });
+        assert.equal(await studio.getByRole('alert').count(), 0);
+        // Simulated intrinsic resize above area budget but below edge budget.
+        await video.evaluate(v => {
+          Object.defineProperties(v, {
+            videoWidth: { configurable: true, value: 3000 },
+            videoHeight: { configurable: true, value: 3000 },
+          });
+          v.dispatchEvent(new Event('resize'));
+        });
+        await assertResolutionRejected();
+        await input.setInputFiles(fixture);
+        await page.waitForFunction(() => {
+          const v = document.querySelector('[data-creative-screen] video');
+          return v && v.readyState >= 2 && v.videoWidth === 32 && v.videoHeight === 24;
+        });
+        assert.equal(await studio.getByRole('alert').count(), 0);
+        await studio.getByRole('button', { name: 'Quitar', exact: true }).click();
+        await video.waitFor({ state: 'detached' });
+
         // Accepted MIME with broken bytes must recover, not leave a broken player.
         await input.setInputFiles({ name: 'broken.webm', mimeType: 'video/webm', buffer: Buffer.from('not a video') });
         await studio.getByRole('alert').waitFor({ state: 'visible' });

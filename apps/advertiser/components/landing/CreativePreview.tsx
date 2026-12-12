@@ -5,6 +5,8 @@ import styles from "./creative-preview.module.css";
 
 const MAX_BYTES = 30 * 1024 * 1024;
 const MAX_IMAGE_PIXELS = 16_000_000;
+const MAX_VIDEO_EDGE = 4096;
+const MAX_VIDEO_PIXELS = 4096 * 2160;
 const MAX_JPEG_HEADER_BYTES = 256 * 1024;
 const TYPES = new Set([
   "image/jpeg",
@@ -134,6 +136,17 @@ function jpegExceedsPixelBudget(header: ArrayBuffer): boolean {
   return false;
 }
 
+// Intrinsic display dimensions from the native video element.
+// This playback budget does not bound initial decoder allocations.
+function videoExceedsPixelBudget(width: number, height: number): boolean {
+  if (width <= 0 || height <= 0) return false;
+  return (
+    width > MAX_VIDEO_EDGE ||
+    height > MAX_VIDEO_EDGE ||
+    height > Math.floor(MAX_VIDEO_PIXELS / width)
+  );
+}
+
 export default function CreativePreview({
   onSimulatorClick,
 }: CreativePreviewProps) {
@@ -254,6 +267,21 @@ export default function CreativePreview({
     setError(message);
   }
 
+  function checkVideoDimensions(current: Preview, video: HTMLVideoElement) {
+    if (
+      activeSelection.current !== current.selection ||
+      activeUrl.current !== current.url
+    )
+      return;
+    if (videoExceedsPixelBudget(video.videoWidth, video.videoHeight)) {
+      video.pause();
+      failPreview(
+        current,
+        "El video supera el límite de resolución (8,85 MP y 4096 px por lado).",
+      );
+    }
+  }
+
   function clear() {
     replaceSelection(null);
     setError("");
@@ -340,6 +368,12 @@ export default function CreativePreview({
                   preload="metadata"
                   aria-label="Reproducir video de prueba"
                   style={{ objectFit: fit }}
+                  onLoadedMetadata={(event) =>
+                    checkVideoDimensions(media, event.currentTarget)
+                  }
+                  onResize={(event) =>
+                    checkVideoDimensions(media, event.currentTarget)
+                  }
                   onError={() =>
                     failPreview(
                       media,
@@ -404,7 +438,8 @@ export default function CreativePreview({
             />
             <small id="creative-preview-help">
               También puedes arrastrar un archivo aquí. JPG, PNG, WebP, MP4 o
-              WebM · Máximo 30 MB · Imágenes hasta 16 megapíxeles.
+              WebM · Máximo 30 MB · Imágenes hasta 16 megapíxeles. Videos hasta
+              8,85 MP (máximo 4096 px por lado).
             </small>
           </div>
           <p role="status" className={styles.selectionStatus}>

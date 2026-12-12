@@ -498,6 +498,64 @@ export class DriversService {
   }
 
   /**
+   * Verify the password-login issuer's identity against the current driver row.
+   * Identity verification alone does not grant commercial or financial access.
+   * Kept independent of middleware and guards until their policy is reviewed.
+   */
+  async verifyLegacyDriverSession(token: string): Promise<{
+    role: "DRIVER";
+    driverId: string;
+    status: string;
+  }> {
+    const secret =
+      this.configService.get<string>("SUPABASE_JWT_SECRET") ||
+      this.configService.get<string>("JWT_SECRET");
+    if (!secret || typeof token !== "string" || !token || token.length > 8192) {
+      throw new UnauthorizedException("Sesión de conductor inválida.");
+    }
+
+    let claims: jwt.JwtPayload;
+    try {
+      const decoded = jwt.verify(token, secret, { algorithms: ["HS256"] });
+      if (typeof decoded === "string") {
+        throw new Error("Invalid session payload");
+      }
+      claims = decoded;
+    } catch {
+      throw new UnauthorizedException("Sesión de conductor inválida.");
+    }
+
+    if (
+      claims.role !== "DRIVER" ||
+      claims.app_metadata?.role !== "DRIVER" ||
+      typeof claims.sub !== "string" ||
+      !claims.sub.trim() ||
+      claims.app_metadata?.entityId !== claims.sub ||
+      typeof claims.phone !== "string" ||
+      !claims.phone.trim() ||
+      typeof claims.exp !== "number" ||
+      !Number.isFinite(claims.exp) ||
+      claims.type !== undefined ||
+      claims.purpose !== undefined ||
+      claims.session_id !== undefined ||
+      claims.aud !== undefined ||
+      claims.iss !== undefined
+    ) {
+      throw new UnauthorizedException("Sesión de conductor inválida.");
+    }
+
+    const driver = await this.prisma.driver.findUnique({
+      where: { id: claims.sub },
+      select: { id: true, phone: true, status: true },
+    });
+    if (!driver || driver.id !== claims.sub || driver.phone !== claims.phone) {
+      throw new UnauthorizedException("Sesión de conductor inválida.");
+    }
+
+    return { role: "DRIVER", driverId: driver.id, status: driver.status };
+  }
+
+  /**
    * Actualizar el estado de suscripción de un chofer
    * Cuando un driver referido alcanza ACTIVE + subscriptionPaid, se materializa
    * el bonus del referidor (driver→driver) si aún no fue abonado.

@@ -216,8 +216,8 @@
 }
 .storyCabinPlate img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .storyCabinAd {
-  position: absolute; left: 44.53665284%; top: 17.21991701%;
-  width: 29.66804979%; height: 27.07468880%; box-sizing: border-box;
+  position: absolute; left: var(--tad-cabin-desktop-x); top: var(--tad-cabin-desktop-y);
+  width: var(--tad-cabin-desktop-w); height: var(--tad-cabin-desktop-h); box-sizing: border-box;
   display: flex; flex-direction: column; justify-content: center; align-items: flex-start;
   gap: .6cqi; padding: 1cqi; background: #ffd400; color: #171717;
   overflow: hidden; text-align: left; border-radius: 2px;
@@ -239,7 +239,7 @@
   .staticCabin { aspect-ratio: 1; }
   .storyCabinPlate { width: min(100%, 100cqh); aspect-ratio: 1; }
   .storyCabin[data-story-cabin-ready="mobile"] { visibility: visible; }
-  .storyCabinAd { left: 20.44444444%; top: 18.44444444%; width: 47.66666667%; height: 29%; }
+  .storyCabinAd { left: var(--tad-cabin-mobile-x); top: var(--tad-cabin-mobile-y); width: var(--tad-cabin-mobile-w); height: var(--tad-cabin-mobile-h); }
   .storyCabinAd strong { font-size: clamp(8px, 2.5cqi, 24px); }
   .storyCabinAd span { font-size: clamp(6px, 1.6cqi, 12px); }
 }

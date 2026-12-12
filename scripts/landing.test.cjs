@@ -642,8 +642,58 @@ function landingComponentHarness({ signupEnabled = false } = {}) {
       assert.ok(node, `Missing rendered control: ${id}`);
       return node.props;
     },
+    cinematicProps() {
+      function findScene(node) {
+        if (Array.isArray(node)) return node.map(findScene).find(Boolean);
+        if (!node || typeof node !== 'object') return undefined;
+        return node.type === 'TaxiScrollStory' ? node.props : findScene(node.props.children);
+      }
+      const props = findScene(tree);
+      assert.ok(props, 'Missing cinematic scene');
+      return props;
+    },
   };
 }
+
+
+test('cinematic props remain stable across budget edits and QR consent is evaluated at click time', () => {
+  const harness = landingComponentHarness();
+  harness.render();
+  const initial = harness.cinematicProps();
+  assert.equal(initial.city, 'sd');
+  assert.equal(initial.brandName, '');
+  for (const [id, target] of [
+    ['campaign-screens', { value: '12' }],
+    ['campaign-months', { value: '4' }],
+    ['campaign-production', { checked: true }],
+    ['campaign-objective', { value: 'local' }],
+  ]) {
+    harness.control(id).onChange({ target });
+    harness.render();
+    const next = harness.cinematicProps();
+    assert.equal(next.city, initial.city, id);
+    assert.equal(next.brandName, initial.brandName, id);
+    assert.equal(next.onQrClick, initial.onQrClick, id);
+  }
+  harness.control('hero-brand-name').onChange({ target: { value: 'Café TAD' } });
+  harness.control('campaign-city').onChange({ target: { value: 'stgo' } });
+  harness.render();
+  const changed = harness.cinematicProps();
+  assert.equal(changed.city, 'stgo');
+  assert.equal(changed.brandName, 'Café TAD');
+  assert.equal(changed.onQrClick, initial.onQrClick);
+  const ctas = () => harness.events.filter(event => event.name === 'cta_clicked');
+  initial.onQrClick();
+  assert.equal(ctas().length, 0);
+  harness.consent.saveCookieConsent({ essential: true, functional: false, analytics: true, advertisement: false });
+  initial.onQrClick();
+  assert.deepEqual(ctas().map(event => event.data), [
+    { role: 'advertiser', destination: 'campaign_qr', placement: 'cinematic_story' },
+  ]);
+  harness.consent.saveCookieConsent(harness.consent.ESSENTIAL_ONLY);
+  changed.onQrClick();
+  assert.equal(ctas().length, 1);
+});
 
 test('landing invalidates stale referral only on an explicitly malformed link', () => {
   for (const [search, clears, ref] of [

@@ -2687,7 +2687,7 @@ async function main() {
 }
 
 module.exports = { localBaseUrl, loadChromium, outsideDirectory, gitSha, guardContext,
-  evidenceCollector, recordErrors, assertNoSideEffects, main };
+  evidenceCollector, recordErrors, assertNoSideEffects, rejectCookies, main };
 if (require.main === module) main().catch(error => {
   process.stderr.write(`FAIL ${error.message}\n`);
   process.exitCode = 1;

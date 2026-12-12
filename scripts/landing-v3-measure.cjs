@@ -15,7 +15,7 @@ const zlib = require('node:zlib');
 const { createHash } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { localBaseUrl, loadChromium, outsideDirectory, gitSha, guardContext,
-  evidenceCollector, recordErrors, assertNoSideEffects } = require('./landing-v3-smoke.cjs');
+  evidenceCollector, recordErrors, assertNoSideEffects, rejectCookies } = require('./landing-v3-smoke.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 function measurementPortal(value = 'advertiser') {
@@ -308,6 +308,83 @@ function installLabObservers() {
   }
 }
 
+// Runs only in the local browser, after the initial navigation sample.
+function installInteractionObserver() {
+  const supported = PerformanceObserver.supportedEntryTypes.includes('event');
+  const entries = [];
+  const collect = records => {
+    for (const entry of records) {
+      if (!['keydown', 'keyup', 'click'].includes(entry.name) || !(entry.interactionId > 0)) continue;
+      entries.push({ id: entry.interactionId, start: entry.startTime, duration: entry.duration });
+      if (entries.length > 128) entries.shift();
+    }
+  };
+  const observer = supported ? new PerformanceObserver(list => collect(list.getEntries())) : null;
+  observer?.observe({ type: 'event', durationThreshold: 16 });
+  window.__landingInteractionLab = {
+    begin() {
+      if (observer) observer.takeRecords();
+      entries.length = 0;
+      return performance.now();
+    },
+    finish(start, end) {
+      if (observer) collect(observer.takeRecords());
+      const durations = new Map();
+      for (const entry of entries) {
+        if (!Number.isFinite(entry.start) || !Number.isFinite(entry.duration) ||
+            entry.start < start || entry.start > end || entry.duration < 0) continue;
+        durations.set(entry.id, Math.max(durations.get(entry.id) ?? 0, entry.duration));
+      }
+      const count = durations.size;
+      return { status: !supported ? 'UNSUPPORTED' : count === 0 ? 'NOT OBSERVED' :
+        count !== 1 ? 'AMBIGUOUS' : 'OBSERVED',
+        durationMs: count === 1 && supported ? [...durations.values()][0] : null,
+        interactionCount: count };
+    },
+  };
+}
+
+async function advertiserInteractionSample(page) {
+  // The initial LCP/CLS snapshot has already been captured. Reject optional
+  // analytics before any synthetic commercial interaction.
+  await rejectCookies(page);
+  await page.evaluate(installInteractionObserver);
+  const frames = () => page.evaluate(() => new Promise(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const actions = [
+    { name: 'brand-key', control: page.locator('#hero-brand-name'), key: 'A',
+      verify: () => page.waitForFunction(() =>
+        document.querySelector('#hero-brand-name').value === 'A' &&
+        document.querySelector('.landing-hero .landing-screen strong').textContent.startsWith('A')) },
+    { name: 'screens-key', control: page.locator('#campaign-screens'), key: 'ArrowRight',
+      verify: () => page.waitForFunction(() =>
+        document.querySelector('#campaign-screens').value === '4' &&
+        Number(document.querySelector('#budget-total').textContent.replace(/\D/g, '')) === 20000) },
+    { name: 'production-key', control: page.locator('#campaign-production'), key: 'Space',
+      verify: () => page.waitForFunction(() =>
+        document.querySelector('#campaign-production').checked &&
+        Number(document.querySelector('#budget-total').textContent.replace(/\D/g, '')) === 22500) },
+    { name: 'qr-scan-key', control: page.locator('#interaccion-qr').getByRole('button', { name: 'Simular escaneo del QR', exact: true }), key: 'Enter',
+      verify: () => page.waitForFunction(() =>
+        document.querySelector('#interaccion-qr [data-qr-scan-state]').getAttribute('data-qr-scan-state') === 'complete') },
+  ];
+  const results = [];
+  for (const action of actions) {
+    await action.control.scrollIntoViewIfNeeded();
+    await action.control.focus();
+    await frames();
+    const start = await page.evaluate(() => window.__landingInteractionLab.begin());
+    await page.keyboard.press(action.key);
+    const end = await page.evaluate(() => performance.now());
+    await action.verify();
+    await frames();
+    const timing = await page.evaluate(({ start, end }) =>
+      window.__landingInteractionLab.finish(start, end), { start, end });
+    results.push({ action: action.name, stateVerified: true, ...timing });
+  }
+  return results;
+}
+
 async function browserSamples(base, bundle) {
   const count = Number(process.env.LANDING_MEASURE_SAMPLES || 3);
   assert.ok(Number.isInteger(count) && count >= 1 && count <= 5, 'Sample count must be 1..5.');
@@ -380,6 +457,9 @@ async function browserSamples(base, bundle) {
       delete sample.userAgent;
       samples.push({ iteration: index + 1, runtimeMatchesBuild, buildIdentity: identity,
         allowedDevelopmentHmrConnections: evidence.devHmr.length, ...sample });
+      if (PORTAL === 'advertiser') {
+        samples.at(-1).interactionDiagnostics = await advertiserInteractionSample(page);
+      }
       await assertNoSideEffects(context, evidence);
       await context.close();
     }
@@ -394,7 +474,8 @@ async function browserSamples(base, bundle) {
     cpuSlowdown: 4, freshContexts: true, reducedMotion: true, samples,
     median: { lcpMs: median('lcpMs'), cls: median('cls'), fcpMs: median('fcpMs') },
     limitations: ['Not Lighthouse; no Lighthouse scores are claimed.', 'Not real Android hardware or field p75.',
-      'No INP claim: initial navigation has no representative user interaction sample.',
+      'No field or lab INP claim: selected synthetic keyboard interactions are diagnostic only.',
+      'Interaction diagnostics run after initial navigation metrics, with optional cookies rejected; Event Timing threshold 16 ms and browser rounding apply. Missing or ambiguous entries are null, not zero.',
       ...(developmentAllowed ? ['Development mode is explicitly permitted. These timings do not certify the production build or production performance budgets.'] : []),
       'Cookie prompt is part of the fresh visitor page.', 'Local transport compression/config may differ from deployment.',
       'Static HTML identity verifies the root response, not the bytes of every served chunk.',
@@ -424,7 +505,7 @@ async function main() {
 }
 
 module.exports = { computeCls, medianFinite, runtimeIdentity, measurementPortal, resolveBuildDirectory,
-  assertPortalLinks, assertBaselinePortal, workingTreeObservation, installLabObservers, compareLabReports };
+  assertPortalLinks, assertBaselinePortal, workingTreeObservation, installLabObservers, compareLabReports, installInteractionObserver };
 
 if (require.main === module) main().catch(error => {
   process.stderr.write(`FAIL ${error.message}\n`);

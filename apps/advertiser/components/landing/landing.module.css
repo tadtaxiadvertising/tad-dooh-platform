@@ -143,11 +143,11 @@
 .landing :global(.landing-campaign-panel) { align-items:start; }
 .landing :global(.landing-campaign-panel > .landing-panel-copy) { min-width: 0; overflow-wrap: anywhere; }
 .landing :global(.landing-production-option) { align-items:center; justify-content:flex-start; padding:14px; border:1px solid #FFD40044; border-radius:12px; background:#FFD4000a; cursor:pointer; min-height:52px; gap:13px; }
-.landing :global(.landing-production-option input[type=checkbox]) { width:22px; height:22px; flex-shrink:0; accent-color:#FFD400; cursor:pointer; }
+.landing :global(.landing-production-option input[type=checkbox]) { width:22px; height:22px; flex-shrink:0; accent-color:var(--yellow); cursor:pointer; }
 .landing :global(.landing-production-option span) { font-weight:600; font-size:14px; line-height:1.5; color:#f1f3e9; }
 .landing :global(.landing-estimate-detail) { padding:14px; background:#FFD4000c; border:1px solid #FFD40022; border-radius:9px; font-size:11px; line-height:1.7; color:#e3e7c4; }
 .landing :global(.landing-warning-details) { margin-top:16px; color:#c6cbbc; font-size:13px; line-height:1.7; }
-.landing :global(.landing-warning-details summary) { cursor:pointer; min-height:44px; display:flex; align-items:center; text-decoration:underline; text-underline-offset:3px; color:#FFD400; }
+.landing :global(.landing-warning-details summary) { cursor:pointer; min-height:44px; display:flex; align-items:center; text-decoration:underline; text-underline-offset:3px; color:var(--yellow); }
 .landing :global(.landing-warning-details ul) { list-style:disc; padding-left:19px; }
 .landing :global(.landing-warning-details li) { margin:7px 0; }
 .landing :global(.landing-preview) { box-shadow:0 24px 70px #0004; }
@@ -160,7 +160,6 @@
  * Visual additions are CSS-only; motion is decorative, reversible and optional. */
 .landing {
   --ink: #08090b;
-  --yellow: #ffd400;
   background: #08090b;
   color: #faf9f5;
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -176,10 +175,10 @@
   border-color: #ffffff27;
 }
 .landing :global(.landing-brand) { color: #faf8ed; font-size: 40px; }
-.landing :global(.landing-brand > span) { color: #ffd400; }
+.landing :global(.landing-brand > span) { color: var(--yellow); }
 .landing :global(.landing-brand small) { color: #b2b1a8; }
 .landing :global(.landing-nav) { color: #dad8d0; font-size: 13px; font-weight: 650; }
-.landing :global(.landing-nav a:hover) { color: #ffd400; }
+.landing :global(.landing-nav a:hover) { color: var(--yellow); }
 .landing :global(.landing-access) {
   background: #ffffff09;
   color: #f9f8f4;
@@ -188,7 +187,7 @@
   min-height: 48px;
   font-weight: 740;
 }
-.landing :global(.landing-access:hover) { border-color: #ffd400; color: #ffd400; }
+.landing :global(.landing-access:hover) { border-color: var(--yellow); color: var(--yellow); }
 .landing :global(.landing-hero) {
   min-height: 670px;
   position: relative;
@@ -206,7 +205,7 @@
 }
 .landing :global(.landing-hero-copy) { position: relative; z-index: 1; min-width: 0; }
 .landing :global(.landing-eyebrow) { color: #e0d5ad; font-size: 10px; font-weight: 800; letter-spacing: .15em; }
-.landing :global(.landing-hero .landing-eyebrow > span) { background: #ffd400; }
+.landing :global(.landing-hero .landing-eyebrow > span) { background: var(--yellow); }
 .landing :global(h1) {
   font-size: clamp(51px, 5.6vw, 84px);
   line-height: 1.04;
@@ -216,16 +215,16 @@
   overflow-wrap: anywhere;
   margin: 25px 0 27px;
 }
-.landing :global(h1 > span) { color: #ffd400; }
+.landing :global(h1 > span) { color: var(--yellow); }
 .landing :global(.landing-lead) { color: #c4c1ba; font-size: 16px; line-height: 1.75; max-width: 500px; }
 .landing :global(.landing-button) { border-radius: 999px; min-height: 52px; font-size: 13px; padding: 15px 23px; max-width: 100%; min-width: 0; overflow-wrap: anywhere; }
-.landing :global(.landing-button-primary) { background: #ffd400; color: #151515; box-shadow: 0 12px 37px #ffd40025; }
+.landing :global(.landing-button-primary) { background: var(--yellow); color: #151515; box-shadow: 0 12px 37px #ffd40025; }
 .landing :global(.landing-button-primary:hover) { background: #ffe56c; }
 .landing :global(.landing-button-light) { background: #f3f1e7; color: #111517; }
 .landing :global(.landing-text-link) { color: #f3f0e7; font-size: 13px; font-weight: 690; }
-.landing :global(.landing-text-link:hover) { color: #ffd400; }
+.landing :global(.landing-text-link:hover) { color: var(--yellow); }
 .landing :global(.landing-hero-proof) { color: #b6b7b4; font-size: 11px; line-height: 1.6; max-width: 500px; }
-.landing :global(.landing-hero-proof svg) { flex-shrink: 0; color: #ffd400; }
+.landing :global(.landing-hero-proof svg) { flex-shrink: 0; color: var(--yellow); }
 .landing :global(.landing-hero-steps) {
   margin: 29px 0 0;
   padding: 18px 0 0;
@@ -236,7 +235,7 @@
   border-top: 1px solid #ffffff2b;
 }
 .landing :global(.landing-hero-steps li) { display: inline-flex; align-items: center; color: #e3e2da; font-size: 11px; font-weight: 700; gap: 8px; }
-.landing :global(.landing-hero-steps li > span) { color: #ffd400; font-weight: 900; font-size: 10px; }
+.landing :global(.landing-hero-steps li > span) { color: var(--yellow); font-weight: 900; font-size: 10px; }
 .landing :global(.landing-scene) {
   min-height: 510px;
   border: 1px solid #ffd4005e;
@@ -261,11 +260,11 @@
 .landing :global(.landing-road) { background: #181b1c; border-color: #ffffff20; }
 .landing :global(.landing-taxi) { background: linear-gradient(155deg, #fff1a5, #ffcf36 48%, #9c6c16); }
 .landing :global(.landing-screen) { border-color: #ffd40082; border-radius: 21px; background: #101316; box-shadow: 0 28px 62px #000b; }
-.landing :global(.landing-screen-content) { background: #ffd400; color: #181818; border-radius: 11px; }
+.landing :global(.landing-screen-content) { background: var(--yellow); color: #181818; border-radius: 11px; }
 .landing :global(.landing-screen-content > strong) { color: #191919; }
 .landing :global(.landing-scene-note) { color: #f3f0e7; }
 .landing :global(.landing-scene-note span), .landing :global(.landing-scene-caption) { color: #c5c4b8; }
-.landing :global(.landing-strip) { background: #ffd400; border: 0; }
+.landing :global(.landing-strip) { background: var(--yellow); border: 0; }
 .landing :global(.landing-strip > div) { padding-block: 22px; }
 .landing :global(.landing-strip span) { color: #242111; font-size: 12px; font-weight: 750; }
 .landing :global(.landing-strip svg) { color: #29250a; }
@@ -293,9 +292,9 @@
   box-shadow: 0 27px 85px #0008;
 }
 .landing :global(.landing-panel-copy h3) { color: #fcfbf7; font-size: clamp(32px, 3.3vw, 48px); font-weight: 780; }
-.landing :global(.landing-panel-copy .landing-eyebrow) { color: #ffd400; }
+.landing :global(.landing-panel-copy .landing-eyebrow) { color: var(--yellow); }
 .landing :global(.landing-panel-copy > p:not(.landing-eyebrow)), .landing :global(.landing-panel-copy li) { color: #d3d0c7; font-size: 13px; }
-.landing :global(.landing-panel-copy li svg), .landing :global(.landing-signup) { color: #ffd400; }
+.landing :global(.landing-panel-copy li svg), .landing :global(.landing-signup) { color: var(--yellow); }
 .landing :global(.landing-preview) {
   container-type: inline-size;
   color: #151616;
@@ -307,7 +306,7 @@
 }
 .landing :global(.landing-card-top > span:first-child) { color: #494c43; }
 .landing :global(.landing-badge) { color: #171717; border-color: #737373; border-radius: 999px; }
-.landing :global(.landing-creative) { background: #ffd400; color: #1b1b17; border-radius: 18px; padding: 25px; }
+.landing :global(.landing-creative) { background: var(--yellow); color: #1b1b17; border-radius: 18px; padding: 25px; }
 .landing :global(.landing-creative strong), .landing :global(.landing-creative > span) { color: #191914; }
 .landing :global(.landing-preview label) { color: #393c35; font-size: 14px; font-weight: 730; }
 .landing :global(.landing-preview label span) { color: #171717; }
@@ -315,7 +314,7 @@
 .landing :global(.landing-preview input[type=range]) { accent-color: #171717; min-height: 44px; }
 .landing :global(.landing-range-labels) { color: #666456; font-size: 12px; }
 .landing :global(.landing-production-option) { background: #f5f5f5; border-color: #737373; border-radius: 14px; min-height: 58px; }
-.landing :global(.landing-production-option:has(input:checked)) { background: #ffd400; border-color: #171717; box-shadow: inset 0 0 0 1px #171717; }
+.landing :global(.landing-production-option:has(input:checked)) { background: var(--yellow); border-color: #171717; box-shadow: inset 0 0 0 1px #171717; }
 .landing :global(.landing-production-option input[type=checkbox]) { accent-color: #171717; }
 .landing :global(.landing-production-option span) { color: #171717; }
 .landing :global(.landing-preview-summary) { color: #525252; border-color: #d6d6d6; font-size: 13px; }
@@ -339,7 +338,7 @@
 .landing :global(.landing-steps) { gap: 17px; }
 .landing :global(.landing-steps article) { border: 1px solid #ffffff2b; background: #15181c; border-radius: 23px; padding: 27px; transition: transform .2s ease, border-color .2s ease; }
 .landing :global(.landing-steps article:hover) { transform: translateY(-4px); border-color: #ffd40088; }
-.landing :global(.landing-steps article > div) { color: #ffd400; margin-bottom: 21px; }
+.landing :global(.landing-steps article > div) { color: var(--yellow); margin-bottom: 21px; }
 .landing :global(.landing-steps h3) { color: #fff; font-size: 20px; font-weight: 760; }
 .landing :global(.landing-steps p) { color: #bcbdbd; font-size: 13px; }
 .landing :global(.landing-faq) { border-color: #ffffff31; gap: 62px; padding-block: 74px 88px; }
@@ -355,7 +354,7 @@
   margin-bottom: 75px;
 }
 .landing :global(.landing-final h2) { font-size: clamp(38px, 4.8vw, 69px); }
-.landing :global(.landing-final .landing-eyebrow) { color: #ffd400; }
+.landing :global(.landing-final .landing-eyebrow) { color: var(--yellow); }
 .landing :global(.landing-final-copy) { color: #d0cec1; font-size: 15px; }
 .landing :global(.landing-footer) { border-color: #ffffff33; }
 .landing :global(.landing-footer > p), .landing :global(.landing-footer > small), .landing :global(.landing-footer nav) { color: #b8b8b2; }
@@ -419,7 +418,7 @@
     border-radius: 10px; color: #f5f4ed;
   }
   .landing :global(.landing-mobile-menu summary::-webkit-details-marker) { display: none; }
-  .landing :global(.landing-mobile-menu summary::after) { content: "+"; margin-left: 6px; color: #ffd400; font-weight: 900; }
+  .landing :global(.landing-mobile-menu summary::after) { content: "+"; margin-left: 6px; color: var(--yellow); font-weight: 900; }
   .landing :global(.landing-mobile-menu[open] summary::after) { content: "−"; }
   .landing :global(.landing-mobile-menu > nav) {
     position: absolute; z-index: 20; top: calc(100% - 1px); right: 0; left: 0;
@@ -430,7 +429,7 @@
     display: flex; align-items: center; min-height: 49px; padding: 12px 14px;
     font-size: 13px; font-weight: 650; color: #f6f3ea; border-radius: 10px;
   }
-  .landing :global(.landing-mobile-menu > nav a:hover) { color: #ffd400; background: #ffffff0b; }
+  .landing :global(.landing-mobile-menu > nav a:hover) { color: var(--yellow); background: #ffffff0b; }
 }
 @media (max-width: 380px) {
   .landing :global(.landing-mobile-menu summary) { font-size: 11px; padding-inline: 5px; }
@@ -470,10 +469,10 @@
   cursor: pointer;
   transition: background-color 180ms ease, border-color 180ms ease;
 }
-.landing :global(.landing-hero-cities button:hover) { border-color: #ffd400; }
+.landing :global(.landing-hero-cities button:hover) { border-color: var(--yellow); }
 .landing :global(.landing-hero-cities button[aria-pressed="true"]) {
-  border-color: #ffd400;
-  background: #ffd400;
+  border-color: var(--yellow);
+  background: var(--yellow);
   color: #171715;
 }
 .landing :global(.landing-hero-cities button:focus-visible) {
@@ -529,7 +528,7 @@
   cursor: pointer;
 }
 .landing :global(.landing-stage-objective select:focus-visible) {
-  outline: 3px solid #ffd400;
+  outline: 3px solid var(--yellow);
   outline-offset: 3px;
 }
 .landing :global(.landing-screen-content > strong) {
@@ -595,7 +594,7 @@
 .landing :global(.landing-stage-controls input::placeholder) { color: #bcbab0; opacity: 1; }
 .landing :global(.landing-stage-controls input:focus-visible),
 .landing :global(.landing-stage-controls select:focus-visible) {
-  outline: 3px solid #ffd400;
+  outline: 3px solid var(--yellow);
   outline-offset: 2px;
 }
 .landing :global(.landing-stage-privacy) {
@@ -623,7 +622,6 @@
    no global theme changes to onboarding, auth or private advertiser pages. */
 .landing {
   --ink: #151515;
-  --yellow: #ffd400;
   background: #ffffff;
   color: #171717;
 }

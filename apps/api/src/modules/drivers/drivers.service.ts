@@ -436,10 +436,8 @@ export class DriversService {
     let user;
     try {
       user = await this.prisma.driver.findUnique({ where: { phone } });
-    } catch (err) {
-      this.logger.error(
-        `[DRIVER_LOGIN] DB lookup failed for phone ${phone}: ${err instanceof Error ? err.message : String(err)}`,
-      );
+    } catch {
+      this.logger.error("[DRIVER_LOGIN] DB lookup failed");
       throw new UnauthorizedException("No se pudo validar las credenciales");
     }
     if (!user) {

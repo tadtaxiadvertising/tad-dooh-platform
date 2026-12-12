@@ -20,9 +20,9 @@ function loadTs(relativePath, options = {}) {
     throw new Error(`Unexpected import in isolated driver test: ${name}`);
   };
   const execute = new Function('exports', 'require', 'module', 'process', 'window',
-    'document', 'navigator', 'URL', 'atob', source);
+    'document', 'navigator', 'URL', 'atob', 'console', source);
   execute(mod.exports, requireStub, mod, { env: options.env || {} },
-    undefined, undefined, {}, URL, atob);
+    undefined, undefined, {}, URL, atob, options.console || console);
   return mod.exports;
 }
 
@@ -437,4 +437,75 @@ test('legacy driver onboarding remains protected from guest access', async () =>
     kind: 'redirect', destination: 'http://127.0.0.1:3004/driver/login',
   });
   assert.equal(harness.calls(), 0);
+});
+
+
+test('driver login failure diagnostics exclude request credentials and preserve user messages', async () => {
+  const getErrorResponse = loadTs('apps/driver/lib/error-response.ts').getErrorResponse;
+  const cases = [
+    [401, 401, 'Teléfono o contraseña incorrectos.'],
+    [403, 403, 'Teléfono o contraseña incorrectos.'],
+    [402, 402, 'Suscripción Pendiente. Contacta a soporte.'],
+    [503, 503, 'Error de conexión con el servidor. Intenta de nuevo.'],
+    [undefined, null, 'Error de conexión con el servidor. Intenta de nuevo.'],
+    ['fixture-sensitive-status', null, 'Error de conexión con el servidor. Intenta de nuevo.'],
+    [401.5, null, 'Error de conexión con el servidor. Intenta de nuevo.'],
+    [999, null, 'Error de conexión con el servidor. Intenta de nuevo.'],
+  ];
+  for (const [status, expectedStatus, message] of cases) {
+    const hooks = [];
+    let cursor = 0;
+    let posts = 0;
+    const logs = [];
+    const credentials = { phone: 'fixture-phone', password: 'fixture-password' };
+    const failure = {
+      config: { data: JSON.stringify(credentials), headers: { Authorization: 'fixture-token' } },
+      message: 'fixture-sensitive-message',
+      ...(status === undefined ? {} : { response: { status, data: { detail: 'fixture-sensitive-response' } } }),
+    };
+    const react = {
+      useState(initial) {
+        const index = cursor++;
+        if (!(index in hooks)) hooks[index] = initial;
+        return [hooks[index], value => { hooks[index] = value; }];
+      },
+      useEffect() {},
+    };
+    const jsx = (type, props) => ({ type, props: props || {} });
+    const Login = loadTs('apps/driver/pages/driver/login.tsx', {
+      console: { error: (...args) => logs.push(args) },
+      imports: {
+        '@tad/ui/components/TADLogo': { TADLogo: 'TADLogo' },
+        '@/lib/error-response': { getErrorResponse },
+        '@tad/services/session-cookies': { writeAccessTokenCookie() { throw new Error('Unexpected session'); } },
+        react,
+        'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: Symbol('Fragment') },
+        'next/router': { useRouter: () => ({ replace() { throw new Error('Unexpected navigation'); } }) },
+        'next/head': { default: 'Head' },
+        'next/link': { default: 'Link' },
+        axios: { async post(url, body, options) {
+          posts++;
+          assert.equal(url, '/api/proxy/drivers/login');
+          assert.deepEqual(body, credentials);
+          assert.deepEqual(options, { withCredentials: true });
+          throw failure;
+        } },
+        'lucide-react': Object.fromEntries(['Eye', 'EyeOff', 'AlertCircle', 'X', 'LogIn'].map(name => [name, name])),
+        '@tad/ui': { ErrorBoundary: 'ErrorBoundary', GoogleSignInButton: 'GoogleSignInButton' },
+        '@tad/services': { PORTAL_CONFIGS: { DRIVER: {} } },
+      },
+    }).default;
+    const render = () => { cursor = 0; return nodes(Login()); };
+    let tree = render();
+    tree.find(node => node.props?.id === 'login-phone').props.onChange({ target: { value: credentials.phone } });
+    tree.find(node => node.props?.id === 'login-password').props.onChange({ target: { value: credentials.password } });
+    tree = render();
+    await tree.find(node => node.type === 'form').props.onSubmit({ preventDefault() {} });
+    tree = render();
+    assert.equal(posts, 1);
+    assert.deepEqual(logs, [['Driver login failed', { status: expectedStatus }]]);
+    assert.doesNotMatch(JSON.stringify(logs), /fixture-/);
+    assert.ok(tree.some(node => node.type === 'p' && node.props.children === message));
+    assert.equal(tree.find(node => node.type === 'button' && node.props.type === 'submit').props.disabled, false);
+  }
 });

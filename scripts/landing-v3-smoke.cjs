@@ -1370,6 +1370,48 @@ async function main() {
       await complete.press('Enter');
       await assertCreativePalette(complete, fill);
       assert.equal(await preview.evaluate(image => getComputedStyle(image).objectFit), 'contain');
+      const originalViewport = page.viewportSize();
+      const cabin = studio.locator('[data-creative-cabin]');
+      try {
+        for (const width of [320, 390, 1440]) {
+          await page.setViewportSize({ width, height: 844 });
+          await cabin.scrollIntoViewIfNeeded();
+          const rendition = width <= 960 ? 'mobile' : 'desktop';
+          await page.waitForFunction(expected => {
+            const plate = document.querySelector('[data-creative-cabin]');
+            const photo = plate?.querySelector('picture img');
+            return plate?.dataset.creativeRendition === expected &&
+              photo?.complete && photo.naturalWidth > 0 &&
+              getComputedStyle(photo).visibility === 'visible';
+          }, rendition);
+          const geometry = await cabin.evaluate(plate => {
+            const screen = plate.querySelector('[data-creative-screen]');
+            const photo = plate.querySelector('picture img');
+            const image = screen.querySelector('img');
+            const p = plate.getBoundingClientRect(), a = screen.getBoundingClientRect();
+            const m = image.getBoundingClientRect();
+            return { source: photo.currentSrc, ratio: p.width / p.height,
+              aligned: [(a.left-p.left)/p.width, (a.top-p.top)/p.height, a.width/p.width, a.height/p.height],
+              mediaFits: Math.abs(m.width-a.width) < 1 && Math.abs(m.height-a.height) < 1,
+              local: image.src.startsWith('blob:'), previews: plate.querySelectorAll('[data-creative-screen] img').length };
+          });
+          const expected = rendition === 'mobile' ? [.2044444444,.1844444444,.4766666667,.29]
+            : [.4453665284,.1721991701,.2966804979,.270746888];
+          assert.ok(geometry.source.endsWith('/tad-cabin-' + rendition + '-v3.webp'));
+          assert.ok(Math.abs(geometry.ratio - (rendition === 'mobile' ? 1 : 1.5)) < .01);
+          for (let index = 0; index < 4; index++) {
+            assert.ok(Math.abs(geometry.aligned[index] - expected[index]) < .005,
+              'Creative photo overlay alignment at ' + width + ': ' + JSON.stringify(geometry));
+          }
+          assert.ok(geometry.mediaFits && geometry.local && geometry.previews === 1);
+          await assertNoHorizontalOverflow(page, 'Photographic creative ' + width);
+          if (screenshots) await cabin.screenshot({
+            path: path.join(screenshots, 'advertiser-creative-photo-' + width + '.png'),
+          });
+        }
+      } finally {
+        await page.setViewportSize(originalViewport);
+      }
       const remove = studio.getByRole('button', { name: 'Quitar', exact: true });
       assert.ok((await remove.boundingBox()).height >= 44, 'Remove control touch target');
       await remove.focus();
@@ -2288,6 +2330,11 @@ async function main() {
           if (screenshots && width <= 430) await staticPage.screenshot({ path: path.join(screenshots, `landing-v5-${width}-advertiser-first-viewport-no-js.png`) });
           assert.equal(await staticPage.locator('[data-photo-ready]').count(), 0);
           assert.equal(await staticPage.locator('[data-cabin-photo]').evaluate(img => getComputedStyle(img).visibility), 'hidden');
+          const creativeCabin = staticPage.locator('[data-creative-cabin]');
+          assert.equal(await creativeCabin.getAttribute('data-creative-rendition'), null);
+          assert.equal(await creativeCabin.locator('picture img').evaluate(img => getComputedStyle(img).visibility), 'hidden');
+          assert.ok((await creativeCabin.locator('[data-creative-screen]').boundingBox()).height > 0,
+            'No-JS creative studio must retain its illustrated screen');
           const chapters = staticPage.locator('#motion-story article');
           const exterior = chapters.locator('[data-static-art="0"] picture');
           assert.equal(await exterior.getAttribute('data-exterior-ready'), null);

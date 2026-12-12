@@ -350,6 +350,7 @@ export default function DriverLandingPage() {
                 <a
                   className={styles.textLink}
                   href={signupEnabled ? "/register" : "#condiciones"}
+                  aria-describedby="driver-hero-participation-note"
                   onClick={() =>
                     trackParticipationClick(
                       signupEnabled ? "driver_signup" : "driver_conditions",
@@ -365,10 +366,14 @@ export default function DriverLandingPage() {
                   )}
                 </a>
               </div>
-              <p className={styles.heroNote}>
-                <ShieldCheck size={15} aria-hidden="true" /> Incorporación e
-                instalación sujetas a revisión, disponibilidad y condiciones del
-                programa.
+              <p
+                id="driver-hero-participation-note"
+                className={styles.heroNote}
+              >
+                <ShieldCheck size={15} aria-hidden="true" />
+                {signupEnabled
+                  ? "Incorporación e instalación sujetas a revisión, disponibilidad y condiciones del programa."
+                  : "Registro público no disponible. Incorporación e instalación sujetas a revisión, disponibilidad y condiciones."}
               </p>
             </div>
             <DriverHeroVisual />

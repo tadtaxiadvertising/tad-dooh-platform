@@ -1529,6 +1529,94 @@ async function main() {
       await assertNoHorizontalOverflow(page, 'Advertiser after creative removal');
     });
 
+
+    await check('Creative Studio preserves playable local video and restores calibrated photo after removal', async () => {
+      const studio = page.locator('section[aria-labelledby="creative-preview-title"]');
+      const input = studio.locator('#creative-preview-file');
+      const cabin = studio.locator('[data-creative-cabin]');
+      const video = cabin.locator('video');
+      const photo = cabin.locator('picture img');
+      const screen = cabin.locator('[data-creative-screen]');
+      const contain = studio.getByRole('button', { name: 'Mostrar completa', exact: true });
+      const cover = studio.getByRole('button', { name: 'Llenar pantalla', exact: true });
+      const original = page.viewportSize();
+      // Synthetic 1-second 32x24 yellow VP8 WebM, generated offline with FFmpeg.
+      const fixture = { name: 'fixture.webm', mimeType: 'video/webm',
+        buffer: Buffer.from('GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAJdEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEjTbuMU6uEHFO7a1OsggJH7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjEuNy4xMDNXQYxMYXZmNjEuNy4xMDNEiYhAj0AAAAAAABZUrmvIrgEAAAAAAAA/14EBc8WIATsv2VbKHr6cgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QL68IA4JCwgSC6gRiagQJVsIRVuYEBElTDZ/tzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYxLjcuMTAzc3PWY8CLY8WIATsv2VbKHr5nyKFFo4dFTkNPREVSRIeUTGF2YzYxLjE5LjEwMSBsaWJ2cHhnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAxLjAwMDAwMDAwMAAfQ7Z1QJ7ngQCjvYEAAIDQAgCdASogABgAAEcIhYWIhYSIAgICdaoD+AIIIQg9AP7/E0t//F8X8XxfxfF/8Xxf/PTNeYP8LACjlYEAyACxAQABEBAAGAAYWC/0AAhwAKOVgQGQALEBAAEQEAAYABhYL/QACHAAo5WBAlgAsQEAARAQABgAGFgv9AAIcACjlYEDIACxAQABEBAAGAAYWC/0AAhwABxTu2uRu4+zgQC3iveBAfGCAaPwgQM=', 'base64') };
+      try {
+        await page.setViewportSize({ width: 961, height: 844 });
+        await input.scrollIntoViewIfNeeded();
+        await input.setInputFiles(fixture);
+        await page.waitForFunction(() => {
+          const v = document.querySelector('[data-creative-screen] video');
+          return v && v.readyState >= 2 && v.videoWidth === 32 && v.videoHeight === 24;
+        });
+        const source = await video.evaluate(v => v.currentSrc);
+        assert.ok(source.startsWith('blob:'), 'Video must remain local');
+        await video.evaluate(async v => { v.muted = true; await v.play(); });
+        await page.waitForFunction(() => {
+          const v = document.querySelector('[data-creative-screen] video');
+          return v && v.currentTime > 0;
+        });
+        await video.evaluate(v => v.pause());
+        await cover.click();
+        for (const width of [961, 960, 390, 961]) {
+          await page.setViewportSize({ width, height: 844 });
+          await cabin.scrollIntoViewIfNeeded();
+          assert.equal(await cabin.getAttribute('data-creative-media'), 'video');
+          assert.equal(await video.count(), 1);
+          assert.equal(await photo.evaluate(img => getComputedStyle(img).visibility), 'hidden');
+          const state = await video.evaluate(v => ({ src: v.currentSrc, controls: v.controls,
+            playsInline: v.playsInline, time: v.currentTime, fit: getComputedStyle(v).objectFit,
+            width: v.getBoundingClientRect().width, height: v.getBoundingClientRect().height }));
+          assert.equal(state.src, source);
+          assert.ok(state.controls && state.playsInline && state.time > 0);
+          assert.equal(state.fit, 'cover');
+          assert.ok(state.width > 0 && state.height > 0);
+          assert.equal(await screen.evaluate(el => getComputedStyle(el).position), 'relative');
+          await assertNoHorizontalOverflow(page, 'Creative video ' + width);
+        }
+        await studio.getByRole('button', { name: 'Quitar', exact: true }).click();
+        await video.waitFor({ state: 'detached' });
+        assert.equal(await input.evaluate(el => el === document.activeElement), true);
+        for (const width of [961, 960, 961]) {
+          await page.setViewportSize({ width, height: 844 });
+          await cabin.scrollIntoViewIfNeeded();
+          const rendition = width <= 960 ? 'mobile' : 'desktop';
+          await page.waitForFunction(expected => {
+            const plate = document.querySelector('[data-creative-cabin]');
+            const img = plate.querySelector('picture img');
+            return plate.dataset.creativeRendition === expected && img.complete &&
+              img.naturalWidth > 0 && getComputedStyle(img).visibility === 'visible';
+          }, rendition);
+          assert.equal(await cabin.getAttribute('data-creative-media'), 'empty');
+          assert.equal(await contain.isDisabled(), true);
+          assert.equal(await cover.isDisabled(), true);
+          const geometry = await cabin.evaluate(plate => {
+            const p = plate.getBoundingClientRect();
+            const a = plate.querySelector('[data-creative-screen]').getBoundingClientRect();
+            return [(a.left-p.left)/p.width, (a.top-p.top)/p.height, a.width/p.width, a.height/p.height];
+          });
+          const expected = rendition === 'mobile' ? [.2044444444,.1844444444,.4766666667,.29]
+            : [.4453665284,.1721991701,.2966804979,.270746888];
+          for (let i = 0; i < 4; i++) assert.ok(Math.abs(geometry[i]-expected[i]) < .005,
+            'Restored photo geometry at ' + width + ': ' + JSON.stringify(geometry));
+        }
+        // Accepted MIME with broken bytes must recover, not leave a broken player.
+        await input.setInputFiles({ name: 'broken.webm', mimeType: 'video/webm', buffer: Buffer.from('not a video') });
+        await studio.getByRole('alert').waitFor({ state: 'visible' });
+        assert.match(await studio.getByRole('alert').innerText(), /no pudo reproducir este video/);
+        await video.waitFor({ state: 'detached' });
+        assert.equal(await cabin.getAttribute('data-creative-media'), 'empty');
+        assert.equal(await contain.isDisabled(), true);
+        assert.equal(await cover.isDisabled(), true);
+      } finally {
+        if (await studio.getByRole('button', { name: 'Quitar', exact: true }).count())
+          await studio.getByRole('button', { name: 'Quitar', exact: true }).click();
+        await page.setViewportSize(original);
+      }
+    });
+
     await check('Advertiser campaign calculator shares screen/month pricing and optional production', async () => {
       const screens = panel.getByLabel('Pantallas del ejemplo');
       const months = panel.getByLabel('Duración');

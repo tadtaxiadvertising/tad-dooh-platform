@@ -5,6 +5,7 @@ import styles from "./creative-preview.module.css";
 
 const MAX_BYTES = 30 * 1024 * 1024;
 const MAX_IMAGE_PIXELS = 16_000_000;
+const MAX_JPEG_HEADER_BYTES = 256 * 1024;
 const TYPES = new Set([
   "image/jpeg",
   "image/png",
@@ -95,6 +96,44 @@ function webpExceedsPixelBudget(header: ArrayBuffer): boolean {
   return width > 0 && height > Math.floor(MAX_IMAGE_PIXELS / width);
 }
 
+// ITU-T T.81: walk marker segments until a Start of Frame (SOF).
+// A truncated prefix or unknown layout is not proof of invalid content.
+function jpegExceedsPixelBudget(header: ArrayBuffer): boolean {
+  const view = new DataView(header);
+  if (view.byteLength < 2 || view.getUint16(0) !== 0xffd8) return false;
+  let offset = 2;
+  while (offset < view.byteLength) {
+    if (view.getUint8(offset++) !== 0xff) return false;
+    // Marker fill bytes are legal before the marker code.
+    while (offset < view.byteLength && view.getUint8(offset) === 0xff) offset++;
+    if (offset >= view.byteLength) return false;
+    const marker = view.getUint8(offset++);
+    if (marker === 0xda || marker === 0xd9 || marker === 0x00) return false;
+    if (marker === 0x01) continue;
+    if (marker < 0xc0 || (marker >= 0xd0 && marker <= 0xd8)) return false;
+    if (offset + 2 > view.byteLength) return false;
+    const length = view.getUint16(offset);
+    if (length < 2 || offset + length > view.byteLength) return false;
+    // SOF0/1/2 and other SOF markers; exclude DHT, JPG and DAC.
+    if (
+      marker >= 0xc0 &&
+      marker <= 0xcf &&
+      marker !== 0xc4 &&
+      marker !== 0xc8 &&
+      marker !== 0xcc
+    ) {
+      if (length < 8) return false;
+      const components = view.getUint8(offset + 7);
+      if (!components || length !== 8 + 3 * components) return false;
+      const height = view.getUint16(offset + 3);
+      const width = view.getUint16(offset + 5);
+      return width > 0 && height > Math.floor(MAX_IMAGE_PIXELS / width);
+    }
+    offset += length;
+  }
+  return false;
+}
+
 export default function CreativePreview({
   onSimulatorClick,
 }: CreativePreviewProps) {
@@ -130,11 +169,22 @@ export default function CreativePreview({
         // Inspect all accepted files by signature, not their declared MIME.
         const header = await file.slice(0, 30).arrayBuffer();
         if (cancelled || activeSelection.current !== selection) return;
-        const oversizedFormat = pngExceedsPixelBudget(header)
+        let oversizedFormat = pngExceedsPixelBudget(header)
           ? "PNG"
           : webpExceedsPixelBudget(header)
             ? "WebP"
             : null;
+        if (
+          !oversizedFormat &&
+          header.byteLength >= 2 &&
+          new DataView(header).getUint16(0) === 0xffd8
+        ) {
+          const jpegHeader = await file
+            .slice(0, MAX_JPEG_HEADER_BYTES)
+            .arrayBuffer();
+          if (cancelled || activeSelection.current !== selection) return;
+          if (jpegExceedsPixelBudget(jpegHeader)) oversizedFormat = "JPEG";
+        }
         if (oversizedFormat) {
           activeSelection.current = null;
           setSelection(null);
@@ -354,7 +404,7 @@ export default function CreativePreview({
             />
             <small id="creative-preview-help">
               También puedes arrastrar un archivo aquí. JPG, PNG, WebP, MP4 o
-              WebM · Máximo 30 MB · PNG y WebP hasta 16 megapíxeles.
+              WebM · Máximo 30 MB · Imágenes hasta 16 megapíxeles.
             </small>
           </div>
           <p role="status" className={styles.selectionStatus}>

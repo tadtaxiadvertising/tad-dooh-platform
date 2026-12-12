@@ -1782,6 +1782,42 @@ async function main() {
           await page.waitForFunction(() => window.__creativeUrlFixture.counts().live === 0);
           assert.deepEqual(await counts(), { allocated: expectedAllocated, live: 0, duplicateRevocations: 0 });
         }
+        // Real 2x3 baseline and progressive/EXIF JPEGs generated with Pillow.
+        const jpegFixtures = [
+          ['baseline', 89, '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAADAAIBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAAAP/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AP//Z'],
+          ['progressive-exif', 125, '/9j/4AAQSkZJRgABAQAAAQABAAD/4QAiRXhpZgAATU0AKgAAAAgAAQESAAMAAAABAAEAAAAAAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wgALCAADAAIBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQAAAAF//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABBQJ//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQAGPwJ//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPyF//9oACAEBAAAAEH//xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAEBAAE/EH//2Q=='],
+        ];
+        for (const [kind, frameOffset, base64] of jpegFixtures) {
+          const original = Buffer.from(base64, 'base64');
+          assert.equal(original[frameOffset], 0xff);
+          assert.equal(original[frameOffset + 1], kind === 'baseline' ? 0xc0 : 0xc2);
+          // Skip a substantial APP segment, not its embedded marker-like bytes.
+          const app = Buffer.alloc(50_004);
+          app.writeUInt16BE(0xffef, 0);
+          app.writeUInt16BE(50_002, 2);
+          app.writeUInt16BE(0xffc0, 12);
+          const bytes = Buffer.concat([original.subarray(0, 2), app, original.subarray(2)]);
+          const oversized = Buffer.from(bytes);
+          oversized.writeUInt16BE(4000, frameOffset + app.length + 5);
+          oversized.writeUInt16BE(4001, frameOffset + app.length + 7);
+          await input.setInputFiles({ name: 'oversized-' + kind + '.png', mimeType: 'image/png', buffer: oversized });
+          await studio.getByRole('alert').waitFor({ state: 'visible' });
+          assert.match(await studio.getByRole('alert').innerText(), /JPEG supera el límite de 16 megapíxeles/);
+          await preview.waitFor({ state: 'detached' });
+          assert.deepEqual(await counts(), { allocated: expectedAllocated, live: 0, duplicateRevocations: 0 });
+          await input.setInputFiles({ name: kind + '.jpg', mimeType: 'image/jpeg', buffer: bytes });
+          await page.waitForFunction(() => {
+            const image = document.querySelector('img[alt="Vista previa de la creatividad seleccionada"]');
+            return image && image.complete && image.naturalWidth === 2 && image.naturalHeight === 3;
+          });
+          expectedAllocated++;
+          assert.equal(await studio.getByRole('alert').count(), 0);
+          assert.deepEqual(await counts(), { allocated: expectedAllocated, live: 1, duplicateRevocations: 0 });
+          await studio.getByRole('button', { name: 'Quitar', exact: true }).click();
+          await preview.waitFor({ state: 'detached' });
+          await page.waitForFunction(() => window.__creativeUrlFixture.counts().live === 0);
+          assert.deepEqual(await counts(), { allocated: expectedAllocated, live: 0, duplicateRevocations: 0 });
+        }
       } finally {
         if (await studio.getByRole('button', { name: 'Quitar', exact: true }).count())
           await studio.getByRole('button', { name: 'Quitar', exact: true }).click();

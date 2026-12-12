@@ -104,9 +104,8 @@ describe("Driver access contract across session issuers", () => {
     "preserves role and tenant boundaries for $handler.name",
     ({ controller, handler, roles, tenant }) => {
       const targets = [handler, controller];
-      expect(
-        reflector.getAllAndOverride(IS_PUBLIC_KEY, targets),
-      ).not.toBe(true);
+      const isPublic = reflector.getAllAndOverride(IS_PUBLIC_KEY, targets);
+      expect(isPublic).not.toBe(true);
       expect(reflector.getAllAndOverride(ROLES_KEY, targets)).toEqual(roles);
       const guards = Reflect.getMetadata(GUARDS_METADATA, handler) || [];
       expect(guards.includes(TenantGuard)).toBe(tenant);

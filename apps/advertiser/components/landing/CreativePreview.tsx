@@ -251,14 +251,16 @@ export default function CreativePreview({
           >
             <button
               type="button"
-              aria-pressed={fit === "contain"}
+              disabled={!media}
+              aria-pressed={media !== null && fit === "contain"}
               onClick={() => setFit("contain")}
             >
               Mostrar completa
             </button>
             <button
               type="button"
-              aria-pressed={fit === "cover"}
+              disabled={!media}
+              aria-pressed={media !== null && fit === "cover"}
               onClick={() => setFit("cover")}
             >
               Llenar pantalla

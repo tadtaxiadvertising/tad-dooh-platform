@@ -12,9 +12,11 @@ const storyCss = read("apps/advertiser/components/landing/taxi-scroll-story.modu
 const css = read("apps/advertiser/components/landing/landing.module.css");
 
 test("advertiser motion narrative is connected to its public landing without replacing campaign logic", () => {
-  assert.match(landing, /<TaxiScrollStory\s+city=\{city\}\s+brandName=\{brandName\}\s+onQrClick=\{\(\) => cta\("campaign_qr", "cinematic_story"\)\}\s*\/>/);
+  assert.match(landing, /<TaxiScrollStory\s+city=\{city\}\s+brandName=\{brandName\}\s+onQrClick=\{trackCinematicQrClick\}\s*\/>/);
   assert.match(landing, /<CreativePreview\s+onSimulatorClick=\{\(\) => cta\("advertiser_lab", "creative_studio"\)\}\s*\/>/);
   assert.match(landing, /<CampaignJourney/);
+  assert.match(landing, /function trackCinematicQrClick\(\)\s*\{\s*cta\("campaign_qr", "cinematic_story"\);\s*\}/);
+  assert.match(story, /export default memo\(TaxiScrollStory\);/);
   assert.match(landing, /href="#motion-story"/);
   assert.match(story, /id="motion-story"/);
   assert.equal((story.match(/href="#interaccion-qr"/g) || []).length, 2);

@@ -157,6 +157,57 @@ function compareBaseline(current) {
     limitation: 'A difference between local build snapshots. Matching runtime, config and source scope must be reviewed.' };
 }
 
+// Compare observed lab distributions, not causal effects or field metrics.
+function compareLabReports(current, baseline) {
+  const unavailable = reason => ({ status: 'NOT COMPARABLE', reason });
+  if (!current?.portal || current.portal !== baseline?.portal) return unavailable('Portal mismatch.');
+  const a = current.performance;
+  const b = baseline.performance;
+  if (![a, b].every(p => p?.status === 'LOCAL LAB SAMPLES' &&
+      p.allSamplesMatchMeasuredBuild === true && p.developmentHmrAllowed === false &&
+      p.freshContexts === true && typeof p.reducedMotion === 'boolean' &&
+      typeof p.browser === 'string' && p.browser.length > 0 &&
+      Number.isFinite(p.cpuSlowdown) && p.cpuSlowdown > 0))
+    return unavailable('Production-equivalent fresh lab samples required.');
+  const conditions = p => [p.browser, p.cpuSlowdown, p.reducedMotion,
+    p.network?.latencyMs, p.network?.downloadBytesPerSecond, p.network?.uploadBytesPerSecond];
+  if (![a, b].every(p => [p.network?.latencyMs, p.network?.downloadBytesPerSecond,
+      p.network?.uploadBytesPerSecond].every(Number.isFinite)) ||
+      JSON.stringify(conditions(a)) !== JSON.stringify(conditions(b)))
+    return unavailable('Browser or throttling conditions differ.');
+  const environment = report => [report.environment?.node, report.environment?.platform, report.environment?.architecture];
+  if (![current, baseline].every(report => environment(report).every(v => typeof v === 'string' && v.length > 0)) ||
+      JSON.stringify(environment(current)) !== JSON.stringify(environment(baseline)))
+    return unavailable('Runner environment differs or is missing.');
+  if (!Array.isArray(a.samples) || !Array.isArray(b.samples) ||
+      a.samples.length < 3 || a.samples.length !== b.samples.length)
+    return unavailable('At least three samples with equal counts required.');
+  const shape = sample => [sample.viewport?.width, sample.viewport?.height, sample.hardwareConcurrency];
+  const samples = [...a.samples, ...b.samples];
+  if (!samples.every(s => s.runtimeMatchesBuild === true && s.allowedDevelopmentHmrConnections === 0 &&
+      shape(s).every(v => Number.isFinite(v) && v > 0) &&
+      JSON.stringify(shape(s)) === JSON.stringify(shape(samples[0]))))
+    return unavailable('Viewport, hardware concurrency or runtime identity differs.');
+  const summarize = (list, key) => {
+    const values = list.map(sample => sample[key]);
+    if (!values.every(v => Number.isFinite(v) && v >= 0 && (key === 'cls' || v > 0))) return null;
+    return { median: medianFinite(values), min: Math.min(...values), max: Math.max(...values) };
+  };
+  const metrics = {};
+  for (const key of ['lcpMs', 'fcpMs', 'cls']) {
+    const previous = summarize(b.samples, key);
+    const observed = summarize(a.samples, key);
+    if (!previous || !observed) { metrics[key] = null; continue; }
+    metrics[key] = { baseline: previous, current: observed,
+      medianDelta: observed.median - previous.median,
+      rangesOverlap: observed.min <= previous.max && previous.min <= observed.max };
+  }
+  if (!metrics.lcpMs) return unavailable('Complete LCP samples required.');
+  return { status: 'OBSERVED LAB DELTA', baselineSha: baseline.sha ?? null,
+    currentSha: current.sha ?? null, samplesPerVersion: a.samples.length, metrics,
+    limitation: 'Separate lab runs are not a paired A/B experiment; no causal or statistical significance claim.' };
+}
+
 // CLS session windows start at the first eligible shift, not navigation start.
 function computeCls(shifts) {
   let maximum = 0;
@@ -360,6 +411,9 @@ async function main() {
     environment: { node: process.version, platform: process.platform, architecture: process.arch },
     baseUrl: base?.href || null, bundle, comparison: compareBaseline(bundle),
     performance: bundleOnly ? { status: 'NOT RUN', reason: 'Bundle-only snapshot requested.' } : await browserSamples(base, bundle) };
+  report.performanceComparison = process.env.LANDING_BASELINE_REPORT
+    ? compareLabReports(report, readJson(process.env.LANDING_BASELINE_REPORT))
+    : { status: 'NOT MEASURED', reason: 'No prior report supplied.' };
   if (process.env.LANDING_MEASURE_REPORT) {
     const filename = process.env.LANDING_MEASURE_REPORT;
     assert.ok(path.isAbsolute(filename), 'LANDING_MEASURE_REPORT must be absolute.');
@@ -370,7 +424,7 @@ async function main() {
 }
 
 module.exports = { computeCls, medianFinite, runtimeIdentity, measurementPortal, resolveBuildDirectory,
-  assertPortalLinks, assertBaselinePortal, workingTreeObservation, installLabObservers };
+  assertPortalLinks, assertBaselinePortal, workingTreeObservation, installLabObservers, compareLabReports };
 
 if (require.main === module) main().catch(error => {
   process.stderr.write(`FAIL ${error.message}\n`);

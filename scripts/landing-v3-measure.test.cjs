@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { computeCls, medianFinite, runtimeIdentity, measurementPortal, resolveBuildDirectory,
-  assertPortalLinks, assertBaselinePortal, workingTreeObservation, installLabObservers } = require('./landing-v3-measure.cjs');
+  assertPortalLinks, assertBaselinePortal, workingTreeObservation, installLabObservers, compareLabReports } = require('./landing-v3-measure.cjs');
 const vm = require('node:vm');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -188,4 +188,48 @@ test('lab attribution keeps latest LCP and bounded local resource paths without 
   assert.equal(lab.lcpCandidate.path, null);
   assert.equal(lab.lcpCandidate.tag, null);
   assert.equal(lab.lcpImageTiming(navigation, [imageTiming]), null);
+});
+
+test('lab comparison reports observed medians and overlapping sample ranges without causal claims', () => {
+  const report = values => ({
+    portal: 'advertiser', environment: { node: 'v22', platform: 'linux', architecture: 'x64' },
+    performance: { status: 'LOCAL LAB SAMPLES', browser: 'fixture-browser', cpuSlowdown: 4,
+      allSamplesMatchMeasuredBuild: true, developmentHmrAllowed: false, freshContexts: true, reducedMotion: true,
+      network: { latencyMs: 150, downloadBytesPerSecond: 204800, uploadBytesPerSecond: 76800 },
+      samples: values.map(lcpMs => ({ lcpMs, fcpMs: 1000, cls: 0, runtimeMatchesBuild: true,
+        allowedDevelopmentHmrConnections: 0, viewport: { width: 390, height: 844 }, hardwareConcurrency: 4 })),
+    },
+  });
+  const baseline = report([2292, 2276, 2284]);
+  const current = report([2288, 2240, 2220]);
+  const result = compareLabReports(current, baseline);
+  assert.equal(result.status, 'OBSERVED LAB DELTA');
+  assert.deepEqual(result.metrics.lcpMs, {
+    baseline: { median: 2284, min: 2276, max: 2292 },
+    current: { median: 2240, min: 2220, max: 2288 },
+    medianDelta: -44, rangesOverlap: true,
+  });
+  assert.equal(result.metrics.cls.medianDelta, 0);
+  assert.match(result.limitation, /no causal/);
+  const incompatible = [
+    r => { r.portal = 'driver'; },
+    r => { r.performance.cpuSlowdown = 1; },
+    r => { r.performance.browser = 'different-browser'; },
+    r => { r.environment.node = 'v20'; },
+    r => { r.performance.network.latencyMs = 0; },
+    r => { r.performance.samples.pop(); },
+    r => { r.performance.samples[0].viewport.width = 1440; },
+    r => { r.performance.samples[0].hardwareConcurrency = 8; },
+    r => { r.performance.samples[0].runtimeMatchesBuild = false; },
+    r => { r.performance.samples[0].lcpMs = null; },
+    r => { r.performance.developmentHmrAllowed = true; },
+  ];
+  for (const mutate of incompatible) {
+    const changed = report([2288, 2240, 2220]);
+    mutate(changed);
+    assert.equal(compareLabReports(changed, baseline).status, 'NOT COMPARABLE');
+  }
+  const missingFcp = report([2288, 2240, 2220]);
+  missingFcp.performance.samples[0].fcpMs = null;
+  assert.equal(compareLabReports(missingFcp, baseline).metrics.fcpMs, null);
 });

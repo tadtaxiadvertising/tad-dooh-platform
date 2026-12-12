@@ -271,6 +271,28 @@ test('interaction timing retains only bounded numeric diagnostics and distinguis
   lab.lab.begin();
   lab.emit([entry(1, 101, NaN), entry(2, 102, -1)]);
   assert.equal(lab.lab.finish(100, 130).status, 'NOT OBSERVED');
+  // Exactly 128 retained records are valid; 129 can hide another ID.
+  lab.lab.begin();
+  lab.emit(Array.from({ length: 128 }, () => entry(7, 101, 24)));
+  assert.equal(lab.lab.finish(100, 130).status, 'OBSERVED');
+  lab.lab.begin();
+  lab.emit([entry(1, 101, 24), ...Array.from({ length: 128 }, () => entry(2, 102, 40))]);
+  assert.deepEqual(JSON.parse(JSON.stringify(lab.lab.finish(100, 130))),
+    { status: 'OVERFLOW', durationMs: null, interactionCount: null });
+  lab.lab.begin();
+  lab.emit([entry(3, 101, 24), ...Array.from({ length: 128 }, () => entry(4, 102, 40, 'mousemove'))]);
+  assert.deepEqual(JSON.parse(JSON.stringify(lab.lab.finish(100, 130))),
+    { status: 'OBSERVED', durationMs: 24, interactionCount: 1 });
+  lab.lab.begin();
+  lab.emit(Array.from({ length: 128 }, () => entry(5, 101, 24)));
+  lab.queue([entry(6, 102, 32)]);
+  assert.deepEqual(JSON.parse(JSON.stringify(lab.lab.finish(100, 130))),
+    { status: 'OVERFLOW', durationMs: null, interactionCount: null });
+  lab.lab.begin();
+  assert.equal(lab.lab.finish(100, 130).status, 'NOT OBSERVED');
+  lab.emit([entry(7, 101, 24)]);
+  assert.deepEqual(JSON.parse(JSON.stringify(lab.lab.finish(100, 130))),
+    { status: 'OBSERVED', durationMs: 24, interactionCount: 1 });
   const unsupported = setup(false);
   assert.equal(unsupported.lab.finish(100, 130).status, 'UNSUPPORTED');
   assert.equal(unsupported.lab.finish(100, 130).durationMs, null);

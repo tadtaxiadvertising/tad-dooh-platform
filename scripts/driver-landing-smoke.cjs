@@ -756,6 +756,22 @@ async function main() {
       assert.equal(await ads.getAttribute('max'), '15');
       assert.equal(await sales.getAttribute('max'), '100');
       assert.equal(await referrals.getAttribute('max'), '100');
+      const semantics = [
+        [ads, 'ads', 'campaña elegible', 'campañas elegibles', 'Campañas elegibles · hasta 15 simultáneas'],
+        [sales, 'sales', 'venta aprobada', 'ventas aprobadas', 'Ventas aprobadas · hasta 100 en este simulador'],
+        [referrals, 'referrals', 'referido activado', 'referidos activados', 'Referidos activados · bono único · hasta 100 simulados'],
+      ];
+      for (const [slider, id, , , description] of semantics) {
+        const expectedIds = ['driver-lab-' + id + '-help'];
+        if (id !== 'ads') expectedIds.push('driver-lab-range-note');
+        assert.equal(await slider.getAttribute('aria-describedby'), expectedIds.join(' '));
+        for (const ref of expectedIds) assert.equal(await page.locator('#' + ref).count(), 1);
+        assert.equal(await page.locator('#' + expectedIds[0]).innerText(), description);
+      }
+      assert.match(await page.locator('#driver-lab-range-note').innerText(), /no define condiciones ni posibles límites contractuales/);
+      assert.equal(await lab.getByRole('status', { name: 'Ejemplo combinado: un mes de anuncios y bonos por eventos', exact: true }).count(), 1);
+      assert.equal(await total.getAttribute('aria-describedby'), 'driver-lab-result-notice');
+      assert.match(await page.locator('#driver-lab-result-notice').innerText(), /No representa una nómina, balance, ingreso neto o pago prometido/);
       const read = async locator => monetaryAmount(await locator.innerText());
       assert.equal(await read(total), 5000); // 8 monthly ads + one sale + one referral.
       const monthlyExample = lab.locator('p').filter({ hasText: /^Mensual por anuncios:/ });
@@ -788,6 +804,10 @@ async function main() {
         for (const [id, value] of [['ads', fixture.ads], ['sales', fixture.sales], ['referrals', fixture.referrals]]) {
           assert.equal(await lab.locator(`output[for="driver-lab-${id}"]`).innerText(), String(value));
         }
+        for (const [slider, id, singular, plural] of semantics) {
+          const value = fixture[id];
+          assert.equal(await slider.getAttribute('aria-valuetext'), value + ' ' + (value === 1 ? singular : plural));
+        }
         assert.equal(await lab.locator('[data-active="true"]').count(), fixture.ads);
         assert.equal(await lab.locator('[data-active]').count(), 15);
       }
@@ -804,6 +824,10 @@ async function main() {
       await setRangeWithKeyboard(sales, 1);
       await setRangeWithKeyboard(referrals, 1);
       assert.equal(await read(total), 5000, 'Restore the initial illustrative scenario for visual inspection.');
+      for (const [slider, id, singular, plural] of semantics) {
+        const value = id === 'ads' ? 8 : 1;
+        assert.equal(await slider.getAttribute('aria-valuetext'), value + ' ' + (value === 1 ? singular : plural));
+      }
       assert.match(await lab.innerText(), /no recurrentes|no se repiten mensualmente/i);
       assert.deepEqual(api, []);
     });

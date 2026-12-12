@@ -72,6 +72,8 @@ export default function DriverEarningsLab({
     {
       id: "ads",
       title: "Publicidad en mi pantalla",
+      singular: "campaña elegible",
+      plural: "campañas elegibles",
       subtitle: "Campañas elegibles · hasta 15 simultáneas",
       icon: MonitorPlay,
       value: ads,
@@ -81,6 +83,8 @@ export default function DriverEarningsLab({
     {
       id: "sales",
       title: "Venta de publicidad",
+      singular: "venta aprobada",
+      plural: "ventas aprobadas",
       subtitle: "Ventas aprobadas · hasta 100 en este simulador",
       icon: ShoppingBag,
       value: sales,
@@ -90,6 +94,8 @@ export default function DriverEarningsLab({
     {
       id: "referrals",
       title: "Referir conductores",
+      singular: "referido activado",
+      plural: "referidos activados",
       subtitle: "Referidos activados · bono único · hasta 100 simulados",
       icon: Users,
       value: referrals,
@@ -120,7 +126,17 @@ export default function DriverEarningsLab({
       <div className={styles.layout}>
         <div className={styles.controls}>
           {controls.map(
-            ({ id, title, subtitle, icon: Icon, value, setter, max }) => (
+            ({
+              id,
+              title,
+              singular,
+              plural,
+              subtitle,
+              icon: Icon,
+              value,
+              setter,
+              max,
+            }) => (
               <div key={id} className={styles.control}>
                 <div className={styles.controlHeader}>
                   <span className={styles.icon}>
@@ -128,7 +144,7 @@ export default function DriverEarningsLab({
                   </span>
                   <div className={styles.controlTitle}>
                     <label htmlFor={`driver-lab-${id}`}>{title}</label>
-                    <small>{subtitle}</small>
+                    <small id={`driver-lab-${id}-help`}>{subtitle}</small>
                   </div>
                   <div className={styles.valueGroup}>
                     <output
@@ -155,7 +171,12 @@ export default function DriverEarningsLab({
                     setter(next);
                     recordDemoUse();
                   }}
-                  aria-valuetext={`${value} ${title.toLowerCase()}`}
+                  aria-describedby={
+                    id === "ads"
+                      ? `driver-lab-${id}-help`
+                      : `driver-lab-${id}-help driver-lab-range-note`
+                  }
+                  aria-valuetext={`${value} ${value === 1 ? singular : plural}`}
                 />
                 {id === "ads" && (
                   <div
@@ -177,7 +198,7 @@ export default function DriverEarningsLab({
               </div>
             ),
           )}
-          <p className={styles.rangeNote}>
+          <p id="driver-lab-range-note" className={styles.rangeNote}>
             Los controles muestran hasta 100 ventas y 100 referidos activados
             para facilitar esta simulación. Este máximo no define condiciones ni
             posibles límites contractuales de comisiones o bonos.
@@ -191,12 +212,14 @@ export default function DriverEarningsLab({
             <BadgeCheck size={19} aria-hidden="true" />
             <span>SIMULACIÓN EDUCATIVA</span>
           </div>
-          <p className={styles.resultEyebrow}>
+          <p id="driver-lab-result-context" className={styles.resultEyebrow}>
             Ejemplo combinado: un mes de anuncios y bonos por eventos
           </p>
           <output
             ref={earningsOutputRef}
             htmlFor="driver-lab-ads driver-lab-sales driver-lab-referrals"
+            aria-labelledby="driver-lab-result-context"
+            aria-describedby="driver-lab-result-notice"
             className={styles.total}
           >
             {money(result.illustrativeTotalRD)}
@@ -252,7 +275,7 @@ export default function DriverEarningsLab({
               </div>
             </dl>
           </aside>
-          <p className={styles.notice}>
+          <p id="driver-lab-result-notice" className={styles.notice}>
             No representa una nómina, balance, ingreso neto o pago prometido.
             Aplican validación de actividad, estados de comisión, contrato,
             disponibilidad y ajustes. Los referidos y ventas no se repiten

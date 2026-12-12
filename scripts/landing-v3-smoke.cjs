@@ -1856,6 +1856,39 @@ async function main() {
           await page.waitForFunction(() => window.__creativeUrlFixture.counts().live === 0);
           assert.deepEqual(await counts(), { allocated: expectedAllocated, live: 0, duplicateRevocations: 0 });
         }
+        // Real 2x3, two-frame APNG and WebP fixtures (red/blue, 400ms/frame).
+        // Verify local preview compatibility and ownership, not animation timing.
+        const animatedFixtures = [
+          ['animated.png', 'image/png', '89504e470d0a1a0a0000000d4948445200000002000000030802000000368849d6000000086163544c0000000200000000f38d93700000001a6663544c00000000000000020000000300000000000000000002000500001d533a050000001349444154789c63fccfc0c0c0c0c0c4804c010014400105dd23790e0000001a6663544c00000001000000020000000300000000000000000002000500008620d0d1000000186664415400000002789c636460f8cfc0c0c0c4c0c080a000124201054c47b3be0000000049454e44ae426082'],
+          ['animated.webp', 'image/webp', '524946468400000057454250565038580a00000002000000010000020000414e494d06000000000000000000414e4d4628000000000000000000010000020000900100025650384c0f0000002f018000000710fd8ffe0722a2ff0100414e4d4628000000000000000000010000020000900100005650384c0f0000002f018000000710d1fffe0722a2ff0100'],
+        ];
+        for (const [name, mimeType, hex] of animatedFixtures) {
+          const bytes = Buffer.from(hex, 'hex');
+          await input.setInputFiles({ name, mimeType, buffer: bytes });
+          await page.waitForFunction(() => {
+            const image = document.querySelector('img[alt="Vista previa de la creatividad seleccionada"]');
+            return image && image.complete && image.naturalWidth === 2 && image.naturalHeight === 3;
+          });
+          expectedAllocated++;
+          assert.equal(await studio.getByRole('alert').count(), 0);
+          assert.equal(await studio.getByText(name, { exact: true }).count(), 1);
+          assert.equal(await preview.evaluate(image => image.currentSrc.startsWith('blob:')), true);
+          assert.deepEqual(await counts(), { allocated: expectedAllocated, live: 1, duplicateRevocations: 0 });
+          const fill = studio.getByRole('button', { name: 'Llenar pantalla', exact: true });
+          await fill.click();
+          assert.equal(await preview.evaluate(image => getComputedStyle(image).objectFit), 'cover');
+        }
+        // The second animation replaced the first. A normal image must replace
+        // it too, reset framing, and release the superseded URL.
+        await input.setInputFiles({ name: 'after-animation.png', mimeType: 'image/png', buffer: Buffer.from(png, 'hex') });
+        await assertDecoded();
+        expectedAllocated++;
+        assert.equal(await preview.evaluate(image => getComputedStyle(image).objectFit), 'contain');
+        assert.deepEqual(await counts(), { allocated: expectedAllocated, live: 1, duplicateRevocations: 0 });
+        await studio.getByRole('button', { name: 'Quitar', exact: true }).click();
+        await preview.waitFor({ state: 'detached' });
+        await page.waitForFunction(() => window.__creativeUrlFixture.counts().live === 0);
+        assert.deepEqual(await counts(), { allocated: expectedAllocated, live: 0, duplicateRevocations: 0 });
       } finally {
         if (await studio.getByRole('button', { name: 'Quitar', exact: true }).count())
           await studio.getByRole('button', { name: 'Quitar', exact: true }).click();

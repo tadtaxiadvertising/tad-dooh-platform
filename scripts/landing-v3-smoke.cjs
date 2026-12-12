@@ -1724,6 +1724,19 @@ async function main() {
         assert.deepEqual(await counts(), { allocated: baseline + 2, live: 1, duplicateRevocations: 0 });
         await selectSizedImage(0, 'empty.png');
         await assertSizeRejected(baseline + 2);
+
+        // A real PNG signature and IHDR with excessive declared dimensions.
+        // Header-only fixture: must reject before allocating a decoding URL.
+        // Deliberately use a different accepted MIME to verify signature detection.
+        const largeHeader = Buffer.from(png, 'hex').subarray(0, 24);
+        largeHeader.writeUInt32BE(4001, 16);
+        largeHeader.writeUInt32BE(4000, 20);
+        await input.setInputFiles({ name: 'large.jpg', mimeType: 'image/jpeg', buffer: largeHeader });
+        await studio.getByRole('alert').waitFor({ state: 'visible' });
+        assert.match(await studio.getByRole('alert').innerText(), /PNG supera el límite de 16 megapíxeles/);
+        await preview.waitFor({ state: 'detached' });
+        assert.deepEqual(await counts(), { allocated: baseline + 2, live: 0, duplicateRevocations: 0 });
+        assert.equal(await input.inputValue(), '');
         await input.setInputFiles({ name: 'recovery.png', mimeType: 'image/png', buffer: Buffer.from(png, 'hex') });
         await assertDecoded();
         assert.deepEqual(await counts(), { allocated: baseline + 3, live: 1, duplicateRevocations: 0 });

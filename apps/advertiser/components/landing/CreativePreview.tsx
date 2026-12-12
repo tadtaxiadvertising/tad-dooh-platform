@@ -52,7 +52,8 @@ export default function CreativePreview({
   function replaceMedia(next: Preview | null) {
     const previous = activeUrl.current;
     activeUrl.current = next?.url ?? null;
-    if (previous && previous !== activeUrl.current) URL.revokeObjectURL(previous);
+    if (previous && previous !== activeUrl.current)
+      URL.revokeObjectURL(previous);
     setMedia(next);
   }
 

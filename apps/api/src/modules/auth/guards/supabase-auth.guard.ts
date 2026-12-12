@@ -73,6 +73,18 @@ export class SupabaseAuthGuard implements CanActivate {
   ): void {
     const cache = SupabaseAuthGuard.sessionCache;
     const now = Date.now();
+    // Decoding can only shorten or disable caching, never authorize a user.
+    const claims = jwt.decode(token);
+    if (
+      !claims ||
+      typeof claims === "string" ||
+      typeof claims.exp !== "number" ||
+      !Number.isFinite(claims.exp)
+    )
+      return;
+    const expiry = Math.min(now + this.CACHE_TTL_MS, claims.exp * 1000);
+    if (expiry <= now) return;
+
     // Bounded sweep only when full: avoid a linear scan per request at 10x.
     if (
       cache.size >= SupabaseAuthGuard.MAX_CACHED_SESSIONS &&
@@ -86,7 +98,7 @@ export class SupabaseAuthGuard implements CanActivate {
 
     const key = SupabaseAuthGuard.cacheKey(token);
     cache.delete(key);
-    cache.set(key, { user, correlation, expiry: now + this.CACHE_TTL_MS });
+    cache.set(key, { user, correlation, expiry });
     if (cache.size > SupabaseAuthGuard.MAX_CACHED_SESSIONS) {
       const oldest = cache.keys().next().value;
       if (oldest !== undefined) cache.delete(oldest);

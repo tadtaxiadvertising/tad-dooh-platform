@@ -1142,6 +1142,99 @@ async function main() {
       } finally { await normal.close(); }
     });
 
+    await check('Driver native touch ranges update earnings without unintended scrolling', async () => {
+      const touch = await browser.newContext({
+        viewport: { width: 320, height: 844 }, isMobile: true, hasTouch: true,
+        reducedMotion: 'reduce', serviceWorkers: 'block',
+      });
+      await guardContext(touch, base, { remote, api, workers });
+      const mobile = await touch.newPage();
+      mobile.setDefaultTimeout(15_000);
+      recordErrors(mobile, errors, failedRequests);
+      try {
+        const response = await mobile.goto(base.href, { waitUntil: 'networkidle', timeout: 60_000 });
+        assert.equal(response.status(), 200);
+        const reject = mobile.getByRole('button', { name: 'Rechazar opcionales', exact: true });
+        await reject.waitFor({ state: 'visible' });
+        await reject.tap();
+        await reject.waitFor({ state: 'hidden' });
+        assert.ok(await mobile.evaluate(() => navigator.maxTouchPoints > 0));
+        const session = await touch.newCDPSession(mobile);
+        const ids = ['ads', 'sales', 'referrals'];
+        const maxima = [15, 100, 100];
+        const values = [8, 1, 1];
+        const assertAmounts = async () => {
+          for (let i = 0; i < ids.length; i++) {
+            assert.equal(await mobile.locator('#driver-lab-' + ids[i]).inputValue(), String(values[i]));
+          }
+          const monthly = mobile.locator('#calculadora p').filter({ hasText: /^Mensual por anuncios:/ });
+          const events = mobile.locator('#calculadora p').filter({ hasText: /^Bonos por eventos:/ });
+          assert.equal(monetaryAmount(await monthly.innerText()), values[0] * 500);
+          assert.equal(monetaryAmount(await events.innerText()), (values[1] + values[2]) * 500);
+          assert.equal(monetaryAmount(await mobile.locator(amountSelector).innerText()),
+            (values[0] + values[1] + values[2]) * 500);
+        };
+        const scroll = () => mobile.evaluate(() => ({ x: scrollX, y: scrollY }));
+        const assertStationary = async (before, label) => {
+          await mobile.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          const after = await scroll();
+          assert.ok(Math.abs(after.x - before.x) <= 1 && Math.abs(after.y - before.y) <= 1,
+            label + ': touch changed document scroll: ' + JSON.stringify({ before, after }));
+        };
+        try {
+          await assertAmounts();
+          for (const width of [320, 375, 390]) {
+            await mobile.setViewportSize({ width, height: 844 });
+            assert.equal(await mobile.evaluate(() => innerWidth), width, 'Mobile layout viewport');
+            for (let i = 0; i < ids.length; i++) {
+              const control = mobile.locator('#driver-lab-' + ids[i]);
+              const label = width + 'px ' + ids[i];
+              await control.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+              const rect = await control.boundingBox();
+              assert.ok(rect && rect.height >= 44 && rect.width > 32, label + ': touch target');
+              const left = rect.x + 2;
+              const right = rect.x + rect.width - 2;
+              const y = rect.y + rect.height / 2;
+              assert.ok(left >= 0 && right < width && y >= 0 && y < 844, label + ': target in viewport');
+              for (const [x, value] of [[left, 0], [right, maxima[i]]]) {
+                const before = await scroll();
+                await mobile.touchscreen.tap(x, y);
+                values[i] = value;
+                await mobile.waitForFunction(({ id, value }) =>
+                  document.getElementById('driver-lab-' + id).value === String(value),
+                { id: ids[i], value });
+                await assertAmounts();
+                await assertStationary(before, label + ' tap ' + value);
+              }
+              // Native touch drag starting on the right thumb, not a synthetic input/change event.
+              const before = await scroll();
+              const start = rect.x + rect.width - 8;
+              const end = rect.x + 8;
+              await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: start, y }] });
+              try {
+                for (let step = 1; step <= 8; step++) {
+                  await session.send('Input.dispatchTouchEvent', { type: 'touchMove',
+                    touchPoints: [{ x: start + (end - start) * step / 8, y }] });
+                }
+              } finally {
+                await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+              }
+              values[i] = 0;
+              await mobile.waitForFunction(id => document.getElementById('driver-lab-' + id).value === '0', ids[i]);
+              await assertAmounts();
+              await assertStationary(before, label + ' drag');
+            }
+            await assertNoHorizontalOverflow(mobile, 'Driver touch ' + width);
+            await assertLabGeometry(mobile, 'Driver touch ' + width);
+          }
+        } finally {
+          await session.detach();
+        }
+      } finally {
+        await touch.close();
+      }
+    });
+
     await check('Without JavaScript, driver heading, taxi image, earnings controls and total remain visible at all required widths', async () => {
       const noJs = await browser.newContext({ javaScriptEnabled: false, serviceWorkers: 'block',
         viewport: { width: 390, height: 844 } });

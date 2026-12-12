@@ -299,3 +299,13 @@ test("cinematic chapter indicator follows captions without extra focus targets",
   assert.doesNotMatch(rail, /<button|<a |tabIndex/);
   assert.match(storyCss, /\.progressTrack\{display:grid;grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/);
 });
+
+test("cinematic story uses the minimal synchronous DOM feature bundle", () => {
+  assert.match(story, /import\s*\{\s*LazyMotion,\s*domAnimation,\s*m,\s*useReducedMotion,\s*useScroll,\s*useTransform,\s*\}\s*from "framer-motion"/);
+  assert.match(story, /<LazyMotion features=\{domAnimation\} strict>\s*<TaxiScrollStoryContent \{\.\.\.props\} \/>\s*<\/LazyMotion>/);
+  assert.match(story, /<m\.div\b/);
+  assert.match(story, /<m\.span\b/);
+  assert.doesNotMatch(story, /<\/?motion\./);
+  assert.doesNotMatch(story, /\bdomMax\b|\blayoutId=|\bdrag=|\blayout=/);
+  assert.match(story, /export default memo\(TaxiScrollStory\);/);
+});

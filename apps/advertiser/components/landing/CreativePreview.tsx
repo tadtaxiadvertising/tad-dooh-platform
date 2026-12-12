@@ -17,6 +17,13 @@ type CreativePreviewProps = {
   onSimulatorClick?: () => void;
 };
 
+function cabinRendition(image: HTMLImageElement): "desktop" | "mobile" | null {
+  if (!image.complete || !image.naturalWidth) return null;
+  if (image.currentSrc.endsWith("/tad-cabin-desktop-v3.webp")) return "desktop";
+  if (image.currentSrc.endsWith("/tad-cabin-mobile-v3.webp")) return "mobile";
+  return null;
+}
+
 export default function CreativePreview({
   onSimulatorClick,
 }: CreativePreviewProps) {
@@ -25,6 +32,12 @@ export default function CreativePreview({
   const [fit, setFit] = useState<"contain" | "cover">("contain");
   const [dragging, setDragging] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const cabinRef = useRef<HTMLImageElement>(null);
+  const [rendition, setRendition] = useState<"desktop" | "mobile" | null>(null);
+
+  useEffect(() => {
+    if (cabinRef.current) setRendition(cabinRendition(cabinRef.current));
+  }, []);
 
   useEffect(
     () => () => {
@@ -94,11 +107,39 @@ export default function CreativePreview({
         <div className={styles.stage}>
           <div className={styles.stageHeader}>
             <span className={styles.liveDot} /> VISTA PREVIA EN EL TAXI{" "}
-            <span>16:9 · ILUSTRATIVA</span>
+            <span>
+              {media?.type === "video"
+                ? "VIDEO · VISTA AMPLIADA"
+                : "COMPOSICIÓN ILUSTRATIVA"}
+            </span>
           </div>
-          <div className={styles.cabin}>
+          <div
+            className={styles.cabin}
+            data-creative-cabin
+            data-creative-rendition={rendition ?? undefined}
+            data-creative-media={media?.type ?? "empty"}
+          >
+            <picture className={styles.cabinPhoto} aria-hidden="true">
+              <source
+                media="(max-width: 960px)"
+                srcSet="/tad-cabin-mobile-v3.webp"
+              />
+              <img
+                ref={cabinRef}
+                src="/tad-cabin-desktop-v3.webp"
+                width={1200}
+                height={800}
+                alt=""
+                loading="lazy"
+                decoding="async"
+                onLoad={(event) =>
+                  setRendition(cabinRendition(event.currentTarget))
+                }
+                onError={() => setRendition(null)}
+              />
+            </picture>
             <div className={styles.headrest} aria-hidden="true" />
-            <div className={styles.screen}>
+            <div className={styles.screen} data-creative-screen>
               {media?.type === "image" ? (
                 <img
                   key={media.url}
@@ -139,8 +180,10 @@ export default function CreativePreview({
           </div>
           <p className={styles.stageCaption}>
             Pantalla instalada detrás del reposacabezas del copiloto, orientada
-            hacia los pasajeros. Recreación conceptual, no fotografía de una
-            instalación real.
+            hacia los pasajeros. Composición de referencia, no una instalación
+            real.
+            {media?.type === "video" &&
+              " El video se muestra ampliado para facilitar su reproducción."}
           </p>
         </div>
         <div className={styles.editor}>

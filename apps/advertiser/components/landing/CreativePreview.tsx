@@ -31,6 +31,7 @@ export default function CreativePreview({
   const [error, setError] = useState("");
   const [fit, setFit] = useState<"contain" | "cover">("contain");
   const [dragging, setDragging] = useState(false);
+  const activeUrl = useRef<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const cabinRef = useRef<HTMLImageElement>(null);
   const [rendition, setRendition] = useState<"desktop" | "mobile" | null>(null);
@@ -41,10 +42,19 @@ export default function CreativePreview({
 
   useEffect(
     () => () => {
-      if (media) URL.revokeObjectURL(media.url);
+      if (activeUrl.current) URL.revokeObjectURL(activeUrl.current);
+      activeUrl.current = null;
     },
-    [media],
+    [],
   );
+
+  // Own each allocation immediately, including selections React batches away.
+  function replaceMedia(next: Preview | null) {
+    const previous = activeUrl.current;
+    activeUrl.current = next?.url ?? null;
+    if (previous && previous !== activeUrl.current) URL.revokeObjectURL(previous);
+    setMedia(next);
+  }
 
   function choose(file?: File) {
     if (!file) return;
@@ -52,17 +62,17 @@ export default function CreativePreview({
     if (input.current) input.current.value = "";
     setError("");
     if (!TYPES.has(file.type)) {
-      setMedia(null);
+      replaceMedia(null);
       setError("Formato no admitido. Selecciona JPG, PNG, WebP, MP4 o WebM.");
       return;
     }
     if (file.size === 0 || file.size > MAX_BYTES) {
-      setMedia(null);
+      replaceMedia(null);
       setError("Selecciona un archivo de hasta 30 MB que no esté vacío.");
       return;
     }
     // This only validates browser-provided metadata; server-side validation remains mandatory.
-    setMedia({
+    replaceMedia({
       url: URL.createObjectURL(file),
       type: file.type.startsWith("video/") ? "video" : "image",
       name: file.name,
@@ -70,14 +80,15 @@ export default function CreativePreview({
     setFit("contain");
   }
 
-  function failPreview(message: string) {
-    // Removing the preview releases its object URL via the effect cleanup.
-    setMedia(null);
+  function failPreview(url: string, message: string) {
+    // A delayed error from a superseded element must not clear its replacement.
+    if (activeUrl.current !== url) return;
+    replaceMedia(null);
     setError(message);
   }
 
   function clear() {
-    setMedia(null);
+    replaceMedia(null);
     setError("");
     if (input.current) {
       input.current.value = "";
@@ -148,6 +159,7 @@ export default function CreativePreview({
                   style={{ objectFit: fit }}
                   onError={() =>
                     failPreview(
+                      media.url,
                       "El navegador no pudo abrir esta imagen. Comprueba el archivo o prueba otro.",
                     )
                   }
@@ -163,6 +175,7 @@ export default function CreativePreview({
                   style={{ objectFit: fit }}
                   onError={() =>
                     failPreview(
+                      media.url,
                       "El navegador no pudo reproducir este video. Comprueba el códec o prueba otro archivo.",
                     )
                   }

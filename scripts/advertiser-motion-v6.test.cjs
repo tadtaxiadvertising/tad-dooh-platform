@@ -218,6 +218,46 @@ test("narrative cabin reuses hero V3 assets and measured screen geometry", () =>
   assert.match(story, /<StoryChapterArt chapter=\{index\} \/>/);
 });
 
+test("all four V3 cabin scenes preserve each calibrated coordinate for both renditions", () => {
+  const desktop = ["44.53665284%", "17.21991701%", "29.66804979%", "27.07468880%"];
+  const mobile = ["20.44444444%", "18.44444444%", "47.66666667%", "29%"];
+  const base = "apps/advertiser/components/landing/";
+  const cases = [
+    ["cabin-hero.module.css", /\.frame\[data-photo-ready="desktop"\]\s*\{([^{}]+)\}/g,
+      /\.frame\[data-photo-ready="mobile"\]\s*\{([^{}]+)\}/g, ["--screen-x", "--screen-y", "--screen-w", "--screen-h"]],
+    ["creative-preview.module.css", /\.cabin\[data-creative-rendition="desktop"\]:not\(\[data-creative-media="video"\]\)\s*\{([^{}]+)\}/g,
+      /\.cabin\[data-creative-rendition="mobile"\]:not\(\[data-creative-media="video"\]\)\s*\{([^{}]+)\}/g, ["--creative-x", "--creative-y", "--creative-w", "--creative-h"]],
+    ["taxi-scroll-story.module.css", /\.storyCabinAd\s*\{([^{}]+)\}/g,
+      null, ["left", "top", "width", "height"]],
+    ["passenger-qr-story.module.css", /\.editorialAd\s*\{([^{}]+)\}/g,
+      null, ["left", "top", "width", "height"]],
+  ];
+  const coordinates = (body, properties) => properties.map(property => {
+    const declarations = body.split(";").map(value => value.trim());
+    const matches = declarations.filter(value => value.split(":")[0].trim() === property);
+    assert.equal(matches.length, 1, "Exactly one declaration for " + property);
+    return matches[0].slice(matches[0].indexOf(":") + 1).trim();
+  });
+  for (const [file, desktopRule, mobileRule, properties] of cases) {
+    const source = read(base + file);
+    const first = [...source.matchAll(desktopRule)];
+    const second = mobileRule ? [...source.matchAll(mobileRule)] : first;
+    if (mobileRule) {
+      // The creative studio repeats its selector for layout, not coordinates.
+      const calibrated = matches => matches.filter(match => match[1].includes(properties[0] + ":"));
+      assert.equal(calibrated(first).length, 1, file + " desktop calibration");
+      assert.equal(calibrated(second).length, 1, file + " mobile calibration");
+      assert.deepEqual(coordinates(calibrated(first)[0][1], properties), desktop, file + " desktop");
+      assert.deepEqual(coordinates(calibrated(second)[0][1], properties), mobile, file + " mobile");
+    } else {
+      const calibrated = first.filter(match => match[1].split(";").some(value => value.trim().startsWith("left:")));
+      assert.equal(calibrated.length, 2, file + " desktop and mobile calibration");
+      assert.deepEqual(coordinates(calibrated[0][1], properties), desktop, file + " desktop");
+      assert.deepEqual(coordinates(calibrated[1][1], properties), mobile, file + " mobile");
+    }
+  }
+});
+
 test("cinematic narrative leads into QR before the optional creative studio and calculator", () => {
   const qr = read("apps/advertiser/components/landing/PassengerQrStory.tsx");
   const studio = read("apps/advertiser/components/landing/CreativePreview.tsx");

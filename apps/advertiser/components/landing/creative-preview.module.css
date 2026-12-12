@@ -104,3 +104,9 @@
 .cabin[data-creative-rendition]:not([data-creative-media="video"]) .placeholder small {
   font-size: clamp(6px, 1.6cqi, 10px); line-height: 1.15;
 }
+
+/* No framing action is available until a local creative is selected. */
+.fitControls button:disabled {
+  background: #f5f5f5; color: #525252; border-color: #b3b3a9;
+  box-shadow: none; cursor: not-allowed;
+}

@@ -1,6 +1,15 @@
 .landing {
   --ink: #0a0a0a;
   --yellow: #ffd400;
+  /* V3 photo screen calibration: shared by the four local cabin scenes. */
+  --tad-cabin-desktop-x: 44.53665284%;
+  --tad-cabin-desktop-y: 17.21991701%;
+  --tad-cabin-desktop-w: 29.66804979%;
+  --tad-cabin-desktop-h: 27.07468880%;
+  --tad-cabin-mobile-x: 20.44444444%;
+  --tad-cabin-mobile-y: 18.44444444%;
+  --tad-cabin-mobile-w: 47.66666667%;
+  --tad-cabin-mobile-h: 29%;
   background: var(--ink);
   color: #f6f5ef;
   --font-sans: Inter, Arial, sans-serif;

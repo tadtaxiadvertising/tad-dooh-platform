@@ -1392,7 +1392,10 @@ async function main() {
             const m = image.getBoundingClientRect();
             return { source: photo.currentSrc, ratio: p.width / p.height,
               aligned: [(a.left-p.left)/p.width, (a.top-p.top)/p.height, a.width/p.width, a.height/p.height],
-              mediaFits: Math.abs(m.width-a.width) < 1 && Math.abs(m.height-a.height) < 1,
+              screen: { width: a.width, height: a.height },
+              media: { width: m.width, height: m.height, left: m.left-a.left, top: m.top-a.top },
+              mediaFits: Math.abs(m.width-a.width) < 1 && Math.abs(m.height-a.height) < 1 &&
+                Math.abs(m.left-a.left) < 1 && Math.abs(m.top-a.top) < 1,
               local: image.src.startsWith('blob:'), previews: plate.querySelectorAll('[data-creative-screen] img').length };
           });
           const expected = rendition === 'mobile' ? [.2044444444,.1844444444,.4766666667,.29]
@@ -1403,7 +1406,8 @@ async function main() {
             assert.ok(Math.abs(geometry.aligned[index] - expected[index]) < .005,
               'Creative photo overlay alignment at ' + width + ': ' + JSON.stringify(geometry));
           }
-          assert.ok(geometry.mediaFits && geometry.local && geometry.previews === 1);
+          assert.ok(geometry.mediaFits && geometry.local && geometry.previews === 1,
+            'Single local creative must exactly fill its screen box at ' + width + ': ' + JSON.stringify(geometry));
           await assertNoHorizontalOverflow(page, 'Photographic creative ' + width);
           if (screenshots) await cabin.screenshot({
             path: path.join(screenshots, 'advertiser-creative-photo-' + width + '.png'),

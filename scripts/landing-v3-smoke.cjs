@@ -1679,6 +1679,58 @@ async function main() {
         await preview.waitFor({ state: 'detached' });
         await page.waitForFunction(() => window.__creativeUrlFixture.counts().live === 0);
         assert.deepEqual(await counts(), { allocated: selected.allocated + 2, live: 0, duplicateRevocations: 0 });
+        // Construct real Files in the browser: no large fixture in git or transfer
+        // through Playwright. The exact-limit PNG has a valid 1px image plus padding.
+        const limit = 30 * 1024 * 1024;
+        const selectSizedImage = async (size, name) => {
+          const actualSize = await input.evaluate((element, { size, name, hex }) => {
+            const image = Uint8Array.from(hex.match(/../g), byte => parseInt(byte, 16));
+            const parts = size === 0 ? [] : [image, new Uint8Array(size - image.length)];
+            const file = new File(parts, name, { type: 'image/png' });
+            const transfer = new DataTransfer();
+            transfer.items.add(file);
+            element.files = transfer.files;
+            element.dispatchEvent(new Event('change', { bubbles: true }));
+            return file.size;
+          }, { size, name, hex: png });
+          assert.equal(actualSize, size);
+        };
+        const assertSizeRejected = async (allocated) => {
+          await studio.getByRole('alert').waitFor({ state: 'visible' });
+          assert.match(await studio.getByRole('alert').innerText(), /hasta 30 MB que no esté vacío/);
+          await preview.waitFor({ state: 'detached' });
+          await page.waitForFunction(() => window.__creativeUrlFixture.counts().live === 0);
+          assert.deepEqual(await counts(), { allocated, live: 0, duplicateRevocations: 0 });
+          assert.equal(await input.inputValue(), '');
+          for (const name of ['Mostrar completa', 'Llenar pantalla']) {
+            assert.equal(await studio.getByRole('button', { name, exact: true }).isDisabled(), true);
+          }
+        };
+        const assertDecoded = async () => {
+          await page.waitForFunction(() => {
+            const image = document.querySelector('img[alt="Vista previa de la creatividad seleccionada"]');
+            return image && image.complete && image.naturalWidth === 1 && image.naturalHeight === 1;
+          });
+          assert.equal(await studio.getByRole('alert').count(), 0);
+        };
+        const baseline = (await counts()).allocated;
+        await selectSizedImage(limit, 'exact-limit.png');
+        await assertDecoded();
+        assert.deepEqual(await counts(), { allocated: baseline + 1, live: 1, duplicateRevocations: 0 });
+        await selectSizedImage(limit + 1, 'over-limit.png');
+        await assertSizeRejected(baseline + 1);
+        await input.setInputFiles({ name: 'recovery.png', mimeType: 'image/png', buffer: Buffer.from(png, 'hex') });
+        await assertDecoded();
+        assert.deepEqual(await counts(), { allocated: baseline + 2, live: 1, duplicateRevocations: 0 });
+        await selectSizedImage(0, 'empty.png');
+        await assertSizeRejected(baseline + 2);
+        await input.setInputFiles({ name: 'recovery.png', mimeType: 'image/png', buffer: Buffer.from(png, 'hex') });
+        await assertDecoded();
+        assert.deepEqual(await counts(), { allocated: baseline + 3, live: 1, duplicateRevocations: 0 });
+        await studio.getByRole('button', { name: 'Quitar', exact: true }).click();
+        await preview.waitFor({ state: 'detached' });
+        await page.waitForFunction(() => window.__creativeUrlFixture.counts().live === 0);
+        assert.deepEqual(await counts(), { allocated: baseline + 3, live: 0, duplicateRevocations: 0 });
       } finally {
         if (await studio.getByRole('button', { name: 'Quitar', exact: true }).count())
           await studio.getByRole('button', { name: 'Quitar', exact: true }).click();

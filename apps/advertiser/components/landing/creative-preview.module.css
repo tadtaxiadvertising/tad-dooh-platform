@@ -43,3 +43,60 @@
 .selectionStatus { font-size:13px; margin:0 0 10px; }
 .eyebrow,.step { color:#525252; }
 .intro h2 span { color:#171717; text-decoration:underline; text-decoration-color:#ffd400; text-decoration-thickness:.09em; text-underline-offset:.12em; }
+
+/* Reuse the approved cabin plate and exact screen calibration. The single
+   media element stays in place; video retains the larger interactive player.
+   A decoded matching rendition is required before hiding the CSS fallback. */
+.cabin { container-type: inline-size; }
+.cabinPhoto { visibility: hidden; position: absolute; inset: 0; pointer-events: none; }
+.cabinPhoto img { display: block; width: 100%; height: 100%; object-fit: contain; }
+@media (width > 960px) {
+  .cabin[data-creative-rendition="desktop"]:not([data-creative-media="video"]) {
+    --creative-ratio: 3 / 2;
+    --creative-x: 44.53665284%; --creative-y: 17.21991701%;
+    --creative-w: 29.66804979%; --creative-h: 27.07468880%;
+  }
+}
+@media (max-width: 960px) {
+  .cabin[data-creative-rendition="mobile"]:not([data-creative-media="video"]) {
+    --creative-ratio: 1;
+    --creative-x: 20.44444444%; --creative-y: 18.44444444%;
+    --creative-w: 47.66666667%; --creative-h: 29%;
+  }
+}
+@media (width > 960px) {
+  .cabin[data-creative-rendition="desktop"]:not([data-creative-media="video"]) {
+    padding: 0; aspect-ratio: var(--creative-ratio); display: block;
+    overflow: hidden; border-radius: 12px; background: #171717;
+  }
+  .cabin[data-creative-rendition="desktop"]:not([data-creative-media="video"]) .cabinPhoto { visibility: visible; }
+  .cabin[data-creative-rendition="desktop"]:not([data-creative-media="video"]) > :is(.headrest,.mount) { display: none; }
+  .cabin[data-creative-rendition="desktop"]:not([data-creative-media="video"]) .screen {
+    position: absolute; left: var(--creative-x); top: var(--creative-y);
+    width: var(--creative-w); height: var(--creative-h); aspect-ratio: auto;
+    margin: 0; border: 0; border-radius: 2px; box-shadow: none; min-height: 0;
+  }
+}
+@media (max-width: 960px) {
+  .cabin[data-creative-rendition="mobile"]:not([data-creative-media="video"]) {
+    padding: 0; aspect-ratio: var(--creative-ratio); display: block;
+    overflow: hidden; border-radius: 12px; background: #171717;
+  }
+  .cabin[data-creative-rendition="mobile"]:not([data-creative-media="video"]) .cabinPhoto { visibility: visible; }
+  .cabin[data-creative-rendition="mobile"]:not([data-creative-media="video"]) > :is(.headrest,.mount) { display: none; }
+  .cabin[data-creative-rendition="mobile"]:not([data-creative-media="video"]) .screen {
+    position: absolute; left: var(--creative-x); top: var(--creative-y);
+    width: var(--creative-w); height: var(--creative-h); aspect-ratio: auto;
+    margin: 0; border: 0; border-radius: 2px; box-shadow: none; min-height: 0;
+  }
+}
+/* Compact demo art is sized to the calibrated screen, not the viewport. */
+.cabin[data-creative-rendition]:not([data-creative-media="video"]) .placeholder {
+  gap: 2px; padding: 2px; min-width: 0;
+}
+.cabin[data-creative-rendition]:not([data-creative-media="video"]) .placeholder strong {
+  font-size: clamp(12px, 5cqi, 28px); line-height: 1;
+}
+.cabin[data-creative-rendition]:not([data-creative-media="video"]) .placeholder small {
+  font-size: clamp(6px, 1.6cqi, 10px); line-height: 1.15;
+}

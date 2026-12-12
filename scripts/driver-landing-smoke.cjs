@@ -610,6 +610,19 @@ async function main() {
         'Signup CTA exposure must match the explicitly expected build mode.');
       const hero = page.locator('section[aria-labelledby="hero-title"]');
       assert.equal(await hero.getByRole('link', { name: 'Solicitar registro', exact: true }).count(), signupExpected ? 1 : 0);
+      const heroNote = hero.locator('#driver-hero-participation-note');
+      assert.equal(await heroNote.count(), 1);
+      assert.equal(await heroNote.isVisible(), true);
+      assert.match(await heroNote.innerText(), /sujetas a revisión, disponibilidad y condiciones/);
+      const heroParticipation = hero.getByRole('link', {
+        name: signupExpected ? 'Solicitar registro' : 'Ver las condiciones', exact: true,
+      });
+      assert.equal(await heroParticipation.getAttribute('aria-describedby'), 'driver-hero-participation-note');
+      if (signupExpected) {
+        assert.doesNotMatch(await heroNote.innerText(), /Registro público no disponible/);
+      } else {
+        assert.match(await heroNote.innerText(), /^Registro público no disponible\./);
+      }
       const closing = page.locator('section[aria-labelledby="closing-title"]');
       const closingLogin = closing.getByRole('link', { name: 'Ya tengo cuenta', exact: true });
       assert.equal(await closingLogin.getAttribute('href'), '/driver/login');
@@ -1301,6 +1314,15 @@ async function main() {
           assert.equal(await staticPage.locator('section[aria-labelledby="hero-title"] a[href="/register"]').count(), signupExpected ? 1 : 0);
           assert.equal(await staticPage.locator('#calculadora a[href="/register"]').count(), signupExpected ? 1 : 0);
           assert.equal(await staticPage.locator('section[aria-labelledby="closing-title"] a[href="/register"]').count(), signupExpected ? 1 : 0);
+          const staticHeroNote = staticPage.locator('#driver-hero-participation-note');
+          assert.equal(await staticHeroNote.count(), 1);
+          assert.equal(await staticHeroNote.isVisible(), true);
+          assert.match(await staticHeroNote.innerText(), /sujetas a revisión, disponibilidad y condiciones/);
+          if (signupExpected) {
+            assert.doesNotMatch(await staticHeroNote.innerText(), /Registro público no disponible/);
+          } else {
+            assert.match(await staticHeroNote.innerText(), /^Registro público no disponible\./);
+          }
           const staticClosing = staticPage.locator('section[aria-labelledby="closing-title"]');
           assert.equal(await staticClosing.getByRole('link', { name: 'Ya tengo cuenta', exact: true }).getAttribute('href'), '/driver/login');
           if (!signupExpected) {

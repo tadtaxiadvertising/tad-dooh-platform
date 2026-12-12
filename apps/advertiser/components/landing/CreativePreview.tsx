@@ -443,11 +443,15 @@ export default function CreativePreview({
             </small>
           </div>
           <p role="status" className={styles.selectionStatus}>
-            {media ? "Archivo seleccionado." : "Ningún archivo seleccionado."}
+            {media
+              ? "Archivo seleccionado."
+              : selection
+                ? "Preparando vista previa."
+                : "Ningún archivo seleccionado."}
           </p>
-          {media && (
+          {selection && (
             <div className={styles.selected}>
-              <span title={media.name}>{media.name}</span>
+              <span title={selection.file.name}>{selection.file.name}</span>
               <button type="button" onClick={clear}>
                 Quitar
               </button>

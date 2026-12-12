@@ -80,6 +80,19 @@ type CtaPlacement =
 const content = ROLE_CONTENT.advertiser;
 const money = formatRD;
 
+function cta(destination: CtaDestination, placement: CtaPlacement) {
+  trackAnalyticsEvent("cta_clicked", {
+    role: "advertiser",
+    destination,
+    placement,
+  });
+}
+
+// Stable across budget updates; the consent helper still checks at click time.
+function trackCinematicQrClick() {
+  cta("campaign_qr", "cinematic_story");
+}
+
 export default function LandingPage() {
   const [city, setCity] = useState<DemoCity>("sd");
   const [objective, setObjective] = useState<DemoObjective>("awareness");
@@ -161,13 +174,6 @@ export default function LandingPage() {
   const nextHint = links.signupEnabled
     ? "Podrás revisar tu configuración antes de solicitar la campaña."
     : "Acceso para anunciantes registrados.";
-  function cta(destination: CtaDestination, placement: CtaPlacement) {
-    trackAnalyticsEvent("cta_clicked", {
-      role: "advertiser",
-      destination,
-      placement,
-    });
-  }
   function recordSimulatorEngagement() {
     if (simulatorEngaged.current || !hasCookieConsent("analytics")) return;
     simulatorEngaged.current = trackAnalyticsEvent("simulator_engaged", {
@@ -476,7 +482,7 @@ export default function LandingPage() {
         <TaxiScrollStory
           city={city}
           brandName={brandName}
-          onQrClick={() => cta("campaign_qr", "cinematic_story")}
+          onQrClick={trackCinematicQrClick}
         />
         <PassengerQrStory
           brandName={brandName}

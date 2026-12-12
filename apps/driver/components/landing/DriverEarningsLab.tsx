@@ -149,6 +149,7 @@ export default function DriverEarningsLab({
                   <div className={styles.valueGroup}>
                     <output
                       htmlFor={`driver-lab-${id}`}
+                      aria-live="off"
                       className={styles.value}
                     >
                       {value}

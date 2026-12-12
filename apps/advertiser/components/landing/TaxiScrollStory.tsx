@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import {
   motion,
   useReducedMotion,
@@ -227,7 +227,7 @@ function ReportMetricGuide() {
  * Without JavaScript, on mobile, and with reduced motion, the three chapters
  * remain readable as static editorial cards.
  */
-export default function TaxiScrollStory({ city, brandName, onQrClick }: Props) {
+function TaxiScrollStory({ city, brandName, onQrClick }: Props) {
   const sectionRef = useRef<HTMLElement>(null);
   const [ready, setReady] = useState(false);
   const reducedMotion = useReducedMotion();
@@ -528,3 +528,6 @@ export default function TaxiScrollStory({ city, brandName, onQrClick }: Props) {
     </section>
   );
 }
+
+// Parent budget edits do not change the scene's props; local motion/state still updates.
+export default memo(TaxiScrollStory);

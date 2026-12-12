@@ -159,6 +159,7 @@ describe("DriversService login contract", () => {
     id: "fixture-driver",
     fullName: "Fixture Driver",
     phone: "8095550100",
+    status: "PENDIENTE_PAGO",
     password: "fixture-password-hash",
     subscriptionPaid: false,
     contractAccepted: true,
@@ -222,6 +223,96 @@ describe("DriversService login contract", () => {
     expect(prisma.driver.findUnique).toHaveBeenCalledWith({
       where: { phone: driver.phone },
     });
+  });
+
+  it("verifies an actual issued token against the persisted driver identity", async () => {
+    const { service, prisma } = createService();
+    const response = await service.login(driver.phone, "fixture-password");
+    prisma.driver.findUnique.mockClear();
+    await expect(
+      service.verifyLegacyDriverSession(response.access_token),
+    ).resolves.toEqual({
+      role: "DRIVER",
+      driverId: driver.id,
+      status: driver.status,
+    });
+    expect(prisma.driver.findUnique).toHaveBeenCalledWith({
+      where: { id: driver.id },
+      select: { id: true, phone: true, status: true },
+    });
+  });
+
+  it("returns current commercial status without granting business permissions", async () => {
+    const { service, prisma } = createService();
+    const response = await service.login(driver.phone, "fixture-password");
+    for (const status of ["PENDIENTE_PAGO", "OPERATIVO", "BLOQUEADO"]) {
+      prisma.driver.findUnique.mockResolvedValueOnce({ ...driver, status });
+      await expect(
+        service.verifyLegacyDriverSession(response.access_token),
+      ).resolves.toEqual({ role: "DRIVER", driverId: driver.id, status });
+    }
+  });
+
+  it("rejects invalid signatures, expiry and incompatible session purposes before DB access", async () => {
+    const { service, prisma } = createService();
+    const payload = {
+      sub: driver.id,
+      phone: driver.phone,
+      role: "DRIVER",
+      app_metadata: { role: "DRIVER", entityId: driver.id },
+    };
+    const sign = (extra: Record<string, unknown> = {}) =>
+      jwt.sign({ ...payload, ...extra }, secret, { expiresIn: "1h" });
+    const invalid = [
+      "",
+      "fixture-malformed-token",
+      "x".repeat(8193),
+      jwt.sign(payload, "fixture-different-signing-key", {
+        expiresIn: "1h",
+      }),
+      jwt.sign(payload, secret, { expiresIn: -1 }),
+      jwt.sign(payload, secret),
+      sign({ role: "ADVERTISER" }),
+      sign({ app_metadata: { role: "DRIVER", entityId: "other-driver" } }),
+      sign({ type: "pairing" }),
+      sign({ purpose: "reset" }),
+      sign({ session_id: "fixture-oauth-session" }),
+      sign({ aud: "authenticated" }),
+      sign({ iss: "fixture-other-issuer" }),
+      sign({ phone: "" }),
+    ];
+    for (const token of invalid) {
+      await expect(
+        service.verifyLegacyDriverSession(token),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+    }
+    expect(prisma.driver.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("rejects missing or mismatched persisted identities", async () => {
+    const { service, prisma } = createService();
+    const response = await service.login(driver.phone, "fixture-password");
+    for (const current of [
+      null,
+      { ...driver, id: "other-driver" },
+      { ...driver, phone: "8095550102" },
+    ]) {
+      prisma.driver.findUnique.mockResolvedValueOnce(current);
+      await expect(
+        service.verifyLegacyDriverSession(response.access_token),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+    }
+  });
+
+  it("does not convert a database failure into a verified identity", async () => {
+    const { service, prisma } = createService();
+    const response = await service.login(driver.phone, "fixture-password");
+    prisma.driver.findUnique.mockRejectedValueOnce(
+      new Error("fixture-database-unavailable"),
+    );
+    await expect(
+      service.verifyLegacyDriverSession(response.access_token),
+    ).rejects.toThrow("fixture-database-unavailable");
   });
 
   it("rejects invalid credentials without proceeding to device or wallet lookup", async () => {

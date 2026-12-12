@@ -208,9 +208,11 @@ test("narrative cabin reuses hero V3 assets and measured screen geometry", () =>
     assert.ok(story.includes("/" + name));
     assert.ok(fs.statSync(path.join(root, "apps/advertiser/public", name)).size <= 200 * 1024);
   }
-  for (const position of ["44.53665284%", "17.21991701%", "29.66804979%",
-    "27.07468880%", "20.44444444%", "18.44444444%", "47.66666667%", "29%"]) {
-    assert.ok(heroCss.includes(position) && storyCss.includes(position), position);
+  for (const rendition of ["desktop", "mobile"]) {
+    for (const axis of ["x", "y", "w", "h"]) {
+      const coordinate = "var(--tad-cabin-" + rendition + "-" + axis + ")";
+      assert.ok(heroCss.includes(coordinate) && storyCss.includes(coordinate), coordinate);
+    }
   }
   assert.equal((story.match(/<StoryCabinPhoto brand=\{displayBrand\} \/>/g) || []).length, 2);
   assert.match(story, /onError=\{\(\) => setRendition\(null\)\}/);
@@ -221,8 +223,24 @@ test("narrative cabin reuses hero V3 assets and measured screen geometry", () =>
 });
 
 test("all four V3 cabin scenes preserve each calibrated coordinate for both renditions", () => {
-  const desktop = ["44.53665284%", "17.21991701%", "29.66804979%", "27.07468880%"];
-  const mobile = ["20.44444444%", "18.44444444%", "47.66666667%", "29%"];
+  const axes = ["x", "y", "w", "h"];
+  const expected = {
+    desktop: ["44.53665284%", "17.21991701%", "29.66804979%", "27.07468880%"],
+    mobile: ["20.44444444%", "18.44444444%", "47.66666667%", "29%"],
+  };
+  const scope = css.match(/^\.landing\s*\{([^{}]+)\}/);
+  assert.ok(scope, "Calibration must be defined on the landing root");
+  for (const rendition of ["desktop", "mobile"]) {
+    for (const [index, axis] of axes.entries()) {
+      const token = "--tad-cabin-" + rendition + "-" + axis;
+      const declarations = [...css.matchAll(new RegExp(token + "\\s*:\\s*([^;{}]+);", "g"))];
+      assert.equal(declarations.length, 1, token + " single source");
+      assert.equal(declarations[0][1].trim(), expected[rendition][index], token + " approved value");
+      assert.ok(scope[1].includes(declarations[0][0]), token + " root scope");
+    }
+  }
+  const desktop = axes.map(axis => "var(--tad-cabin-desktop-" + axis + ")");
+  const mobile = axes.map(axis => "var(--tad-cabin-mobile-" + axis + ")");
   const base = "apps/advertiser/components/landing/";
   const cases = [
     ["cabin-hero.module.css", /\.frame\[data-photo-ready="desktop"\]\s*\{([^{}]+)\}/g,

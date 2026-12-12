@@ -10,6 +10,9 @@ import {
   Body,
   BadRequestException,
   Headers,
+  Header,
+  UnauthorizedException,
+  ServiceUnavailableException,
   ForbiddenException,
   Req,
   UseGuards,
@@ -84,6 +87,34 @@ export class DriversController {
   @Roles(UserRole.ADMIN)
   async getAdminProfile(@Param("id") id: string) {
     return this.driversService.getAdminProfile(id);
+  }
+
+  /**
+   * Read-only identity check for the password-login issuer.
+   * The handler verifies the bearer itself, independently of optional auth.
+   * It does not authorize other driver operations.
+   */
+  @Public()
+  @Throttle({ default: { limit: 120, ttl: 60000 } })
+  @Header("Cache-Control", "no-store")
+  @Get("session")
+  async verifySession(@Headers("authorization") authorization?: string) {
+    const match =
+      typeof authorization === "string"
+        ? /^Bearer ([^\s]+)$/.exec(authorization)
+        : null;
+    if (!match || match[0] !== authorization) {
+      throw new UnauthorizedException("Sesión de conductor inválida.");
+    }
+    try {
+      return await this.driversService.verifyLegacyDriverSession(match[1]);
+    } catch (error: unknown) {
+      if (error instanceof UnauthorizedException) throw error;
+      this.logger.error("[DRIVER_SESSION] Verification unavailable");
+      throw new ServiceUnavailableException(
+        "No se pudo verificar la sesión del conductor.",
+      );
+    }
   }
 
   /**

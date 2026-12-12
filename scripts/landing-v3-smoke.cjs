@@ -850,6 +850,37 @@ async function main() {
       await assertInlineCookieSettings(page, 'Advertiser');
     });
 
+    await check('Hero responsive preload requests only the matching cabin photo on fresh navigation', async () => {
+      for (const width of [390, 960, 961, 1440]) {
+        const fresh = await browser.newContext({ viewport: { width, height: 844 },
+          reducedMotion: 'reduce', serviceWorkers: 'block' });
+        const freshEvidence = evidenceCollector();
+        await guardContext(fresh, base, freshEvidence);
+        const freshPage = await fresh.newPage();
+        recordErrors(freshPage, freshEvidence);
+        const requests = [];
+        freshPage.on('request', request => {
+          const pathname = new URL(request.url()).pathname;
+          if (/^\/tad-cabin-(mobile|desktop)-v3\.webp$/.test(pathname)) requests.push(pathname);
+        });
+        try {
+          const response = await freshPage.goto(base.href, { waitUntil: 'networkidle', timeout: 60_000 });
+          assert.equal(response.status(), 200);
+          await assertCabinPhoto(freshPage, 'Responsive preload ' + width);
+          const expected = '/tad-cabin-' + (width <= 960 ? 'mobile' : 'desktop') + '-v3.webp';
+          const links = await freshPage.locator('head link[rel="preload"][as="image"]').evaluateAll(nodes =>
+            nodes.filter(node => /^\/tad-cabin-(mobile|desktop)-v3\.webp$/.test(node.getAttribute('href') || ''))
+              .map(node => ({ href: node.getAttribute('href'), media: node.media,
+                matches: matchMedia(node.media || 'all').matches, priority: node.getAttribute('fetchpriority') })));
+          assert.equal(links.length, 2, 'Two media-conditioned head hints at ' + width);
+          assert.deepEqual(links.filter(link => link.matches).map(link => link.href), [expected]);
+          assert.ok(links.every(link => link.media && link.priority === 'high'));
+          assert.deepEqual(requests, [expected], 'No wrong rendition or duplicate cabin transfer at ' + width);
+          await assertNoSideEffects(fresh, freshEvidence);
+        } finally { await fresh.close(); }
+      }
+    });
+
     await check('Exterior photo does not compete with a fresh mobile hero', async () => {
       const fresh = await browser.newContext({ viewport: { width: 390, height: 844 },
         reducedMotion: 'reduce', serviceWorkers: 'block' });

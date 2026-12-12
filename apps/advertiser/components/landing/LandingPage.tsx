@@ -501,6 +501,7 @@ export default function LandingPage() {
           id="experiencia"
           className="landing-experience landing-wrap"
           aria-labelledby="experience-title"
+          tabIndex={-1}
         >
           <div className="landing-section-heading">
             <div>

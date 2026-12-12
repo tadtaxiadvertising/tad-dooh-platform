@@ -1,5 +1,9 @@
 import { ExecutionContext, UnauthorizedException } from "@nestjs/common";
 import * as jwt from "jsonwebtoken";
+import { Reflector } from "@nestjs/core";
+import { DriversController } from "../../drivers/drivers.controller";
+import { WalletController } from "../../wallet/wallet.controller";
+import { RolesGuard } from "./roles.guard";
 import { SupabaseAuthGuard } from "./supabase-auth.guard";
 import { TenantGuard } from "./tenant.guard";
 
@@ -520,6 +524,173 @@ describe("SupabaseAuthGuard token purpose isolation", () => {
       UnauthorizedException,
     );
     expect(verifyAdvertiserSession).not.toHaveBeenCalled();
+    expect(getUser).not.toHaveBeenCalled();
+  });
+});
+
+describe("Driver password session scoped hub access", () => {
+  const secret = "fixture-driver-hub-only-signing-key";
+  const reflector = new Reflector();
+  const rolesGuard = new RolesGuard(reflector);
+  const getUser = jest.fn();
+  const findUnique = jest.fn();
+  const prisma = { driver: { findUnique } };
+  const driver = {
+    id: "fixture-hub-driver",
+    phone: "8095550100",
+    status: "OPERATIVO",
+  };
+  const config = {
+    get: jest.fn((name: string) =>
+      name === "SUPABASE_JWT_SECRET" ? secret : undefined,
+    ),
+  };
+  const sign = (key = secret) =>
+    jwt.sign(
+      {
+        sub: driver.id,
+        phone: driver.phone,
+        role: "DRIVER",
+        app_metadata: { role: "DRIVER", entityId: driver.id },
+      },
+      key,
+      { expiresIn: "1h" },
+    );
+  let guard: SupabaseAuthGuard;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    findUnique.mockReset().mockResolvedValue(driver);
+    getUser.mockReset().mockResolvedValue({
+      data: { user: null },
+      error: { message: "invalid session" },
+    });
+    guard = new SupabaseAuthGuard(
+      reflector,
+      { getAnonClient: () => ({ auth: { getUser } }) } as never,
+      config as never,
+      {} as never,
+      prisma as never,
+    );
+  });
+
+  function contextFor(
+    token: string,
+    handler: Function = DriversController.prototype.getMyHub,
+    controller: Function = DriversController,
+    method = "GET",
+  ) {
+    const request: {
+      headers: { authorization: string };
+      method: string;
+      user?: { id: string; role: string; entityId: string; email: string };
+    } = {
+      headers: { authorization: "Bearer " + token },
+      method,
+    };
+    const context = {
+      getHandler: () => handler,
+      getClass: () => controller,
+      switchToHttp: () => ({ getRequest: () => request }),
+    } as unknown as ExecutionContext;
+    return { context, request };
+  }
+
+  it.each(["OPERATIVO", "PENDIENTE_PAGO"])(
+    "allows verified %s identity only for the own hub",
+    async (status) => {
+      findUnique.mockResolvedValueOnce({ ...driver, status });
+      const { context, request } = contextFor(sign());
+      await expect(guard.canActivate(context)).resolves.toBe(true);
+      expect(rolesGuard.canActivate(context)).toBe(true);
+      expect(request.user).toEqual({
+        id: driver.id,
+        role: "DRIVER",
+        entityId: driver.id,
+        email: "",
+      });
+      const getDriverHubDataById = jest.fn().mockResolvedValue({ ok: true });
+      const controller = new DriversController(
+        { getDriverHubDataById } as never,
+        {} as never,
+      );
+      await expect(controller.getMyHub(request as never)).resolves.toEqual({
+        ok: true,
+      });
+      expect(getDriverHubDataById).toHaveBeenCalledWith(driver.id);
+      expect(getUser).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not allow the same identity on other private operations", async () => {
+    const token = sign();
+    await expect(guard.canActivate(contextFor(token).context)).resolves.toBe(
+      true,
+    );
+    for (const [handler, controller, method] of [
+      [
+        DriversController.prototype.getMyTransactions,
+        DriversController,
+        "GET",
+      ],
+      [DriversController.prototype.acceptAgreement, DriversController, "POST"],
+      [WalletController.prototype.getBalance, WalletController, "GET"],
+      [WalletController.prototype.withdraw, WalletController, "POST"],
+      [WalletController.prototype.updateBank, WalletController, "PUT"],
+      [DriversController.prototype.getMyHub, DriversController, "POST"],
+    ] as const) {
+      const denied = contextFor(token, handler, controller, method);
+      const { context, request } = denied;
+      await expect(guard.canActivate(context)).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
+      expect(request.user).toBeUndefined();
+    }
+    expect(findUnique).toHaveBeenCalledTimes(1);
+    expect(getUser).not.toHaveBeenCalled();
+  });
+
+  it("rechecks commercial status rather than caching a prior acceptance", async () => {
+    const token = sign();
+    await expect(guard.canActivate(contextFor(token).context)).resolves.toBe(
+      true,
+    );
+    for (const status of ["BLOQUEADO", "UNKNOWN"]) {
+      findUnique.mockResolvedValueOnce({ ...driver, status });
+      const { context, request } = contextFor(token);
+      await expect(guard.canActivate(context)).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
+      expect(request.user).toBeUndefined();
+    }
+    expect(findUnique).toHaveBeenCalledTimes(3);
+    expect(getUser).not.toHaveBeenCalled();
+  });
+
+  it("does not restore identity after signature or dependency failure", async () => {
+    const wrongKey = sign("fixture-other-signing-key");
+    const invalid = contextFor(wrongKey);
+    await expect(guard.canActivate(invalid.context)).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(invalid.request.user).toBeUndefined();
+    expect(findUnique).not.toHaveBeenCalled();
+    findUnique.mockRejectedValueOnce(new Error("fixture-db-unavailable"));
+    const unavailable = contextFor(sign());
+    const pending = guard.canActivate(unavailable.context);
+    await expect(pending).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(unavailable.request.user).toBeUndefined();
+    expect(getUser).not.toHaveBeenCalled();
+  });
+
+  it("leaves optional public identity verification to the existing handler", async () => {
+    const { context, request } = contextFor(
+      sign(),
+      DriversController.prototype.verifySession,
+    );
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect(request.user).toBeUndefined();
+    expect(findUnique).not.toHaveBeenCalled();
     expect(getUser).not.toHaveBeenCalled();
   });
 });

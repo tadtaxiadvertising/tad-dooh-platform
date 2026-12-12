@@ -624,15 +624,11 @@ describe("Driver password session scoped hub access", () => {
 
   it("does not allow the same identity on other private operations", async () => {
     const token = sign();
-    await expect(guard.canActivate(contextFor(token).context)).resolves.toBe(
-      true,
-    );
+    const first = contextFor(token);
+    const accepted = guard.canActivate(first.context);
+    await expect(accepted).resolves.toBe(true);
     for (const [handler, controller, method] of [
-      [
-        DriversController.prototype.getMyTransactions,
-        DriversController,
-        "GET",
-      ],
+      [DriversController.prototype.getMyTransactions, DriversController, "GET"],
       [DriversController.prototype.acceptAgreement, DriversController, "POST"],
       [WalletController.prototype.getBalance, WalletController, "GET"],
       [WalletController.prototype.withdraw, WalletController, "POST"],
@@ -652,9 +648,9 @@ describe("Driver password session scoped hub access", () => {
 
   it("rechecks commercial status rather than caching a prior acceptance", async () => {
     const token = sign();
-    await expect(guard.canActivate(contextFor(token).context)).resolves.toBe(
-      true,
-    );
+    const first = contextFor(token);
+    const accepted = guard.canActivate(first.context);
+    await expect(accepted).resolves.toBe(true);
     for (const status of ["BLOQUEADO", "UNKNOWN"]) {
       findUnique.mockResolvedValueOnce({ ...driver, status });
       const { context, request } = contextFor(token);

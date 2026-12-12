@@ -579,6 +579,15 @@ function landingComponentHarness({ signupEnabled = false } = {}) {
             hookValues[index] = typeof value === 'function' ? value(hookValues[index]) : value;
           }];
         },
+        useMemo(factory, dependencies) {
+          const index = hookIndex++;
+          const previous = hookValues[index];
+          if (!previous || previous.dependencies.length !== dependencies.length ||
+              dependencies.some((value, i) => !Object.is(value, previous.dependencies[i]))) {
+            hookValues[index] = { value: factory(), dependencies: [...dependencies] };
+          }
+          return hookValues[index].value;
+        },
         useRef(initial) {
           const index = hookIndex++;
           if (!(index in hookValues)) hookValues[index] = { current: initial };
@@ -677,25 +686,45 @@ test('referral receipt explains pending server validation without changing the b
   }
 });
 
-test('landing uses one impact projection per render and retains illustrative totals', () => {
+test('landing reuses the illustrative impact projection until a commercial input changes', () => {
   const harness = landingComponentHarness();
+  harness.window.location.search = '?ref=DRIVER_FIXTURE';
   harness.render();
   assert.equal(harness.projectionCalls, 1);
   const total = () => Number(harness.control('budget-total').children.replace(/\D/g, ''));
   assert.equal(total(), 15000);
-  harness.control('hero-brand-name').onChange({ target: { value: 'Café TAD' } });
-  harness.render();
-  assert.equal(harness.projectionCalls, 2);
-  assert.equal(total(), 15000);
+  harness.render(); // Referral effect does not affect the illustrative subtotal.
+  assert.equal(harness.projectionCalls, 1);
+  for (const [id, value] of [
+    ['hero-brand-name', 'Café TAD'],
+    ['hero-brand-name', 'Café TAD Santiago'],
+    ['campaign-city', 'stgo'],
+    ['campaign-objective', 'local'],
+  ]) {
+    harness.control(id).onChange({ target: { value } });
+    harness.render();
+    assert.equal(harness.projectionCalls, 1, id);
+    assert.equal(total(), 15000, id);
+  }
   harness.control('campaign-production').onChange({ target: { checked: true } });
   harness.render();
-  assert.equal(harness.projectionCalls, 3);
+  assert.equal(harness.projectionCalls, 2);
   assert.equal(total(), 17500);
   harness.control('campaign-screens').onChange({ target: { value: '12' } });
+  harness.render();
+  assert.equal(harness.projectionCalls, 3);
+  assert.equal(total(), 62500);
   harness.control('campaign-months').onChange({ target: { value: '4' } });
   harness.render();
   assert.equal(harness.projectionCalls, 4);
   assert.equal(total(), 122500);
+  harness.control('campaign-production').onChange({ target: { checked: false } });
+  harness.render();
+  assert.equal(harness.projectionCalls, 5);
+  assert.equal(total(), 120000);
+  harness.render();
+  assert.equal(harness.projectionCalls, 5);
+  assert.equal(total(), 120000);
 });
 
 test('budget continuation respects signup gate and attributes clicks without personal data', () => {

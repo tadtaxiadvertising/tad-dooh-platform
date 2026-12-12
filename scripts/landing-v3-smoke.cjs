@@ -1340,6 +1340,44 @@ async function main() {
       assert.equal(await steps.nth(3).getAttribute('aria-pressed'), 'true');
     });
 
+    await check('Advertiser conversion links focus the budget region without losing state', async () => {
+      const originalViewport = page.viewportSize();
+      const target = page.locator('#experiencia');
+      const heading = page.locator('#experience-title');
+      const brand = page.locator('#hero-brand-name');
+      const beforeBrand = await brand.inputValue();
+      const beforeBudget = await page.locator('#budget-total').innerText();
+      const links = [
+        page.locator('.landing-hero-actions a[href="#experiencia"]'),
+        page.locator('#interaccion-qr a[href="#experiencia"]'),
+        page.locator('section[aria-labelledby="creative-preview-title"] a[href="#experiencia"]'),
+        page.locator('#como-funciona a[href="#experiencia"]'),
+      ];
+      assert.equal(await target.getAttribute('tabindex'), '-1');
+      try {
+        for (const width of [390, 1440]) {
+          await page.setViewportSize({ width, height: 844 });
+          for (const link of links) {
+            assert.equal(await link.count(), 1);
+            await link.focus();
+            await link.press('Enter');
+            await page.waitForFunction(() => location.hash === '#experiencia' &&
+              document.activeElement === document.getElementById('experiencia'));
+            assert.equal(await target.evaluate(element => element.matches(':focus-visible')), true);
+            const outline = await target.evaluate(element => getComputedStyle(element).outlineColor);
+            assert.equal(outline, 'rgb(23, 23, 23)');
+            await heading.evaluate(element => {
+              if (!element.isConnected) throw new Error('Budget heading must remain attached');
+            });
+            assert.equal(await brand.inputValue(), beforeBrand);
+            assert.equal(await page.locator('#budget-total').innerText(), beforeBudget);
+          }
+        }
+      } finally {
+        await page.setViewportSize(originalViewport);
+      }
+    });
+
     await check('Creative Studio keeps keyboard focus and previews a local image', async () => {
       const input = page.locator('#creative-preview-file');
       const studio = page.locator('section[aria-labelledby="creative-preview-title"]');

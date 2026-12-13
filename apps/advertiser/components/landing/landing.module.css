@@ -923,3 +923,18 @@
   outline: 3px solid #171717;
   outline-offset: -3px;
 }
+
+/* Same reading scale as Driver, adapted to the light editorial canvas. */
+.landing :global(.landing-steps p),
+.landing :global(.landing-faq details p),
+.landing :global(.landing-faq > div > p:last-child) {
+  font-size: 15px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.landing :global(.landing-faq summary) {
+  font-size: 16px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.landing :global(.landing-faq summary > span) { flex-shrink: 0; }

@@ -329,3 +329,10 @@
 @media (prefers-reduced-motion: reduce) {
   .revealEdge { display: none; }
 }
+
+/* Static chapters have room to breathe; preserve the pinned desktop stage. */
+.section .staticCard > p {
+  font-size: 15px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}

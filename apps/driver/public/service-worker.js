@@ -1,7 +1,7 @@
 // apps/driver/public/service-worker.js
 // VERSIÓN: v12-shelter — Cache LRU + Tamaño limitado
 const CACHE_NAME = 'tad-driver-v12';
-const OFFLINE_URL = '/driver/dashboard';
+const NAVIGATION_SHELLS = new Set(['/', '/driver/dashboard']);
 
 // SHELTER C-D1: Límites de caché para prevenir memory leaks en FullyKiosk
 const MAX_CACHE_ITEMS = 50;          // Máximo 50 entradas en caché
@@ -9,8 +9,6 @@ const MAX_CACHEABLE_SIZE = 512000;   // 500KB — no cachear archivos mayores
 
 // Archivos pre-cacheados en la instalación
 const PRE_CACHE_URLS = [
-  '/',
-  '/driver/dashboard',
   '/favicon.svg',
   '/icons/icon.svg',
   '/manifest.json',
@@ -18,7 +16,24 @@ const PRE_CACHE_URLS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRE_CACHE_URLS))
+    caches.open(CACHE_NAME).then(async (cache) => {
+      await cache.addAll(PRE_CACHE_URLS);
+      // Optional shells must not poison install on redirect or outage.
+      await Promise.all([...NAVIGATION_SHELLS].map(async (pathname) => {
+        try {
+          const request = new Request(new URL(pathname, self.location.origin), {
+            credentials: 'same-origin',
+            cache: 'no-store',
+          });
+          const response = await fetch(request);
+          if (isReusableNavigation(request, response)) {
+            await cache.put(request, response.clone());
+          }
+        } catch {
+          // The first eligible online navigation can fill this shell.
+        }
+      }));
+    })
   );
   // Toma control inmediamente sin esperar que el SW anterior expire
   self.skipWaiting();
@@ -53,6 +68,61 @@ async function trimCache(cacheName, maxItems) {
   }
 }
 
+// CacheStorage does not enforce HTTP cache directives automatically.
+function isReusableNavigation(request, response) {
+  const target = new URL(request.url);
+  if (target.origin !== self.location.origin ||
+      !NAVIGATION_SHELLS.has(target.pathname) || target.search) return false;
+  if (!response || response.status !== 200 || response.redirected ||
+      response.url !== target.href) return false;
+  const cacheControl = response.headers.get('cache-control') || '';
+  const vary = response.headers.get('vary') || '';
+  if (/(?:^|,)\s*(?:no-store|private|no-cache)\b/i.test(cacheControl) ||
+      /(?:^|,)\s*(?:cookie|authorization|\*)\s*(?:,|$)/i.test(vary)) return false;
+  const type = response.headers.get('content-type') || '';
+  return /^text\/html(?:;|$)/i.test(type);
+}
+
+function offlineResponse() {
+  return new Response('Offline', {
+    status: 503,
+    statusText: 'Offline',
+    headers: { 'Cache-Control': 'no-store' },
+  });
+}
+
+async function navigate(request) {
+  // Only a transport failure permits recovery of an exact known shell.
+  let network;
+  try {
+    network = await fetch(request, { cache: 'no-store' });
+  } catch {
+    try {
+      const cache = await caches.open(CACHE_NAME);
+      const cached = await cache.match(request);
+      if (isReusableNavigation(request, cached)) return cached;
+    } catch {
+      // Storage failure is not a successful authentication.
+    }
+    return offlineResponse();
+  }
+
+  // HTTP responses are authoritative; cache failures cannot hide them.
+  try {
+    const cache = await caches.open(CACHE_NAME);
+    if (isReusableNavigation(request, network)) {
+      await cache.put(request, network.clone());
+      await trimCache(CACHE_NAME, MAX_CACHE_ITEMS);
+    } else if (network.redirected || network.type === 'opaqueredirect' ||
+        [401, 403].includes(network.status) || network.status === 200) {
+      await cache.delete(request);
+    }
+  } catch {
+    // The network response remains usable.
+  }
+  return network;
+}
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
@@ -66,9 +136,14 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  if (url.origin !== self.location.origin) return;
+
+  if (request.mode === 'navigate') {
+    event.respondWith(navigate(request));
+    return;
+  }
+
   const isDashboardAsset =
-    request.mode === 'navigate' ||
-    url.pathname.startsWith('/driver/dashboard') ||
     url.pathname.startsWith('/_next/static/') ||
     ['script', 'style', 'image', 'font'].includes(request.destination);
 
@@ -80,7 +155,8 @@ self.addEventListener('fetch', (event) => {
 
       const networkPromise = fetch(request)
         .then(async (networkResponse) => {
-          if (networkResponse.ok) {
+          if (networkResponse.ok && !networkResponse.redirected &&
+              !/(?:^|,)\s*(?:no-store|private|no-cache)\b/i.test(networkResponse.headers.get('cache-control') || '')) {
             const size = parseInt(networkResponse.headers.get('content-length') || '0', 10);
             const canCacheBySize = !size || size <= MAX_CACHEABLE_SIZE;
             if (canCacheBySize) {
@@ -100,11 +176,6 @@ self.addEventListener('fetch', (event) => {
       const network = await networkPromise;
       if (network) return network;
 
-      if (request.mode === 'navigate') {
-        const offlineFallback = await cache.match(OFFLINE_URL);
-        if (offlineFallback) return offlineFallback;
-      }
-
       return new Response('Offline', { status: 503, statusText: 'Offline' });
     })());
     return;
@@ -115,9 +186,6 @@ self.addEventListener('fetch', (event) => {
     fetch(request).catch(async () => {
       const cached = await caches.match(request);
       if (cached) return cached;
-      if (request.mode === 'navigate') {
-        return caches.match(OFFLINE_URL);
-      }
       return new Response('Offline', { status: 503, statusText: 'Offline' });
     })
   );

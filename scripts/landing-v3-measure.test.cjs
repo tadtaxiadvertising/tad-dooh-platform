@@ -349,19 +349,56 @@ test('passenger cabin diagnostic records distance and exact local resource witho
   assert.equal(lab.passengerCabinEvidence([], { ...image, currentSrc: url.replace('tad-driver-passenger-cabin-v1', 'other') }, 844, 0), null);
 });
 
-test('coverage merges overlapping ranges and never reports source or query strings', () => {
+test('CSS coverage merges overlapping ranges and never reports source or query strings', () => {
   const base = new URL('http://127.0.0.1:3003/');
   const entries = [
-    { url: base.href + '_next/static/chunks/example.js?private-query=1', text: 'private-source-text',
+    { url: base.href + '_next/static/css/example.css?private-query=1', text: 'private-source-text',
       ranges: [{ start: 0, end: 5 }, { start: 3, end: 8 }, { start: 10, end: 12 },
         { start: -1, end: 4 }, { start: 12, end: 100 }, { start: 1.5, end: 4 }] },
-    { url: 'https://remote.invalid/_next/static/chunks/remote.js', text: 'remote', ranges: [{ start: 0, end: 6 }] },
-    { url: base.href + '_next/static/css/example.css', text: 'css-text', ranges: [] },
-    { url: '', text: 'anonymous', ranges: [] },
+    { url: 'https://remote.invalid/_next/static/css/remote.css', text: 'remote', ranges: [{ start: 0, end: 6 }] },
   ];
-  const js = summarizeCoverage(entries, base, 'js');
-  assert.deepEqual(js, { entries: 1, sourceCodeUnits: 19, coveredCodeUnits: 10,
-    files: [{ path: '/_next/static/chunks/example.js', sourceCodeUnits: 19, coveredCodeUnits: 10 }] });
-  assert.equal(summarizeCoverage(entries, base, 'css').coveredCodeUnits, 0);
-  assert.doesNotMatch(JSON.stringify(js), /private-query|private-source|remote/);
+  const css = summarizeCoverage(entries, base, 'css');
+  assert.deepEqual(css, { status: 'OBSERVED', entries: 1, unavailableEntries: 0,
+    sourceCodeUnits: 19, coveredCodeUnits: 10,
+    files: [{ path: '/_next/static/css/example.css', sourceCodeUnits: 19, coveredCodeUnits: 10 }] });
+  assert.doesNotMatch(JSON.stringify(css), /private-query|private-source|remote/);
+});
+
+test('V8 JavaScript coverage honors nested zero-count blocks and nested executed functions', () => {
+  const base = new URL('http://127.0.0.1:3003/');
+  const range = (startOffset, endOffset, count) => ({ startOffset, endOffset, count });
+  const entry = {
+    url: base.href + '_next/static/chunks/example.js?private-query=1',
+    source: 'private-source-text!',
+    functions: [
+      { functionName: 'private-function', ranges: [range(0, 20, 1), range(5, 15, 0)] },
+      { functionName: 'nested', ranges: [range(8, 10, 1)] },
+      { functionName: 'duplicate', ranges: [range(8, 10, 1)] },
+    ],
+  };
+  const js = summarizeCoverage([entry], base, 'js');
+  assert.deepEqual(js, { status: 'OBSERVED', entries: 1, unavailableEntries: 0,
+    sourceCodeUnits: 20, coveredCodeUnits: 12,
+    files: [{ path: '/_next/static/chunks/example.js', sourceCodeUnits: 20, coveredCodeUnits: 12 }] });
+  assert.doesNotMatch(JSON.stringify(js), /private-query|private-source|private-function/);
+  const absent = summarizeCoverage([], base, 'js');
+  assert.equal(absent.status, 'UNAVAILABLE');
+  assert.equal(absent.coveredCodeUnits, null);
+  const oldShape = summarizeCoverage([{ url: entry.url, text: entry.source, ranges: [] }], base, 'js');
+  assert.equal(oldShape.status, 'UNAVAILABLE');
+  assert.equal(oldShape.unavailableEntries, 1);
+  const zero = summarizeCoverage([{ ...entry, functions: [{ ranges: [range(0, 20, 0)] }] }], base, 'js');
+  assert.equal(zero.coveredCodeUnits, 0);
+  for (const invalid of [
+    [range(0, 21, 1)], [range(0, 10, 1), range(5, 15, 0)],
+    [range(0, 20, 1), range(0, 20, 0)], [range(0, 20, -1)], [],
+  ]) {
+    const other = { ...entry, url: base.href + '_next/static/chunks/other.js',
+      functions: [{ ranges: invalid }] };
+    const partial = summarizeCoverage([entry, other], base, 'js');
+    assert.equal(partial.status, 'PARTIAL');
+    assert.equal(partial.unavailableEntries, 1);
+    assert.equal(partial.coveredCodeUnits, null);
+    assert.equal(partial.files[0].coveredCodeUnits, 12);
+  }
 });

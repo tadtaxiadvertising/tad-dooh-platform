@@ -416,31 +416,74 @@ async function advertiserInteractionSample(page) {
   return results;
 }
 
+// V8 block coverage includes nested unexecuted ranges inside executed functions.
+// Counting the union of positive ranges alone overstates execution.
+function countExecutedV8(functions, total) {
+  if (!Array.isArray(functions) || !functions.length) return null;
+  const unique = new Map();
+  for (const fn of functions) {
+    if (!Array.isArray(fn.ranges) || !fn.ranges.length) return null;
+    for (const range of fn.ranges) {
+      const { startOffset: start, endOffset: end, count } = range;
+      if (![start, end, count].every(Number.isSafeInteger)
+          || start < 0 || end <= start || end > total || count < 0) return null;
+      const key = start + ':' + end;
+      const existing = unique.get(key);
+      // Identical bounds with conflicting execution states are ambiguous.
+      if (existing && existing.executed !== (count > 0)) return null;
+      unique.set(key, { start, end, executed: count > 0 });
+    }
+  }
+  const ranges = [...unique.values()].sort((a, b) => a.start - b.start || b.end - a.end);
+  const stack = [];
+  let covered = 0;
+  for (const range of ranges) {
+    while (stack.length && stack.at(-1).end <= range.start) stack.pop();
+    const parent = stack.at(-1);
+    if (parent && range.end > parent.end) return null; // crossing, not nested
+    const length = range.end - range.start;
+    if (range.executed && !parent?.executed) covered += length;
+    if (!range.executed && parent?.executed) covered -= length;
+    stack.push(range);
+  }
+  return covered >= 0 && covered <= total ? covered : null;
+}
+
 // Coverage offsets are UTF-16 code units, not transferred or gzip bytes.
-// Keep only local build asset paths and numeric aggregates; never report source.
+// Playwright exposes distinct CSS and V8 JavaScript coverage contracts.
 function summarizeCoverage(entries, base, kind) {
   assert.ok(['js', 'css'].includes(kind));
   const files = [];
+  let unavailableEntries = 0;
   for (const entry of entries) {
     let url;
     try { url = new URL(entry.url); } catch { continue; }
     if (url.origin !== base.origin || !url.pathname.startsWith('/_next/static/')
-        || !url.pathname.endsWith('.' + kind) || typeof entry.text !== 'string') continue;
-    const total = entry.text.length;
-    const ranges = entry.ranges.filter(r => Number.isSafeInteger(r.start) && Number.isSafeInteger(r.end)
-      && r.start >= 0 && r.end > r.start && r.end <= total).sort((a, b) => a.start - b.start);
-    let used = 0;
-    let end = 0;
-    for (const range of ranges) {
-      used += Math.max(0, range.end - Math.max(end, range.start));
-      end = Math.max(end, range.end);
+        || !url.pathname.endsWith('.' + kind)) continue;
+    const source = kind === 'js' ? entry.source : entry.text;
+    if (typeof source !== 'string' || !source.length) { unavailableEntries++; continue; }
+    const total = source.length;
+    let used;
+    if (kind === 'js') {
+      used = countExecutedV8(entry.functions, total);
+    } else if (Array.isArray(entry.ranges)) {
+      const ranges = entry.ranges.filter(r => Number.isSafeInteger(r.start) && Number.isSafeInteger(r.end)
+        && r.start >= 0 && r.end > r.start && r.end <= total).sort((a, b) => a.start - b.start);
+      used = 0;
+      let end = 0;
+      for (const range of ranges) {
+        used += Math.max(0, range.end - Math.max(end, range.start));
+        end = Math.max(end, range.end);
+      }
     }
+    if (!Number.isSafeInteger(used)) { unavailableEntries++; continue; }
     files.push({ path: url.pathname, sourceCodeUnits: total, coveredCodeUnits: used });
   }
+  const status = !files.length ? 'UNAVAILABLE' : unavailableEntries ? 'PARTIAL' : 'OBSERVED';
   return {
-    entries: files.length,
-    sourceCodeUnits: files.reduce((sum, file) => sum + file.sourceCodeUnits, 0),
-    coveredCodeUnits: files.reduce((sum, file) => sum + file.coveredCodeUnits, 0),
+    status, entries: files.length, unavailableEntries,
+    sourceCodeUnits: status === 'OBSERVED' ? files.reduce((sum, file) => sum + file.sourceCodeUnits, 0) : null,
+    coveredCodeUnits: status === 'OBSERVED' ? files.reduce((sum, file) => sum + file.coveredCodeUnits, 0) : null,
     files: files.sort((a, b) => b.sourceCodeUnits - a.sourceCodeUnits),
   };
 }
@@ -486,8 +529,14 @@ async function landingCoverage(browser, base, bundle) {
       const js = await page.coverage.stopJSCoverage();
       const css = await page.coverage.stopCSSCoverage();
       await assertNoSideEffects(context, evidence);
-      scenarios.push({ ...scenario, js: summarizeCoverage(js, base, 'js'),
-        css: summarizeCoverage(css, base, 'css') });
+      const jsSummary = summarizeCoverage(js, base, 'js');
+      const cssSummary = summarizeCoverage(css, base, 'css');
+      // A green lab must not silently report zero entries for a hydrated portal.
+      assert.ok(jsSummary.entries > 0 && jsSummary.files.some(file => file.coveredCodeUnits > 0),
+        'No valid executed local JavaScript coverage was collected.');
+      assert.ok(cssSummary.entries > 0 && cssSummary.files.some(file => file.coveredCodeUnits > 0),
+        'No valid local CSS coverage was collected.');
+      scenarios.push({ ...scenario, js: jsSummary, css: cssSummary });
     } finally {
       await context.close();
     }

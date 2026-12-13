@@ -761,3 +761,87 @@ test('driver hub discards a late snapshot after the local identity changes', asy
   assert.equal(h.values.get('fixture-offline-queue'), 'untouched');
   cleanup();
 });
+
+function queryScopeHarness() {
+  const values = new Map([['fixture-offline-queue', 'untouched']]);
+  const storage = { getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value) };
+  const persisters = [];
+  const clients = [];
+  let session = null;
+  const component = () => null;
+  const jsx = (type, props, key) => ({ type, props: props || {}, key });
+  const AuthProvider = component;
+  const QueryClientProvider = () => null;
+  const PersistQueryClientProvider = () => null;
+  const app = loadTs('apps/driver/components/app/PrivateDriverApp.tsx', {
+    window: { localStorage: storage },
+    imports: {
+      'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: Symbol('Fragment') },
+      react: { useState: initializer => [initializer(), () => {}], useEffect() {} },
+      '@tad/ui': { AuthProvider, useAuth: () => ({ session }), useAntigravity() {},
+        CookieBanner: component, ConsentAnalytics: component },
+      '@tanstack/react-query': { QueryClientProvider, QueryClient: class {
+        constructor(options) { this.options = options; clients.push(this); }
+      } },
+      '@tanstack/react-query-persist-client': { PersistQueryClientProvider },
+      '@tanstack/query-sync-storage-persister': { createSyncStoragePersister(options) {
+        persisters.push(options); return options;
+      } },
+      sonner: { Toaster: component },
+      '@tad/logging': { logger: null },
+      '@/contexts/NotificationContext': { NotificationProvider: component },
+      '@/components/Notifications/NotificationToast': { NotificationToast: component },
+      '@/components/Notifications/NotificationCenter': { NotificationCenter: component },
+    },
+  }).default;
+  const tree = app({ Component: component, pageProps: {}, router: { pathname: '/driver/dashboard' } });
+  const auth = tree.props.children.find(node => node.type === AuthProvider);
+  assert.ok(auth);
+  const scoped = auth.props.children;
+  return {
+    values, persisters, clients, QueryClientProvider, PersistQueryClientProvider,
+    select(id, entityId, role = 'DRIVER') {
+      session = id ? { user: { id, app_metadata: { role, entityId } } } : null;
+      return scoped.type(scoped.props);
+    },
+    mount(root) { return root.type(root.props); },
+  };
+}
+
+test('driver query providers partition persistent and in-memory state by identity', () => {
+  const h = queryScopeHarness();
+  const a = h.select('auth-A', 'fixture-A');
+  const pa = h.mount(a);
+  const b = h.select('auth-B', 'fixture-B');
+  const pb = h.mount(b);
+  assert.notEqual(a.key, b.key);
+  assert.notEqual(pa.props.client, pb.props.client);
+  assert.equal(pa.type, h.PersistQueryClientProvider);
+  assert.equal(pb.type, h.PersistQueryClientProvider);
+  assert.notEqual(h.persisters[0].key, h.persisters[1].key);
+  assert.ok(h.persisters.every(p => p.key.startsWith('TAD_DRIVER_QUERY_V2:')));
+  assert.equal(h.select('auth-B', 'fixture-B').key, b.key);
+  const guest = h.mount(h.select(null, null));
+  assert.equal(guest.type, h.QueryClientProvider);
+  assert.equal(h.persisters.length, 2);
+  assert.equal(h.values.get('fixture-offline-queue'), 'untouched');
+});
+
+test('driver query persistence is limited to the known successful local draft', () => {
+  const h = queryScopeHarness();
+  const root = h.mount(h.select('auth-A', 'fixture-A'));
+  const { shouldDehydrateQuery, shouldDehydrateMutation } = root.props.persistOptions.dehydrateOptions;
+  assert.equal(shouldDehydrateQuery({ queryKey: ['onboarding-fleet'], state: { status: 'success' } }), true);
+  for (const queryKey of [['wallet'], ['drivers'], ['onboarding-fleet', 'other']]) {
+    assert.equal(shouldDehydrateQuery({ queryKey, state: { status: 'success' } }), false);
+  }
+  assert.equal(shouldDehydrateQuery({ queryKey: ['onboarding-fleet'], state: { status: 'pending' } }), false);
+  assert.equal(shouldDehydrateMutation({ state: { isPaused: true } }), false);
+  h.values.set('tad_driver_token', 'fixture-only');
+  h.values.set('tad_driver_user', JSON.stringify({ role: 'DRIVER', entityId: 'fixture-B' }));
+  assert.equal(h.mount(h.select('auth-A', 'fixture-A')).type, h.QueryClientProvider);
+  assert.equal(h.mount(h.select(null, null)).type, h.QueryClientProvider);
+  assert.equal(h.mount(h.select('auth-B', 'fixture-B', 'ADMIN')).type, h.QueryClientProvider);
+  assert.equal(h.persisters.length, 1);
+});

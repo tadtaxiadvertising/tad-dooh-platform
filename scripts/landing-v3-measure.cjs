@@ -18,6 +18,7 @@ const { localBaseUrl, loadChromium, outsideDirectory, gitSha, guardContext,
   evidenceCollector, recordErrors, assertNoSideEffects, rejectCookies } = require('./landing-v3-smoke.cjs');
 
 const { DRIVER_HERO_WIDTHS, summarizeDriverHero } = require('./driver-hero-evidence.cjs');
+const { createHeroProfiles, heroFixture, compareHeroPair } = require('./driver-hero-counterfactual.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 function measurementPortal(value = 'advertiser') {
@@ -746,9 +747,71 @@ async function earlyCinematicNavigation(browser, base, bundle) {
   }
 }
 
+// Isolated markup counterfactual: never rewrite or navigate to a real application route.
+async function driverHeroFixtureSample(browser, base, profile, live) {
+  const context = await browser.newContext({ viewport: live.viewport, deviceScaleFactor: 2,
+    reducedMotion: 'reduce', serviceWorkers: 'block', javaScriptEnabled: false });
+  try {
+    const evidence = evidenceCollector();
+    await guardContext(context, base, evidence);
+    const fixtureUrl = new URL('/__tad_driver_hero_counterfactual__', base);
+    const html = heroFixture(base.origin, profile, live.renderedWidth);
+    await context.route(fixtureUrl.href, route => route.request().method() === 'GET'
+      ? route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: html })
+      : route.abort('blockedbyclient'));
+    const page = await context.newPage();
+    recordErrors(page, evidence);
+    const session = await context.newCDPSession(page);
+    await session.send('Network.enable');
+    await session.send('Network.emulateNetworkConditions', { offline: false, latency: 150,
+      downloadThroughput: 200 * 1024, uploadThroughput: 75 * 1024, connectionType: 'cellular4g' });
+    await session.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+    const response = await page.goto(fixtureUrl.href, { waitUntil: 'networkidle', timeout: 60_000 });
+    assert.equal(response.status(), 200);
+    assert.equal(page.url(), fixtureUrl.href);
+    const image = page.locator('img');
+    await image.evaluate(element => element.decode());
+    const observed = await image.evaluate(element => ({
+      origin: location.origin, currentSrc: element.currentSrc, renderedWidth: element.getBoundingClientRect().width,
+      dpr: devicePixelRatio, complete: element.complete, naturalWidth: element.naturalWidth,
+      resources: performance.getEntriesByType('resource').map(entry => ({
+        name: entry.name, startTime: entry.startTime, responseEnd: entry.responseEnd,
+        transferSize: entry.transferSize, encodedBodySize: entry.encodedBodySize,
+      })),
+    }));
+    assert.equal(observed.dpr, 2);
+    const hero = summarizeDriverHero(observed);
+    assert.ok(hero, 'Counterfactual must decode the approved local image.');
+    await assertNoSideEffects(context, evidence);
+    return hero;
+  } finally {
+    await context.close();
+  }
+}
+
+async function driverHeroCounterfactual(browser, base, emitted, samples) {
+  const { getImageProps } = require('../apps/driver/node_modules/next/image');
+  const profiles = createHeroProfiles(base.origin, emitted, getImageProps);
+  const pairs = [];
+  for (const live of samples) {
+    const legacy = await driverHeroFixtureSample(browser, base, profiles.legacy, live);
+    const current = await driverHeroFixtureSample(browser, base, profiles.current, live);
+    pairs.push({ viewport: live.viewport, legacy, current, ...compareHeroPair(live, legacy, current) });
+  }
+  return { status: pairs.every(pair => pair.status === 'COMPARABLE') ? 'COMPARABLE' : 'PARTIAL',
+    pairs, freshContexts: true, deviceScaleFactor: 2, cpuSlowdown: 4,
+    network: { latencyMs: 150, downloadBytesPerSecond: 204800, uploadBytesPerSecond: 76800 },
+    limitations: ['Same-build isolated markup counterfactual, not a historical build comparison.',
+      'Actual Next optimizer and generated candidates; current fixture must match live selected variant and encoded bytes.',
+      'One observation per profile and width. No full-page timing or field metric claim.',
+      'Optimizer disk cache may be warm; do not attribute timing deltas to sizes.'] };
+}
+
 // Separate cold-context diagnostic; do not mix with the standard mobile medians.
 async function driverHeroResponsiveSamples(browser, base, bundle) {
   const samples = [];
+  const compare = process.env.LANDING_MEASURE_DRIVER_HERO_COUNTERFACTUAL === 'true';
+  let emitted;
   for (const width of DRIVER_HERO_WIDTHS) {
     const context = await browser.newContext({ viewport: { width, height: 844 },
       deviceScaleFactor: 2, reducedMotion: 'reduce', serviceWorkers: 'block' });
@@ -785,13 +848,21 @@ async function driverHeroResponsiveSamples(browser, base, bundle) {
       assert.equal(observed.dpr, 2);
       const hero = summarizeDriverHero(observed);
       assert.ok(hero, 'Responsive diagnostic must observe the decoded local Next hero image.');
+      if (compare) {
+        const attrs = await image.evaluate(element => ({ src: element.getAttribute('src'),
+          srcSet: element.getAttribute('srcset'), sizes: element.getAttribute('sizes') }));
+        if (emitted) assert.deepEqual(attrs, emitted, 'Hero candidates must be stable across widths.');
+        else emitted = attrs;
+      }
       await assertNoSideEffects(context, evidence);
       samples.push({ viewport: { width, height: 844 }, runtimeMatchesBuild: identity.matches, ...hero });
     } finally {
       await context.close();
     }
   }
-  return { status: 'OBSERVED', samples, freshContexts: true, deviceScaleFactor: 2,
+  const counterfactual = compare ? await driverHeroCounterfactual(browser, base, emitted, samples)
+    : { status: 'NOT RUN', reason: 'Opt-in isolated comparison not requested.' };
+  return { status: 'OBSERVED', samples, counterfactual, freshContexts: true, deviceScaleFactor: 2,
     cpuSlowdown: 4, network: { latencyMs: 150, downloadBytesPerSecond: 204800, uploadBytesPerSecond: 76800 },
     limitations: ['One observation per width; not mobile median or field metrics.',
       'Current build only; compare with independently measured baseline using identical conditions.',

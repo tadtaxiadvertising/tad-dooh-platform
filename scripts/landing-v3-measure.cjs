@@ -188,13 +188,17 @@ function compareLabReports(current, baseline) {
       shape(s).every(v => Number.isFinite(v) && v > 0) &&
       JSON.stringify(shape(s)) === JSON.stringify(shape(samples[0]))))
     return unavailable('Viewport, hardware concurrency or runtime identity differs.');
+  const resourceMetrics = ['transferredBytes', 'encodedResourceBytes', 'resourceCount', 'scriptResourceCount'];
   const summarize = (list, key) => {
     const values = list.map(sample => sample[key]);
-    if (!values.every(v => Number.isFinite(v) && v >= 0 && (key === 'cls' || v > 0))) return null;
+    const valid = resourceMetrics.includes(key)
+      ? v => Number.isSafeInteger(v) && v >= 0
+      : v => Number.isFinite(v) && v >= 0 && (key === 'cls' || v > 0);
+    if (!values.every(valid)) return null;
     return { median: medianFinite(values), min: Math.min(...values), max: Math.max(...values) };
   };
   const metrics = {};
-  for (const key of ['lcpMs', 'fcpMs', 'cls']) {
+  for (const key of ['lcpMs', 'fcpMs', 'cls', ...resourceMetrics]) {
     const previous = summarize(b.samples, key);
     const observed = summarize(a.samples, key);
     if (!previous || !observed) { metrics[key] = null; continue; }

@@ -249,6 +249,15 @@ function TaxiScrollStoryContent({ city, brandName, onQrClick }: Props) {
     const reveal = sceneBlend(scrollYProgress.get(), ...TAXI_TO_TABLET);
     return `inset(0 0 0 ${100 * (1 - reveal)}%)`;
   });
+  // A restrained editorial edge follows the same complementary masks.
+  const revealEdgeLeft = useTransform(() => {
+    const reveal = sceneBlend(scrollYProgress.get(), ...TAXI_TO_TABLET);
+    return `${100 * (1 - reveal)}%`;
+  });
+  const revealEdgeOpacity = useTransform(() => {
+    const reveal = sceneBlend(scrollYProgress.get(), ...TAXI_TO_TABLET);
+    return 4 * reveal * (1 - reveal);
+  });
   const taxiOpacity = useTransform(() =>
     scrollYProgress.get() < TAXI_TO_TABLET[1] ? 1 : 0,
   );
@@ -430,6 +439,11 @@ function TaxiScrollStoryContent({ city, brandName, onQrClick }: Props) {
                 <StoryCabinPhoto brand={displayBrand} />
               </m.div>
             </m.div>
+            <m.div
+              className={styles.revealEdge}
+              data-story-reveal-edge
+              style={{ left: revealEdgeLeft, opacity: revealEdgeOpacity }}
+            />
             <m.div
               data-tad-stage="report"
               className={styles.reportScene}

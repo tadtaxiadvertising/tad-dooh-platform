@@ -232,6 +232,16 @@ test("advertiser static narrative has a numbered editorial route without hiding 
   assert.match(css, /\.staticChapterLabel > strong \{[\s\S]*?color: #171717;\s*background: #ffd400;/);
 });
 
+test("cinematic wipe edge follows the complementary reveal and remains decorative", () => {
+  const story = read("apps/advertiser/components/landing/TaxiScrollStory.tsx");
+  const css = read("apps/advertiser/components/landing/taxi-scroll-story.module.css");
+  assert.match(story, /const revealEdgeLeft = useTransform\(\(\) => \{\s*const reveal = sceneBlend\(scrollYProgress.get\(\), \.\.\.TAXI_TO_TABLET\);/);
+  assert.match(story, /return 4 \* reveal \* \(1 - reveal\);/);
+  assert.match(story, /data-story-reveal-edge\s*style=\{\{ left: revealEdgeLeft, opacity: revealEdgeOpacity \}\}/);
+  assert.match(css, /\.revealEdge \{[\s\S]*?pointer-events: none;/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.revealEdge \{ display: none; \}/);
+});
+
 test("Motion Play branding uses identical vector geometry on every web surface", () => {
   const component = read("packages/ui/components/TADLogo.tsx");
   const geometry = [...component.matchAll(/\bd="([^"]+)"/g)].map(match => match[1]);

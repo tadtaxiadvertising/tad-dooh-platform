@@ -458,6 +458,26 @@ test('driver hero renders the local approved PNG through next/image with intrins
     'The checked-in PNG must include its final chunk.');
 });
 
+test('driver opportunity selectors have distinct decorative icons and unchanged accessible labels', () => {
+  const { tree } = landingHarness();
+  const choices = tree.find(node => node.type === 'ul' &&
+    node.props['aria-label'] === 'Explora las tres oportunidades para conductores');
+  const buttons = nodes(choices).filter(node => node.type === 'button');
+  assert.deepEqual(buttons.map(button => button.props.children[1]), ['Pantalla', 'Ventas', 'Referidos']);
+  assert.deepEqual(buttons.map(button => button.props['aria-pressed']), [true, false, false]);
+  for (const button of buttons) {
+    assert.equal(button.props['aria-controls'], 'driver-channel-summary');
+    assert.equal(button.props.children[0].props['aria-hidden'], 'true');
+    assert.equal(typeof button.props.children[0].type, 'function');
+  }
+  const source = fs.readFileSync(path.resolve(__dirname, '../apps/driver/components/landing/DriverLandingPage.tsx'), 'utf8');
+  for (const [label, icon] of [['Pantalla', 'MonitorPlay'], ['Ventas', 'FileText'], ['Referidos', 'UserRound']]) {
+    assert.ok(source.includes('label: "' + label + '",\n    icon: ' + icon + ','));
+  }
+  const css = fs.readFileSync(path.resolve(__dirname, '../apps/driver/components/landing/driver-landing.module.css'), 'utf8');
+  assert.match(css, /\.heroVisualSteps li:not\(:last-child\)::after \{[\s\S]*?pointer-events: none;/);
+});
+
 test('driver opportunity journeys show three readable steps with decorative icons', () => {
   const { tree } = landingHarness();
   const hero = tree.find(node => node.type === 'section' && node.props['aria-labelledby'] === 'hero-title');

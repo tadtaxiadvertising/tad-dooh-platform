@@ -255,6 +255,18 @@ async function assertPrimaryActionPalette(page, actions) {
 
 async function assertPassengerScene(page, base, label) {
   const scene = page.locator('[data-driver-passenger-scene]');
+  const order = await scene.evaluate(element => {
+    const section = element.closest('section');
+    const chapters = [...section.querySelectorAll('[data-driver-benefit-chapter]')];
+    const next = section.querySelector('a[href="#calculadora"]');
+    const following = (from, to) => !!(from.compareDocumentPosition(to) & Node.DOCUMENT_POSITION_FOLLOWING);
+    return { chapters: chapters.length,
+      sourceOrder: chapters.every(chapter => following(chapter, element)) && !!next && following(element, next),
+      visualOrder: chapters.every(chapter => chapter.getBoundingClientRect().bottom <= element.getBoundingClientRect().top + 1)
+        && !!next && element.getBoundingClientRect().bottom <= next.getBoundingClientRect().top + 1 };
+  });
+  assert.deepEqual(order, { chapters: 3, sourceOrder: true, visualOrder: true },
+    label + ': cabin proof follows benefits and precedes calculator action');
   const image = scene.locator('img');
   await image.scrollIntoViewIfNeeded();
   await image.evaluate(async element => { await element.decode(); });

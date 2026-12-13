@@ -452,6 +452,24 @@ export default function DriverLandingPage() {
                 encaja con la forma en que trabajas.
               </p>
             </div>
+            <div className={styles.benefitGrid}>
+              {benefits.map(({ icon: Icon, chapter, title, text }) => (
+                <article
+                  className={styles.benefitCard}
+                  key={title}
+                  data-driver-benefit-chapter
+                >
+                  <div className={styles.cardTop}>
+                    <span className={styles.iconTile}>
+                      <Icon size={24} aria-hidden="true" />
+                    </span>
+                    <span className={styles.benefitChapter}>{chapter}</span>
+                  </div>
+                  <h3>{title}</h3>
+                  <p>{text}</p>
+                </article>
+              ))}
+            </div>
             <figure
               className={styles.passengerScene}
               data-driver-passenger-scene
@@ -475,24 +493,6 @@ export default function DriverLandingPage() {
                 </small>
               </figcaption>
             </figure>
-            <div className={styles.benefitGrid}>
-              {benefits.map(({ icon: Icon, chapter, title, text }) => (
-                <article
-                  className={styles.benefitCard}
-                  key={title}
-                  data-driver-benefit-chapter
-                >
-                  <div className={styles.cardTop}>
-                    <span className={styles.iconTile}>
-                      <Icon size={24} aria-hidden="true" />
-                    </span>
-                    <span className={styles.benefitChapter}>{chapter}</span>
-                  </div>
-                  <h3>{title}</h3>
-                  <p>{text}</p>
-                </article>
-              ))}
-            </div>
             <div className={styles.benefitNext}>
               <p>Explora un escenario de ingresos antes de decidir.</p>
               <a

@@ -25,6 +25,7 @@ import {
 import type { Request } from "express";
 import { DriversService } from "./drivers.service";
 import { Public } from "../auth/decorators/public.decorator";
+import { AllowLegacyDriverHubRead } from "../auth/legacy-driver-session";
 import { Roles } from "../auth/decorators/roles.decorator";
 import { UserRole } from "../auth/decorators/roles.decorator";
 import { Throttle } from "@nestjs/throttler";
@@ -357,6 +358,7 @@ export class DriversController {
    * Nuevo flujo: Los choferes registrados usan su JWT para entrar, tengan o no pauta activa.
    */
   @Get("me/hub")
+  @AllowLegacyDriverHubRead()
   @Roles(UserRole.DRIVER)
   async getMyHub(@Req() req: AuthenticatedRequest) {
     const { entityId } = req.user;

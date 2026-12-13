@@ -27,11 +27,14 @@ function TaxiScrollStory({ city, brandName, onQrClick }: StoryProps) {
   const sectionRef = useRef<HTMLElement>(null);
   const [Stage, setStage] = useState<StageComponent | null>(null);
   const [failed, setFailed] = useState(false);
+  const [deferred, setDeferred] = useState(false);
+  const editorialLocked = useRef(false);
 
   useEffect(() => {
     const media = window.matchMedia(MOTION_QUERY);
     let active = true;
     const update = () => {
+      if (editorialLocked.current) return;
       if (!media.matches) {
         setStage(null);
         setFailed(false);
@@ -39,7 +42,21 @@ function TaxiScrollStory({ city, brandName, onQrClick }: StoryProps) {
       }
       void import("./TaxiMotionStage")
         .then(({ default: MotionStage }) => {
-          if (active && media.matches) {
+          if (active && media.matches && !editorialLocked.current) {
+            const section = sectionRef.current;
+            // Do not replace a narrative the visitor has already reached.
+            // Keep the same editorial DOM for the remainder of this visit.
+            if (
+              section &&
+              (section.contains(document.activeElement) ||
+                (window.scrollY > 0 &&
+                  section.getBoundingClientRect().top < window.innerHeight))
+            ) {
+              editorialLocked.current = true;
+              setDeferred(true);
+              setFailed(false);
+              return;
+            }
             setStage(() => MotionStage);
             setFailed(false);
           }
@@ -71,6 +88,7 @@ function TaxiScrollStory({ city, brandName, onQrClick }: StoryProps) {
       className={styles.section}
       data-motion-ready={Stage ? "true" : undefined}
       data-motion-unavailable={failed ? "true" : undefined}
+      data-motion-deferred={deferred ? "true" : undefined}
       aria-label="De tu idea a la ciudad: recorrido publicitario ilustrativo"
     >
       {Stage && (

@@ -703,6 +703,7 @@ async function earlyCinematicNavigation(browser, base, bundle) {
       return {
         scrollTop: scrollY, storyHeight: section.getBoundingClientRect().height,
         ready: section.getAttribute('data-motion-ready') === 'true',
+        deferred: section.getAttribute('data-motion-deferred') === 'true',
         stageCount: section.querySelectorAll('[data-tad-stage]').length,
         visibleCtaCount: visible.length,
         ctaFocused: link !== null && document.activeElement === link,
@@ -712,23 +713,31 @@ async function earlyCinematicNavigation(browser, base, bundle) {
     });
     const before = await snapshot();
     assert.equal(before.ready, false);
+    assert.equal(before.deferred, false);
     assert.equal(before.visibleCtaCount, 1);
     assert.equal(before.ctaFocused, true);
     assert.equal(before.ctaInViewport, true);
     release();
-    await story.locator('[data-tad-stage]').first().waitFor({ state: 'attached' });
+    await page.locator('#motion-story[data-motion-deferred="true"]').waitFor({ state: 'attached' });
     await page.waitForLoadState('networkidle');
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const after = await snapshot();
-    assert.equal(after.ready, true);
-    assert.equal(after.stageCount, 3);
+    assert.equal(after.ready, false);
+    assert.equal(after.deferred, true);
+    assert.equal(after.stageCount, 0);
     assert.equal(after.visibleCtaCount, 1);
+    assert.equal(after.ctaFocused, true, 'Deferred activation must preserve the focused editorial CTA.');
+    assert.equal(after.ctaInViewport, true);
+    assert.equal(await story.locator('article:visible').count(), 3);
+    // The same keyboard action must still reach the original destination.
+    await cta.press('Enter');
+    await page.waitForURL(url => url.origin === base.origin && url.pathname === '/' && url.hash === '#interaccion-qr');
     await assertNoSideEffects(context, evidence);
-    return { status: 'LOCAL EARLY CINEMATIC NAVIGATION DIAGNOSTIC',
+    return { status: 'LOCAL EARLY CINEMATIC NAVIGATION REGRESSION PASSED',
       heldChunkCount: held.size, before, after,
       focusPreserved: after.ctaFocused,
       scrollDeltaPx: after.scrollTop - before.scrollTop,
-      limitation: 'One controlled keyboard-focus scenario with deferred local chunk delivery; not a timed navigation or a field metric. Focus/position observations are diagnostic, not a pass claim.' };
+      limitation: 'One controlled keyboard-focus scenario with deferred local chunk delivery. Focus, visibility and CTA navigation are regression gates; scroll/geometry remain diagnostic. Not a timed navigation or field metric.' };
   } finally {
     release();
     await context.close();

@@ -346,7 +346,7 @@ test("cinematic engine is imported only by eligible clients and editorial SSR re
   assert.doesNotMatch(editorial, /framer-motion/);
   assert.match(shell, /\(min-width: 901px\) and \(min-height: 691px\) and \(prefers-reduced-motion: no-preference\)/);
   assert.match(shell, /if \(!media.matches\) \{[\s\S]*?return;\s*\}\s*void import\("\.\/TaxiMotionStage"\)/);
-  assert.match(shell, /if \(active && media.matches\)/);
+  assert.match(shell, /if \(active && media.matches && !editorialLocked.current\)/);
   assert.match(shell, /media.removeEventListener\("change", update\)/);
   assert.match(shell, /data-motion-ready=\{Stage \? "true" : undefined\}/);
   assert.match(shell, /data-motion-unavailable=\{failed \? "true" : undefined\}/);
@@ -384,4 +384,14 @@ test("advertiser public CSS scans only landing sources and shared public UI", ()
     const pattern = new RegExp(token + ":\\s*([^;]+);");
     assert.equal(publicCss.match(pattern)?.[1], privateCss.match(pattern)?.[1], token);
   }
+});
+
+test("late cinematic delivery never replaces editorial content already reached by the visitor", () => {
+  const shell = read("apps/advertiser/components/landing/TaxiScrollStory.tsx");
+  assert.match(shell, /const editorialLocked = useRef\(false\)/);
+  assert.match(shell, /if \(editorialLocked.current\) return;/);
+  assert.match(shell, /section.contains\(document.activeElement\)/);
+  assert.match(shell, /window.scrollY > 0 &&\s*section.getBoundingClientRect\(\).top < window.innerHeight/);
+  assert.match(shell, /editorialLocked.current = true;\s*setDeferred\(true\);\s*setFailed\(false\);\s*return;\s*\}\s*setStage\(\(\) => MotionStage\)/);
+  assert.match(shell, /data-motion-deferred=\{deferred \? "true" : undefined\}/);
 });

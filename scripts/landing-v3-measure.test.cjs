@@ -441,6 +441,10 @@ test('early cinematic navigation is separate from mobile timing and releases del
   assert.match(diagnostic, /await gate;\s*await route.fallback\(\)/);
   assert.match(diagnostic, /assert.equal\(before.ctaFocused, true\)/);
   assert.match(diagnostic, /focusPreserved: after.ctaFocused/);
+  assert.match(diagnostic, /assert.equal\(after.deferred, true\)/);
+  assert.match(diagnostic, /assert.equal\(after.ctaFocused, true,/);
+  assert.match(diagnostic, /assert.equal\(after.ctaInViewport, true\)/);
+  assert.match(diagnostic, /await cta.press\('Enter'\)/);
   assert.match(diagnostic, /finally \{\s*release\(\);\s*await context.close\(\)/);
   assert.match(source, /earlyNavigation = await earlyCinematicNavigation\(browser, base, bundle\)/);
 });

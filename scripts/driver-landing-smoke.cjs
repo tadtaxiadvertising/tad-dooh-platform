@@ -651,6 +651,13 @@ async function main() {
       const hero = page.locator('section[aria-labelledby="hero-title"]');
       const choices = hero.locator('ul[aria-label="Explora las tres oportunidades para conductores"] button');
       assert.equal(await choices.count(), 3);
+      assert.equal(await choices.locator('svg[aria-hidden="true"]').count(), 3);
+      const glyphs = await choices.locator('svg').evaluateAll(icons => icons.map(icon =>
+        icon.getAttribute('class')));
+      assert.equal(new Set(glyphs).size, 3, 'Each opportunity must have a distinct pictogram.');
+      for (const label of ['Pantalla', 'Ventas', 'Referidos']) {
+        assert.equal(await hero.getByRole('button', { name: label, exact: true }).count(), 1);
+      }
       assert.equal(await hero.getByRole('heading', { name: 'Tres formas de participar' }).isVisible(), true);
       assert.match(await hero.locator('figcaption').innerText(), /detrás del reposacabezas del copiloto/);
       const summaries = new Set();
@@ -675,6 +682,15 @@ async function main() {
           ['Invitas a un taxista', 'Conductor activado', 'Bono validado'],
         ][index]);
         assert.equal(await journey.locator('li > span[aria-hidden="true"] svg').count(), 3);
+        const connectors = await journey.locator('li').evaluateAll(steps => steps.map(step => {
+          const style = getComputedStyle(step, '::after');
+          return { content: style.content, pointerEvents: style.pointerEvents };
+        }));
+        assert.deepEqual(connectors.slice(0, 2), [
+          { content: '""', pointerEvents: 'none' },
+          { content: '""', pointerEvents: 'none' },
+        ]);
+        assert.equal(connectors[2].content, 'none');
         assert.deepEqual(await journey.locator('li').evaluateAll(
           elements => elements.map(el => getComputedStyle(el).animationName)), ['none', 'none', 'none']);
         assert.ok(text.length > 40);

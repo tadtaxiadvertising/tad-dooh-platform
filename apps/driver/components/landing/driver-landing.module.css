@@ -914,3 +914,32 @@
     }
   }
 }
+
+/* Distinct opportunity pictograms and a continuous editorial route.
+   The connectors are decorative, never a completed-account indicator. */
+.heroExperience .heroChannels button svg {
+  flex: 0 0 auto;
+  color: var(--yellow);
+}
+.heroExperience .heroChannels button[aria-pressed="true"] svg {
+  color: currentColor;
+}
+.heroVisualSteps { --journey-gap: 9px; gap: var(--journey-gap); }
+.heroVisualSteps li { position: relative; }
+.heroVisualSteps li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 22px;
+  left: 100%;
+  width: calc(var(--journey-gap) + 2px);
+  height: 1px;
+  background: #ffd40080;
+  pointer-events: none;
+}
+@media (max-width: 580px) {
+  .heroVisualSteps { --journey-gap: 6px; }
+  .heroVisualSteps li:not(:last-child)::after { top: 20px; }
+}
+@media (max-width: 370px) {
+  .heroExperience .heroChannels button svg { width: 17px; height: 17px; }
+}

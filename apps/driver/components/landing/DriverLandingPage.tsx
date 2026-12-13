@@ -98,6 +98,7 @@ const CHANNELS = [
   {
     id: "screen",
     label: "Pantalla",
+    icon: MonitorPlay,
     statement:
       "Pantalla: campañas elegibles en el vehículo, sujetas a validación y condiciones de operación.",
     cardEyebrow: "PUBLICIDAD A BORDO",
@@ -112,6 +113,7 @@ const CHANNELS = [
   {
     id: "sales",
     label: "Ventas",
+    icon: FileText,
     statement:
       "Ventas: las comisiones corresponden a publicidad efectivamente aprobada, no a simples solicitudes.",
     cardEyebrow: "CONEXIONES COMERCIALES",
@@ -126,6 +128,7 @@ const CHANNELS = [
   {
     id: "referrals",
     label: "Referidos",
+    icon: UserRound,
     statement:
       "Referidos: el bono es único y depende de la activación y aprobación del conductor referido.",
     cardEyebrow: "RED DE CONDUCTORES",
@@ -388,7 +391,7 @@ export default function DriverLandingPage() {
                 className={styles.heroChannels}
                 aria-label="Explora las tres oportunidades para conductores"
               >
-                {CHANNELS.map((item, index) => (
+                {CHANNELS.map(({ icon: ChannelIcon, ...item }) => (
                   <li key={item.id}>
                     <button
                       type="button"
@@ -396,7 +399,7 @@ export default function DriverLandingPage() {
                       aria-controls="driver-channel-summary"
                       onClick={() => selectChannel(item.id)}
                     >
-                      <strong>{String(index + 1).padStart(2, "0")}</strong>
+                      <ChannelIcon size={19} aria-hidden="true" />
                       {item.label}
                     </button>
                   </li>

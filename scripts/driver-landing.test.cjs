@@ -560,6 +560,13 @@ test('driver passenger scene reuses the local cabin image without hero priority'
   const benefits = tree.find(node => node.type === 'section' && node.props['aria-labelledby'] === 'benefits-title');
   const scene = nodes(benefits).find(node => node.type === 'figure' && 'data-driver-passenger-scene' in node.props);
   assert.ok(scene);
+  const sectionNodes = nodes(benefits);
+  const chapters = sectionNodes.filter(node => node.type === 'article' && 'data-driver-benefit-chapter' in node.props);
+  assert.equal(chapters.length, 3);
+  assert.ok(chapters.every(chapter => sectionNodes.indexOf(chapter) < sectionNodes.indexOf(scene)),
+    'Present the three earning chapters before the below-the-fold cabin proof.');
+  const next = sectionNodes.find(node => node.type === 'a' && node.props.href === '#calculadora');
+  assert.ok(next && sectionNodes.indexOf(scene) < sectionNodes.indexOf(next));
   const image = nodes(scene).find(node => node.type === Image);
   assert.match(image.props.src.src, /tad-driver-passenger-cabin-v1/);
   assert.equal(image.props.loading, 'lazy');

@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ComponentType, RefObject } from "react";
 import {
   ExteriorPhoto,
@@ -29,13 +29,52 @@ function TaxiScrollStory({ city, brandName, onQrClick }: StoryProps) {
   const [failed, setFailed] = useState(false);
   const [deferred, setDeferred] = useState(false);
   const editorialLocked = useRef(false);
+  const editorialCta = useRef<HTMLAnchorElement>(null);
+  const animatedFocused = useRef(false);
+  const restoreEditorialFocus = useRef(false);
+
+  useLayoutEffect(() => {
+    if (Stage || !restoreEditorialFocus.current) return;
+    restoreEditorialFocus.current = false;
+    const link = editorialCta.current;
+    const focused = document.activeElement;
+    // Never override focus that moved to a different control.
+    if (
+      link &&
+      (focused === document.body ||
+        focused === document.documentElement ||
+        focused === link)
+    ) {
+      link.focus({ preventScroll: true });
+      link.scrollIntoView({ block: "center", behavior: "instant" });
+    }
+  }, [Stage]);
 
   useEffect(() => {
     const media = window.matchMedia(MOTION_QUERY);
     let active = true;
+    // CSS can hide the animated link before matchMedia delivers its change.
+    // Track focus across that browser-generated blur, not normal navigation.
+    const onFocusIn = (event: FocusEvent) => {
+      animatedFocused.current =
+        event.target instanceof Node &&
+        !!sectionRef.current?.contains(event.target) &&
+        event.target !== editorialCta.current;
+    };
+    const onFocusOut = (event: FocusEvent) => {
+      if (media.matches || event.relatedTarget) {
+        animatedFocused.current = false;
+      }
+    };
+    document.addEventListener("focusin", onFocusIn);
+    document.addEventListener("focusout", onFocusOut);
     const update = () => {
       if (editorialLocked.current) return;
       if (!media.matches) {
+        if (animatedFocused.current) {
+          restoreEditorialFocus.current = true;
+          animatedFocused.current = false;
+        }
         setStage(null);
         setFailed(false);
         return;
@@ -70,6 +109,8 @@ function TaxiScrollStory({ city, brandName, onQrClick }: StoryProps) {
     return () => {
       active = false;
       media.removeEventListener("change", update);
+      document.removeEventListener("focusin", onFocusIn);
+      document.removeEventListener("focusout", onFocusOut);
     };
   }, []);
 
@@ -136,7 +177,12 @@ function TaxiScrollStory({ city, brandName, onQrClick }: StoryProps) {
             )}
           </article>
         ))}
-        <a className={styles.link} href="#interaccion-qr" onClick={onQrClick}>
+        <a
+          ref={editorialCta}
+          className={styles.link}
+          href="#interaccion-qr"
+          onClick={onQrClick}
+        >
           Ver la interacción QR <span aria-hidden="true">↗</span>
         </a>
       </div>

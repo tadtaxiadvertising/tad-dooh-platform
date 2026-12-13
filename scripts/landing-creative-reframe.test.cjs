@@ -199,3 +199,12 @@ test("Driver mobile example can be revisited without restarting or changing part
   assert.match(css, /\.adjustLink \{ display: none; \}/);
   assert.match(css, /@media \(max-width: 850px\) \{\s*\.adjustLink \{[\s\S]*?min-height: 44px;/);
 });
+
+test("advertiser mobile budget return preserves the existing commercial action", () => {
+  const landing = read("apps/advertiser/components/landing/LandingPage.tsx");
+  const css = read("apps/advertiser/components/landing/landing.module.css");
+  assert.match(landing, /<p id="campaign-next-hint">\{nextHint\}<\/p>\s*<a className="landing-budget-adjust" href="#campaign-city">\s*Ajustar mi presupuesto\s*<\/a>/);
+  assert.match(landing, /id="campaign-next"[\s\S]*?href=\{finalDestination\}[\s\S]*?cta\(finalEvent, "simulator_result"\)/);
+  assert.match(css, /\.landing :global\(\.landing-budget-adjust\) \{ display: none; \}/);
+  assert.match(css, /@media \(max-width: 760px\) \{\s*\.landing :global\(\.landing-budget-adjust\) \{[\s\S]*?min-height: 44px;/);
+});

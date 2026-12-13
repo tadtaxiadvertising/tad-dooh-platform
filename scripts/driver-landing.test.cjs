@@ -446,7 +446,14 @@ test('driver hero renders the local approved PNG through next/image with intrins
   assert.equal(image.width, taxiImage.width);
   assert.equal(image.height, taxiImage.height);
   assert.equal(image.priority, true);
-  assert.equal(image.sizes, '(max-width: 580px) calc(100vw - 36px), (max-width: 800px) 600px, (max-width: 1100px) 45vw, 600px');
+  assert.equal(image.sizes, '(max-width: 580px) calc(100vw - 36px), (max-width: 664px) calc(100vw - 64px), (max-width: 800px) 600px, (max-width: 1100px) calc(-29px + 44vw), (max-width: 1280px) calc(-36px + 44vw), 530px');
+  // Exercise the installed Next image generator, not the JSX stub. The slot
+  // expression must not expose thumbnail candidates for the full hero image.
+  const { getImageProps } = require('../apps/driver/node_modules/next/image');
+  const { props: generated } = getImageProps({ ...image, src: taxiImage.src });
+  const widths = generated.srcSet.split(',').map(candidate => Number(candidate.trim().match(/(\d+)w$/)?.[1]));
+  assert.ok(widths.length > 1 && widths.every(width => Number.isFinite(width) && width >= 256),
+    'Hero srcset must exclude thumbnail candidates.');
   assert.match(image.alt, /taxi gris/i);
   assert.match(image.alt, /detrás del reposacabezas del copiloto/i);
   assert.match(image.alt, /pasajeros/i);

@@ -382,6 +382,37 @@ async function assertHeroImage(page, base, label) {
   assert.ok(geometry.fit !== 'fill' || Math.abs(geometry.width / geometry.height - geometry.intrinsicRatio) < 0.01,
     `${label}: preserve the photograph's intrinsic proportions.`);
   assert.deepEqual(geometry.occluded, [], `${label}: taxi and screen callout must not be covered.`);
+  // Compare the declared responsive slot against the actual rendered photo,
+  // rather than requiring a specific cached srcset candidate after resize.
+  const slot = await image.evaluate(element => {
+    const candidates = (element.getAttribute('sizes') || '').split(',').map(part => part.trim());
+    let length = '';
+    for (const candidate of candidates) {
+      const conditional = candidate.match(/^(\(max-width: \d+px\))\s+(.+)$/);
+      if (!conditional || matchMedia(conditional[1]).matches) {
+        length = conditional ? conditional[2] : candidate;
+        break;
+      }
+    }
+    if (!length || !CSS.supports('width', length)) return null;
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;height:0;padding:0;border:0;';
+    probe.style.width = length;
+    document.body.appendChild(probe);
+    try {
+      return { declared: probe.getBoundingClientRect().width,
+        painted: element.getBoundingClientRect().width,
+        scrollbar: Math.max(0, innerWidth - document.documentElement.clientWidth) };
+    } finally { probe.remove(); }
+  });
+  assert.ok(slot, `${label}: sizes must declare a valid viewport slot.`);
+  const candidateWidths = (await image.getAttribute('srcset') || '').split(',')
+    .map(candidate => Number(candidate.trim().match(/(\d+)w$/)?.[1]));
+  assert.ok(candidateWidths.length > 1 &&
+    candidateWidths.every(width => Number.isFinite(width) && width >= 256),
+    `${label}: hero srcset must exclude thumbnail candidates.`);
+  assert.ok(Math.abs(slot.declared - slot.painted) <= 8 + slot.scrollbar,
+    `${label}: declared slot ${slot.declared}px differs from image width ${slot.painted}px.`);
   return source;
 }
 

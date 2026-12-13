@@ -123,8 +123,6 @@ jobs:
           NEXT_PUBLIC_SUPABASE_ANON_KEY: "fixture-anon-key"
           LANDING_BASE_URL: "http://127.0.0.1:3003/"
           DRIVER_LANDING_BASE_URL: "http://127.0.0.1:3004/"
-          # One-time diagnostic PR; remove this activation before merging.
-          LANDING_MEASURE_DRIVER_HERO_COUNTERFACTUAL: ${{ github.event_name == 'pull_request' && github.head_ref == 'test/driver-hero-sizes-counterfactual' }}
           LANDING_SCREENSHOT_DIR: "/tmp/tad-landing-screenshots/advertiser"
           DRIVER_LANDING_SCREENSHOT_DIR: "/tmp/tad-landing-screenshots/driver"
         run: |

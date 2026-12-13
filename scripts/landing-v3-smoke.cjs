@@ -923,6 +923,7 @@ async function main() {
       assert.equal(await story.evaluate(element => getComputedStyle(element).backgroundColor),
         'rgb(255, 255, 255)', 'The narrative should sit on the white page canvas.');
       assert.equal(await story.locator('article').count(), 3, 'All three chapters must remain in the DOM.');
+      assert.equal(await story.locator('[data-tad-stage]').count(), 0, 'Reduced-motion clients must not mount the cinematic engine.');
       assert.equal(await story.locator('article').first().isVisible(), true,
         'Reduced-motion visitors must receive a readable static sequence.');
       await assertStaticEditorialRoute(page, 'Advertiser reduced motion');
@@ -1135,14 +1136,15 @@ async function main() {
       assert.equal(await page.locator('.landing-scene').getAttribute('data-city'), 'stgo');
       assert.match(await page.locator('.landing-scene-label').innerText(), /CIUDAD ELEGIDA · SANTIAGO/);
       assert.match(await page.locator('.landing-scene-caption').innerText(), /IMAGEN DE REFERENCIA/);
-      assert.match(await page.locator('[data-story-selected-city]').textContent(), /CIUDAD ELEGIDA · SANTIAGO/);
+      assert.equal(await page.locator('[data-story-selected-city]').count(), 0,
+        'Static mode does not mount the animated city label.');
       assert.equal(await page.locator('#campaign-city').inputValue(), 'stgo');
       assert.ok((await santiago.evaluate(element => element.getBoundingClientRect().height)) >= 44);
       await santoDomingo.click();
       assert.equal(await santoDomingo.getAttribute('aria-pressed'), 'true');
       assert.equal(await page.locator('.landing-scene').getAttribute('data-city'), 'sd');
       assert.match(await page.locator('.landing-scene-label').innerText(), /CIUDAD ELEGIDA · SANTO DOMINGO/);
-      assert.match(await page.locator('[data-story-selected-city]').textContent(), /CIUDAD ELEGIDA · SANTO DOMINGO/);
+      assert.equal(await page.locator('[data-story-selected-city]').count(), 0);
       assert.match(await page.locator('#motion-story [data-static-art="0"]').innerText(), /IMAGEN DE REFERENCIA/);
       assert.equal(await page.locator('#campaign-city').inputValue(), 'sd');
     });
@@ -2693,6 +2695,13 @@ async function main() {
         assert.equal(await motionStory.count(), 1);
         await normalPage.waitForFunction(() =>
           document.querySelector('#motion-story')?.getAttribute('data-motion-ready') === 'true');
+        assert.equal(await motionStory.locator('[data-tad-stage]').count(), 3);
+        const animatedCity = motionStory.locator('[data-story-selected-city]');
+        const cityChoices = normalPage.locator('.landing-hero-cities');
+        await cityChoices.getByText('Santiago', { exact: true }).click();
+        assert.match(await animatedCity.textContent(), /CIUDAD ELEGIDA · SANTIAGO/);
+        await cityChoices.getByText('Santo Domingo', { exact: true }).click();
+        assert.match(await animatedCity.textContent(), /CIUDAD ELEGIDA · SANTO DOMINGO/);
         const motionOpacityAt = async (fraction, stage) => {
           await normalPage.evaluate(async ratio => {
             const element = document.querySelector('#motion-story');
@@ -3065,6 +3074,18 @@ async function main() {
           ],
         };
         process.stdout.write('CINEMATIC_SCROLL_PROFILE ' + JSON.stringify(scrollReport) + '\n');
+        // Resize and preference changes must remove the stage, not merely hide it.
+        await normalPage.evaluate(() => scrollTo(0, 0));
+        await normalPage.setViewportSize({ width: 390, height: 844 });
+        await motionStory.locator('[data-tad-stage]').first().waitFor({ state: 'detached' });
+        assert.equal(await motionStory.locator('article:visible').count(), 3);
+        await normalPage.setViewportSize({ width: 1440, height: 1000 });
+        await motionStory.locator('[data-tad-stage]').first().waitFor({ state: 'visible' });
+        await normalPage.emulateMedia({ reducedMotion: 'reduce' });
+        await motionStory.locator('[data-tad-stage]').first().waitFor({ state: 'detached' });
+        assert.equal(await motionStory.locator('article:visible').count(), 3);
+        await normalPage.emulateMedia({ reducedMotion: 'no-preference' });
+        await motionStory.locator('[data-tad-stage]').first().waitFor({ state: 'visible' });
         if (screenshots) fs.writeFileSync(path.join(screenshots, 'advertiser-cinematic-scroll-profile.json'),
           JSON.stringify(scrollReport, null, 2) + '\n');
         await normalPage.evaluate(() => {
@@ -3164,6 +3185,13 @@ async function main() {
           assert.equal(await chapters.first().isVisible(), true,
             'No-JS narrative may not disappear on any supported viewport.');
           await assertStaticEditorialRoute(staticPage, 'Advertiser no-JS ' + width);
+          const staticCopy = await chapters.locator(':scope > p').evaluateAll(nodes => nodes.map(el => {
+            const style = getComputedStyle(el);
+            return [parseFloat(style.fontSize), parseFloat(style.lineHeight)];
+          }));
+          assert.equal(staticCopy.length, 3);
+          assert.ok(staticCopy.every(([font, line]) => font === 15 && line >= 26),
+            'No-JS editorial reading scale at ' + width + ': ' + JSON.stringify(staticCopy));
           await assertNoHorizontalOverflow(staticPage, `Advertiser no-JS ${width}px`);
           if (screenshots) {
             await qrPlate.scrollIntoViewIfNeeded();

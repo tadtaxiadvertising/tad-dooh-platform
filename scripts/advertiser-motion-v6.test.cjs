@@ -7,7 +7,10 @@ const root = path.resolve(__dirname, "..");
 const read = relative => fs.readFileSync(path.join(root, relative), "utf8");
 
 const landing = read("apps/advertiser/components/landing/LandingPage.tsx");
-const story = read("apps/advertiser/components/landing/TaxiScrollStory.tsx");
+const shell = read("apps/advertiser/components/landing/TaxiScrollStory.tsx");
+const stage = read("apps/advertiser/components/landing/TaxiMotionStage.tsx");
+const editorial = read("apps/advertiser/components/landing/TaxiStoryEditorial.tsx");
+const story = [shell, stage, editorial].join("\n");
 const storyCss = read("apps/advertiser/components/landing/taxi-scroll-story.module.css");
 const css = read("apps/advertiser/components/landing/landing.module.css");
 
@@ -30,11 +33,13 @@ test("advertiser motion narrative is connected to its public landing without rep
 test("motion scrub includes reversible stages and a non-pinned reduced-motion fallback", () => {
   assert.match(story, /useScroll\(/);
   assert.match(story, /useTransform\(/);
-  assert.match(story, /useReducedMotion\(/);
+  assert.match(shell, /\(prefers-reduced-motion: no-preference\)/);
+  assert.match(shell, /if \(!media.matches\) \{\s*setStage\(null\);/);
+  assert.doesNotMatch(shell, /from "framer-motion"/);
   assert.match(story, /offset: \["start start", "end end"\]/);
-  assert.match(story, /data-reduced-motion=\{reducedMotion/);
+  assert.match(shell, /media.addEventListener\("change", update\)/);
   assert.match(story, /className=\{styles\.staticSequence\}/);
-  assert.match(story, /data-motion-ready=\{ready/);
+  assert.match(shell, /data-motion-ready=\{Stage \? "true" : undefined\}/);
   assert.match(storyCss, /section:not\(\[data-motion-ready/);
   assert.match(storyCss, /position:sticky/);
   assert.match(storyCss, /@media\(max-width:900px\),\(max-height:690px\)/);
@@ -319,8 +324,8 @@ test("cinematic chapter indicator follows captions without extra focus targets",
 });
 
 test("cinematic story uses the minimal synchronous DOM feature bundle", () => {
-  assert.match(story, /import\s*\{\s*LazyMotion,\s*domAnimation,\s*m,\s*useReducedMotion,\s*useScroll,\s*useTransform,\s*\}\s*from "framer-motion"/);
-  assert.match(story, /<LazyMotion features=\{domAnimation\} strict>\s*<TaxiScrollStoryContent \{\.\.\.props\} \/>\s*<\/LazyMotion>/);
+  assert.match(story, /import\s*\{\s*LazyMotion,\s*domAnimation,\s*m,\s*useScroll,\s*useTransform,\s*\}\s*from "framer-motion"/);
+  assert.match(story, /<LazyMotion features=\{domAnimation\} strict>\s*<TaxiMotionContent \{\.\.\.props\} \/>\s*<\/LazyMotion>/);
   assert.match(story, /<m\.div\b/);
   assert.match(story, /<m\.span\b/);
   assert.doesNotMatch(story, /<\/?motion\./);

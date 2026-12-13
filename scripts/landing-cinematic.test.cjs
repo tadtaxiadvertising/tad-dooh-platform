@@ -233,7 +233,7 @@ test("advertiser static narrative has a numbered editorial route without hiding 
 });
 
 test("cinematic wipe edge follows the complementary reveal and remains decorative", () => {
-  const story = read("apps/advertiser/components/landing/TaxiScrollStory.tsx");
+  const story = read("apps/advertiser/components/landing/TaxiMotionStage.tsx");
   const css = read("apps/advertiser/components/landing/taxi-scroll-story.module.css");
   assert.match(story, /const revealEdgeLeft = useTransform\(\(\) => \{\s*const reveal = sceneBlend\(scrollYProgress.get\(\), \.\.\.TAXI_TO_TABLET\);/);
   assert.match(story, /return 4 \* reveal \* \(1 - reveal\);/);
@@ -243,7 +243,7 @@ test("cinematic wipe edge follows the complementary reveal and remains decorativ
 });
 
 test("report handoff illustrates the screen to report connection without metric claims", () => {
-  const story = read("apps/advertiser/components/landing/TaxiScrollStory.tsx");
+  const story = read("apps/advertiser/components/landing/TaxiMotionStage.tsx");
   const css = read("apps/advertiser/components/landing/taxi-scroll-story.module.css");
   const art = story.match(/<svg\s+className=\{styles\.handoffArt\}[\s\S]*?<\/svg>/);
   assert.ok(art);
@@ -336,4 +336,30 @@ test("QR editorial plate has a network-independent underlay before any image", (
   assert.match(css, /\.editorialPlaceholder\s*\{[^}]*position:\s*absolute;[^}]*inset:\s*0;[^}]*background:\s*#171717;[^}]*color:\s*#ffffff;/);
   assert.match(css, /\.editorialPlate > img\s*\{\s*background:\s*transparent;\s*color:\s*transparent;/);
   assert.match(story, /src="\/qr-passenger-journey\.svg"[\s\S]*?loading="lazy"[\s\S]*?alt="Ilustración del interior de un taxi/);
+});
+
+test("cinematic engine is imported only by eligible clients and editorial SSR remains available", () => {
+  const shell = read("apps/advertiser/components/landing/TaxiScrollStory.tsx");
+  const stage = read("apps/advertiser/components/landing/TaxiMotionStage.tsx");
+  const editorial = read("apps/advertiser/components/landing/TaxiStoryEditorial.tsx");
+  assert.doesNotMatch(shell, /from "framer-motion"|useScroll\(|useTransform\(/);
+  assert.doesNotMatch(editorial, /framer-motion/);
+  assert.match(shell, /\(min-width: 901px\) and \(min-height: 691px\) and \(prefers-reduced-motion: no-preference\)/);
+  assert.match(shell, /if \(!media.matches\) \{[\s\S]*?return;\s*\}\s*void import\("\.\/TaxiMotionStage"\)/);
+  assert.match(shell, /if \(active && media.matches\)/);
+  assert.match(shell, /media.removeEventListener\("change", update\)/);
+  assert.match(shell, /data-motion-ready=\{Stage \? "true" : undefined\}/);
+  assert.match(shell, /data-motion-unavailable=\{failed \? "true" : undefined\}/);
+  assert.match(shell, /className=\{styles.staticSequence\}/);
+  assert.match(stage, /from "framer-motion"/);
+  assert.match(stage, /target: sectionRef/);
+  assert.match(stage, /<LazyMotion features=\{domAnimation\} strict>/);
+});
+
+test("static fallback does not override the common editorial reading scale", () => {
+  const css = read("apps/advertiser/components/landing/taxi-scroll-story.module.css");
+  const fallback = css.match(/\.section:not\(\[data-motion-ready="true"\]\) \.staticCard p \{([^}]+)\}/);
+  assert.ok(fallback);
+  assert.doesNotMatch(fallback[1], /font-size|line-height/);
+  assert.match(css, /\.section \.staticCard > p \{\s*font-size: 15px;\s*line-height: 1\.75;/);
 });

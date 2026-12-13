@@ -166,23 +166,33 @@ async function assertDriverMobileHeader(page, label) {
   process.stdout.write('DRIVER_MOBILE_HEADER ' + detail + '\n');
 }
 
-// Narrow normal-zoom first viewport only; full image and zoom contracts remain separate.
-async function assertDriverNarrowHeroViewport(page, label) {
-  if (![320, 360].includes(page.viewportSize().width)) return;
+// Observe mobile hero geometry independently of the narrow 844px acceptance gate.
+async function observeDriverHeroViewport(page) {
   await page.evaluate(async () => {
     await document.fonts.ready;
     window.scrollTo({ top: 0, behavior: 'instant' });
   });
-  const geometry = await page.locator('section[aria-labelledby="hero-title"]').evaluate(hero => {
+  return page.locator('section[aria-labelledby="hero-title"]').evaluate(hero => {
     const image = hero.querySelector('figure img').getBoundingClientRect();
     const cta = hero.querySelector('a[href="#calculadora"]').getBoundingClientRect();
     const targets = [...hero.querySelectorAll('a[href="#calculadora"], a[href="#condiciones"], a[href="/register"]')]
       .map(node => node.getBoundingClientRect().height);
     return { imageTop: image.top, imageBottom: image.bottom, imageHeight: image.height,
-      visibleRatio: Math.max(0, Math.min(innerHeight, image.bottom) - Math.max(0, image.top)) / image.height,
+      visibleRatio: image.height > 0 ? Math.max(0, Math.min(innerHeight, image.bottom) - Math.max(0, image.top)) / image.height : null,
       ctaTop: cta.top, ctaBottom: cta.bottom, viewportHeight: innerHeight, targets };
   });
+}
+
+// Retain the original gate for 320/360x844, observe the other mobile widths.
+async function assertDriverNarrowHeroViewport(page, label) {
+  const { width, height } = page.viewportSize();
+  if (![320, 360, 375, 390, 428, 430].includes(width)) return;
+  const geometry = await observeDriverHeroViewport(page);
   const detail = label + ': ' + JSON.stringify(geometry);
+  if (height !== 844 || ![320, 360].includes(width)) {
+    process.stdout.write('DRIVER_HERO_VIEWPORT ' + detail + '\n');
+    return;
+  }
   assert.ok(geometry.imageHeight > 0 && geometry.visibleRatio >= 0.95,
     'Narrow mobile first viewport should show at least 95% of the product image: ' + detail);
   assert.ok(geometry.ctaTop >= 0 && geometry.ctaBottom <= geometry.viewportHeight,
@@ -190,6 +200,27 @@ async function assertDriverNarrowHeroViewport(page, label) {
   assert.equal(geometry.targets.length, 2, 'Both hero actions must remain available: ' + detail);
   assert.ok(geometry.targets.every(height => height >= 44), 'Hero actions remain touch accessible: ' + detail);
   process.stdout.write('DRIVER_NARROW_HERO ' + detail + '\n');
+}
+
+// Diagnostic only: a short viewport is not a failed 844px viewport.
+// No timing thresholds or requirement to hide content to fit the fold.
+async function observeDriverCompactHeights(page, label, screenshots) {
+  const original = page.viewportSize();
+  try {
+    for (const viewport of [{ width: 320, height: 568 }, { width: 360, height: 640 },
+      { width: 390, height: 667 }]) {
+      await page.setViewportSize(viewport);
+      const scenario = label + ' ' + viewport.width + 'x' + viewport.height;
+      const geometry = await observeDriverHeroViewport(page);
+      process.stdout.write('DRIVER_COMPACT_HERO ' + scenario + ': ' + JSON.stringify(geometry) + '\n');
+      await assertNoHorizontalOverflow(page, scenario);
+      if (screenshots) await page.screenshot({ path: path.join(screenshots,
+        'driver-landing-compact-' + viewport.width + 'x' + viewport.height + '-' + label + '.png') });
+    }
+  } finally {
+    await page.setViewportSize(original);
+    await page.evaluate(() => scrollTo(0, 0));
+  }
 }
 
 async function assertEditorialReadingScale(page, paragraphs, label) {
@@ -1329,6 +1360,10 @@ async function main() {
       }
     });
 
+    await check('Observe compact-height Driver first viewport without changing layout', async () => {
+      await observeDriverCompactHeights(page, 'reduced-motion', screenshots);
+    });
+
     await check('Driver CSS zoom200% stress preserves reflow and keyboard controls in portrait, landscape and desktop', async () => {
       await assertCssZoomReflow(page, {
         label: 'Driver',
@@ -1614,6 +1649,7 @@ async function main() {
           if (screenshots) await staticPage.screenshot({
             path: path.join(screenshots, `driver-landing-${width}-no-js.png`), fullPage: true });
         }
+        await observeDriverCompactHeights(staticPage, 'no-js', screenshots);
       } finally { await noJs.close(); }
     });
 

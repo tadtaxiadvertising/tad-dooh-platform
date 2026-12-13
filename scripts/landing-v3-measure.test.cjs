@@ -402,3 +402,16 @@ test('V8 JavaScript coverage honors nested zero-count blocks and nested executed
     assert.equal(partial.files[0].coveredCodeUnits, 12);
   }
 });
+
+test('cold desktop activation diagnostic stays isolated from mobile medians and coverage', () => {
+  const source = fs.readFileSync(path.join(__dirname, 'landing-v3-measure.cjs'), 'utf8');
+  const diagnostic = source.slice(source.indexOf('async function desktopActivationSamples('),
+    source.indexOf('async function browserSamples('));
+  assert.match(diagnostic, /\['no-preference', 'reduce'\]/);
+  assert.match(diagnostic, /width: 1440, height: 1000/);
+  assert.match(diagnostic, /assert.equal\(sample.scrollTop, 0/);
+  assert.match(diagnostic, /sample.cls = sample.layoutShifts === null \? null : computeCls/);
+  assert.doesNotMatch(diagnostic, /page\.coverage|rejectCookies\(|page\.keyboard|\.click\(/);
+  assert.match(source, /if \(!developmentAllowed && PORTAL === 'advertiser'\) \{\s*desktopActivation = await desktopActivationSamples/);
+  assert.match(source, /const median = key => medianFinite\(samples.map\(sample => sample\[key\]\)\)/);
+});

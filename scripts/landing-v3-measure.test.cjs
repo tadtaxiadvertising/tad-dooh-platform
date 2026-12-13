@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { computeCls, medianFinite, runtimeIdentity, measurementPortal, resolveBuildDirectory,
-  assertPortalLinks, assertBaselinePortal, workingTreeObservation, installLabObservers, compareLabReports, installInteractionObserver, summarizeCoverage } = require('./landing-v3-measure.cjs');
+  assertPortalLinks, assertBaselinePortal, workingTreeObservation, installLabObservers, compareLabReports, installInteractionObserver, summarizeCoverage, isDeferredLandingChunk } = require('./landing-v3-measure.cjs');
 const vm = require('node:vm');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -405,8 +405,10 @@ test('V8 JavaScript coverage honors nested zero-count blocks and nested executed
 
 test('cold desktop activation diagnostic stays isolated from mobile medians and coverage', () => {
   const source = fs.readFileSync(path.join(__dirname, 'landing-v3-measure.cjs'), 'utf8');
-  const diagnostic = source.slice(source.indexOf('async function desktopActivationSamples('),
-    source.indexOf('async function browserSamples('));
+  const start = source.indexOf('async function desktopActivationSamples(');
+  const end = source.indexOf('\nfunction isDeferredLandingChunk(', start);
+  assert.ok(start >= 0 && end > start, 'Cold desktop diagnostic boundaries must exist.');
+  const diagnostic = source.slice(start, end);
   assert.match(diagnostic, /\['no-preference', 'reduce'\]/);
   assert.match(diagnostic, /width: 1440, height: 1000/);
   assert.match(diagnostic, /assert.equal\(sample.scrollTop, 0/);
@@ -414,4 +416,31 @@ test('cold desktop activation diagnostic stays isolated from mobile medians and 
   assert.doesNotMatch(diagnostic, /page\.coverage|rejectCookies\(|page\.keyboard|\.click\(/);
   assert.match(source, /if \(!developmentAllowed && PORTAL === 'advertiser'\) \{\s*desktopActivation = await desktopActivationSamples/);
   assert.match(source, /const median = key => medianFinite\(samples.map\(sample => sample\[key\]\)\)/);
+});
+
+test('early navigation interception only targets same-origin deferred webpack chunks', () => {
+  const base = new URL('http://127.0.0.1:3003/');
+  const initial = new Set(['/_next/static/chunks/123.abc123.js']);
+  for (const [url, expected] of [
+    ['/_next/static/chunks/3969.ba72589e6dd65194.js', true],
+    ['/_next/static/chunks/123.abc123.js', false],
+    ['/_next/static/chunks/6568-3fa78ca01769e2eb.js', false],
+    ['/_next/static/chunks/app/page-c62636a223abbce6.js', false],
+    ['/_next/static/css/123.abc123.css', false],
+    ['/api/123.abc123.js', false],
+    ['https://remote.invalid/_next/static/chunks/3969.ba72589e6dd65194.js', false],
+  ]) {
+    assert.equal(isDeferredLandingChunk(new URL(url, base), base, initial), expected, url);
+  }
+});
+
+test('early cinematic navigation is separate from mobile timing and releases delivery gates', () => {
+  const source = fs.readFileSync(path.join(__dirname, 'landing-v3-measure.cjs'), 'utf8');
+  const diagnostic = source.slice(source.indexOf('async function earlyCinematicNavigation('),
+    source.indexOf('async function browserSamples('));
+  assert.match(diagnostic, /await gate;\s*await route.fallback\(\)/);
+  assert.match(diagnostic, /assert.equal\(before.ctaFocused, true\)/);
+  assert.match(diagnostic, /focusPreserved: after.ctaFocused/);
+  assert.match(diagnostic, /finally \{\s*release\(\);\s*await context.close\(\)/);
+  assert.match(source, /earlyNavigation = await earlyCinematicNavigation\(browser, base, bundle\)/);
 });

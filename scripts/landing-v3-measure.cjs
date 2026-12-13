@@ -643,6 +643,98 @@ async function desktopActivationSamples(browser, base, bundle) {
     samples, limitation: 'One fresh sample per motion preference; no input, no coverage instrumentation. Ready time is observed DOM mutation delivery, not first animation paint. CLS includes all initial layout shifts, not causal attribution; no field or statistical claim.' };
 }
 
+// Current production webpack emits asynchronous numeric chunks as id.hash.js.
+// Match only local async scripts, never initial manifest assets or API paths.
+function isDeferredLandingChunk(url, base, initialScripts) {
+  return url.origin === base.origin &&
+    /^\/_next\/static\/chunks\/\d+\.[a-f0-9]+\.js$/.test(url.pathname) &&
+    !initialScripts.has(url.pathname);
+}
+
+// A deterministic delivery gate models a user reaching the editorial CTA
+// before the cinematic chunk arrives. This is a behavior diagnostic, not a
+// network-speed or field CLS sample.
+async function earlyCinematicNavigation(browser, base, bundle) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 },
+    reducedMotion: 'no-preference', serviceWorkers: 'block' });
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const initialScripts = new Set(bundle.initialJs.files.map(file => '/_next/' + file.file));
+  const held = new Set();
+  try {
+    const evidence = evidenceCollector();
+    await guardContext(context, base, evidence);
+    const page = await context.newPage();
+    recordErrors(page, evidence);
+    const matches = url => isDeferredLandingChunk(url, base, initialScripts);
+    await page.route(matches, async route => {
+      assert.equal(route.request().method(), 'GET');
+      held.add(new URL(route.request().url()).pathname);
+      await gate;
+      await route.fallback();
+    });
+    const [response] = await Promise.all([
+      page.goto(base.href, { waitUntil: 'domcontentloaded', timeout: 60_000 }),
+      page.waitForRequest(request => matches(new URL(request.url())), { timeout: 15_000 }),
+    ]);
+    assert.equal(response.status(), 200);
+    assert.equal(new URL(page.url()).pathname, '/');
+    assertPortalLinks(PORTAL, await page.locator('header a[href]').evaluateAll(nodes =>
+      nodes.map(node => node.getAttribute('href'))));
+    const scriptPaths = await page.locator('script[src]').evaluateAll(nodes =>
+      nodes.map(node => new URL(node.src).pathname));
+    assert.ok(runtimeIdentity({ rootHtmlSha256: bundle.rootHtmlSha256,
+      responseBody: await response.body(), routeExclusiveJs: bundle.routeExclusiveJs.files,
+      scriptPaths }).matches, 'Early navigation requires the measured build.');
+    await rejectCookies(page);
+    const story = page.locator('#motion-story');
+    const cta = story.getByRole('link', { name: 'Ver la interacción QR', exact: true });
+    assert.equal(await story.locator('[data-tad-stage]').count(), 0);
+    assert.equal(await story.locator('article:visible').count(), 3);
+    assert.ok(held.size > 0, 'At least one deferred chunk must be held.');
+    await page.evaluate(() => { document.documentElement.style.scrollBehavior = 'auto'; });
+    await cta.scrollIntoViewIfNeeded();
+    await cta.focus();
+    const snapshot = () => story.evaluate(section => {
+      const links = [...section.querySelectorAll('a[href="#interaccion-qr"]')];
+      const visible = links.filter(link => link.getClientRects().length > 0);
+      const link = visible.length === 1 ? visible[0] : null;
+      const rect = link?.getBoundingClientRect();
+      return {
+        scrollTop: scrollY, storyHeight: section.getBoundingClientRect().height,
+        ready: section.getAttribute('data-motion-ready') === 'true',
+        stageCount: section.querySelectorAll('[data-tad-stage]').length,
+        visibleCtaCount: visible.length,
+        ctaFocused: link !== null && document.activeElement === link,
+        ctaTop: rect?.top ?? null, ctaBottom: rect?.bottom ?? null,
+        ctaInViewport: !!rect && rect.top >= 0 && rect.bottom <= innerHeight,
+      };
+    });
+    const before = await snapshot();
+    assert.equal(before.ready, false);
+    assert.equal(before.visibleCtaCount, 1);
+    assert.equal(before.ctaFocused, true);
+    assert.equal(before.ctaInViewport, true);
+    release();
+    await story.locator('[data-tad-stage]').first().waitFor({ state: 'attached' });
+    await page.waitForLoadState('networkidle');
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const after = await snapshot();
+    assert.equal(after.ready, true);
+    assert.equal(after.stageCount, 3);
+    assert.equal(after.visibleCtaCount, 1);
+    await assertNoSideEffects(context, evidence);
+    return { status: 'LOCAL EARLY CINEMATIC NAVIGATION DIAGNOSTIC',
+      heldChunkCount: held.size, before, after,
+      focusPreserved: after.ctaFocused,
+      scrollDeltaPx: after.scrollTop - before.scrollTop,
+      limitation: 'One controlled keyboard-focus scenario with deferred local chunk delivery; not a timed navigation or a field metric. Focus/position observations are diagnostic, not a pass claim.' };
+  } finally {
+    release();
+    await context.close();
+  }
+}
+
 async function browserSamples(base, bundle) {
   const count = Number(process.env.LANDING_MEASURE_SAMPLES || 3);
   assert.ok(Number.isInteger(count) && count >= 1 && count <= 5, 'Sample count must be 1..5.');
@@ -652,6 +744,7 @@ async function browserSamples(base, bundle) {
   let userAgent;
   let coverage = { status: 'NOT RUN', reason: 'Development mode does not provide comparable build coverage.' };
   let desktopActivation = { status: 'NOT RUN', reason: 'Only the production-equivalent advertiser lab measures cinematic activation.' };
+  let earlyNavigation = { status: 'NOT RUN', reason: 'Only the production-equivalent advertiser lab measures early cinematic navigation.' };
   try {
     for (let index = 0; index < count; index += 1) {
       const context = await browser.newContext({ viewport: { width: 390, height: 844 },
@@ -727,6 +820,7 @@ async function browserSamples(base, bundle) {
     }
     if (!developmentAllowed && PORTAL === 'advertiser') {
       desktopActivation = await desktopActivationSamples(browser, base, bundle);
+      earlyNavigation = await earlyCinematicNavigation(browser, base, bundle);
     }
     if (!developmentAllowed) coverage = await landingCoverage(browser, base, bundle);
   } finally {
@@ -737,7 +831,7 @@ async function browserSamples(base, bundle) {
     developmentHmrAllowed: developmentAllowed,
     allSamplesMatchMeasuredBuild: samples.every(sample => sample.runtimeMatchesBuild),
     network: { latencyMs: 150, downloadBytesPerSecond: 200 * 1024, uploadBytesPerSecond: 75 * 1024 },
-    cpuSlowdown: 4, freshContexts: true, reducedMotion: true, samples, coverage, desktopActivation,
+    cpuSlowdown: 4, freshContexts: true, reducedMotion: true, samples, coverage, desktopActivation, earlyNavigation,
     median: { lcpMs: median('lcpMs'), cls: median('cls'), fcpMs: median('fcpMs') },
     limitations: ['Not Lighthouse; no Lighthouse scores are claimed.', 'Not real Android hardware or field p75.',
       'No field or lab INP claim: selected synthetic keyboard interactions are diagnostic only.',
@@ -772,7 +866,7 @@ async function main() {
 }
 
 module.exports = { computeCls, medianFinite, runtimeIdentity, measurementPortal, resolveBuildDirectory,
-  assertPortalLinks, assertBaselinePortal, workingTreeObservation, installLabObservers, compareLabReports, installInteractionObserver, summarizeCoverage };
+  assertPortalLinks, assertBaselinePortal, workingTreeObservation, installLabObservers, compareLabReports, installInteractionObserver, summarizeCoverage, isDeferredLandingChunk };
 
 if (require.main === module) main().catch(error => {
   process.stderr.write(`FAIL ${error.message}\n`);

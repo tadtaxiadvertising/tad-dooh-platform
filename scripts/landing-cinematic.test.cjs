@@ -355,3 +355,11 @@ test("cinematic engine is imported only by eligible clients and editorial SSR re
   assert.match(stage, /target: sectionRef/);
   assert.match(stage, /<LazyMotion features=\{domAnimation\} strict>/);
 });
+
+test("static fallback does not override the common editorial reading scale", () => {
+  const css = read("apps/advertiser/components/landing/taxi-scroll-story.module.css");
+  const fallback = css.match(/\.section:not\(\[data-motion-ready="true"\]\) \.staticCard p \{([^}]+)\}/);
+  assert.ok(fallback);
+  assert.doesNotMatch(fallback[1], /font-size|line-height/);
+  assert.match(css, /\.section \.staticCard > p \{\s*font-size: 15px;\s*line-height: 1\.75;/);
+});

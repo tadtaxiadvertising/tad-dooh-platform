@@ -3185,6 +3185,13 @@ async function main() {
           assert.equal(await chapters.first().isVisible(), true,
             'No-JS narrative may not disappear on any supported viewport.');
           await assertStaticEditorialRoute(staticPage, 'Advertiser no-JS ' + width);
+          const staticCopy = await chapters.locator(':scope > p').evaluateAll(nodes => nodes.map(el => {
+            const style = getComputedStyle(el);
+            return [parseFloat(style.fontSize), parseFloat(style.lineHeight)];
+          }));
+          assert.equal(staticCopy.length, 3);
+          assert.ok(staticCopy.every(([font, line]) => font === 15 && line >= 26),
+            'No-JS editorial reading scale at ' + width + ': ' + JSON.stringify(staticCopy));
           await assertNoHorizontalOverflow(staticPage, `Advertiser no-JS ${width}px`);
           if (screenshots) {
             await qrPlate.scrollIntoViewIfNeeded();

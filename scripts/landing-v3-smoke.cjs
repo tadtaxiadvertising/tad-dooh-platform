@@ -1136,14 +1136,15 @@ async function main() {
       assert.equal(await page.locator('.landing-scene').getAttribute('data-city'), 'stgo');
       assert.match(await page.locator('.landing-scene-label').innerText(), /CIUDAD ELEGIDA · SANTIAGO/);
       assert.match(await page.locator('.landing-scene-caption').innerText(), /IMAGEN DE REFERENCIA/);
-      assert.match(await page.locator('[data-story-selected-city]').textContent(), /CIUDAD ELEGIDA · SANTIAGO/);
+      assert.equal(await page.locator('[data-story-selected-city]').count(), 0,
+        'Static mode does not mount the animated city label.');
       assert.equal(await page.locator('#campaign-city').inputValue(), 'stgo');
       assert.ok((await santiago.evaluate(element => element.getBoundingClientRect().height)) >= 44);
       await santoDomingo.click();
       assert.equal(await santoDomingo.getAttribute('aria-pressed'), 'true');
       assert.equal(await page.locator('.landing-scene').getAttribute('data-city'), 'sd');
       assert.match(await page.locator('.landing-scene-label').innerText(), /CIUDAD ELEGIDA · SANTO DOMINGO/);
-      assert.match(await page.locator('[data-story-selected-city]').textContent(), /CIUDAD ELEGIDA · SANTO DOMINGO/);
+      assert.equal(await page.locator('[data-story-selected-city]').count(), 0);
       assert.match(await page.locator('#motion-story [data-static-art="0"]').innerText(), /IMAGEN DE REFERENCIA/);
       assert.equal(await page.locator('#campaign-city').inputValue(), 'sd');
     });
@@ -2695,6 +2696,12 @@ async function main() {
         await normalPage.waitForFunction(() =>
           document.querySelector('#motion-story')?.getAttribute('data-motion-ready') === 'true');
         assert.equal(await motionStory.locator('[data-tad-stage]').count(), 3);
+        const animatedCity = motionStory.locator('[data-story-selected-city]');
+        const cityChoices = normalPage.locator('.landing-hero-cities');
+        await cityChoices.getByText('Santiago', { exact: true }).click();
+        assert.match(await animatedCity.textContent(), /CIUDAD ELEGIDA · SANTIAGO/);
+        await cityChoices.getByText('Santo Domingo', { exact: true }).click();
+        assert.match(await animatedCity.textContent(), /CIUDAD ELEGIDA · SANTO DOMINGO/);
         const motionOpacityAt = async (fraction, stage) => {
           await normalPage.evaluate(async ratio => {
             const element = document.querySelector('#motion-story');

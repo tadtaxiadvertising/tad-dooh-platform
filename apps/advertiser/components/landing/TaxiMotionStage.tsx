@@ -186,11 +186,7 @@ function TaxiMotionContent({
               </li>
             ))}
           </ol>
-          <a
-            className={styles.link}
-            href="#interaccion-qr"
-            onClick={onQrClick}
-          >
+          <a className={styles.link} href="#interaccion-qr" onClick={onQrClick}>
             Ver la interacción QR <span aria-hidden="true">↗</span>
           </a>
         </div>

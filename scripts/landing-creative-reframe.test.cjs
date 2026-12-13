@@ -68,13 +68,14 @@ test("creative reframe remains responsive, reduced-motion friendly and asset-lig
 test("both public landings retain mobile navigation with working anchor destinations", () => {
   const advertiser = read("apps/advertiser/components/landing/LandingPage.tsx");
   const driver = read("apps/driver/components/landing/DriverLandingPage.tsx");
-  assert.match(advertiser, /<details className="landing-mobile-menu">/);
+  assert.match(advertiser, /<details\s+className="landing-mobile-menu"/);
   assert.match(advertiser, /aria-label="Secciones de anunciantes en móvil"/);
   const driverMobileNav = driver.match(/<details\s+className=\{styles\.mobileMenu\}[\s\S]*?<\/details>/)?.[0];
   assert.ok(driverMobileNav, "Driver mobile navigation absent");
   assert.match(driverMobileNav, /<summary>Secciones<\/summary>/);
-  const mobileNav = advertiser.match(/<details className="landing-mobile-menu">[\s\S]*?<\/details>/)?.[0];
+  const mobileNav = advertiser.match(/<details\s+className="landing-mobile-menu"[\s\S]*?<\/details>/)?.[0];
   assert.ok(mobileNav, "Advertiser mobile navigation absent");
+  assert.match(mobileNav, /<summary>Secciones<\/summary>/);
   for (const id of ["#como-funciona", "#interaccion-qr", "#experiencia", "#preguntas"]) {
     assert.ok(advertiser.includes(`href="${id}"`), "Advertiser anchor absent: " + id);
     assert.ok(mobileNav.includes(`href="${id}"`), "Advertiser mobile anchor absent: " + id);

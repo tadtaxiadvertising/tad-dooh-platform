@@ -440,3 +440,13 @@ test("driver mobile disclosure supports Escape without replacing its native sema
   assert.match(driver, /event.preventDefault\(\);\s*event.currentTarget.open = false;\s*event.currentTarget.querySelector\("summary"\)\?\.focus\(\);/);
   assert.match(driver, /<summary>Secciones<\/summary>/);
 });
+
+test("advertiser mobile disclosure supports Escape without replacing its native semantics", () => {
+  const advertiser = read("apps/advertiser/components/landing/LandingPage.tsx");
+  const menu = advertiser.match(/<details\s+className="landing-mobile-menu"[\s\S]*?<\/details>/)?.[0];
+  assert.ok(menu);
+  assert.match(menu, /onKeyDown=/);
+  assert.match(menu, /event.key !== "Escape" \|\| !event.currentTarget.open/);
+  assert.match(menu, /event.preventDefault\(\);\s*event.currentTarget.open = false;\s*event.currentTarget.querySelector\("summary"\)\?\.focus\(\);/);
+  assert.match(menu, /<summary>Secciones<\/summary>/);
+});

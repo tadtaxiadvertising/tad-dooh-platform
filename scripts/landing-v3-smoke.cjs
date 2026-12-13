@@ -2529,6 +2529,17 @@ async function main() {
       assert.equal(await menu.evaluate(element => element.open), true,
         'Header geometry check must preserve the open native disclosure.');
       const qrTarget = menu.locator('a[href="#interaccion-qr"]');
+      const beforeDismiss = new URL(page.url()).hash;
+      await qrTarget.focus();
+      await page.keyboard.press('Escape');
+      assert.equal(await menu.evaluate(element => element.open), false,
+        'Escape closes the mobile disclosure.');
+      assert.equal(await summary.evaluate(element => document.activeElement === element), true,
+        'Escape returns focus to Secciones.');
+      assert.equal(new URL(page.url()).hash, beforeDismiss, 'Escape does not navigate.');
+      await summary.press('Enter');
+      assert.equal(await menu.evaluate(element => element.open), true,
+        'The same disclosure reopens by keyboard after dismissal.');
       assert.ok(await qrTarget.count(), 'Mobile navigation must expose the passenger QR section.');
       const qrHeight = await qrTarget.evaluate(element => element.getBoundingClientRect().height);
       assert.ok(qrHeight >= 44, 'QR navigation link touch target must be >=44px.');

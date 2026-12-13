@@ -34,7 +34,7 @@ test("motion scrub includes reversible stages and a non-pinned reduced-motion fa
   assert.match(story, /useScroll\(/);
   assert.match(story, /useTransform\(/);
   assert.match(shell, /\(prefers-reduced-motion: no-preference\)/);
-  assert.match(shell, /if \(!media.matches\) \{\s*setStage\(null\);/);
+  assert.match(shell, /if \(!media.matches\) \{[\s\S]*?setStage\(null\);/);
   assert.doesNotMatch(shell, /from "framer-motion"/);
   assert.match(story, /offset: \["start start", "end end"\]/);
   assert.match(shell, /media.addEventListener\("change", update\)/);

@@ -411,5 +411,24 @@ test("cinematic exit diagnostic observes focus before any explicit refocus", () 
   assert.ok(diagnostic.indexOf("const after = await snapshot();") <
     diagnostic.indexOf("await assertCinematicNext("));
   assert.match(diagnostic, /focusPreserved: after.ctaFocused/);
+  assert.match(diagnostic, /assert.equal\(after.ctaFocused, true,/);
+  assert.match(diagnostic, /assert.equal\(after.ctaInViewport, true,/);
+  assert.ok(diagnostic.indexOf("await transitionPage.keyboard.press('Enter');") <
+    diagnostic.indexOf("await assertCinematicNext("));
   assert.match(diagnostic, /finally \{ await transition.close\(\); \}/);
+});
+
+test("cinematic exit transfers focus only when the animated link owned it", () => {
+  const shell = read("apps/advertiser/components/landing/TaxiScrollStory.tsx");
+  assert.match(shell, /if \(media.matches \|\| event.relatedTarget\)/);
+  assert.match(shell, /if \(animatedFocused.current\) \{\s*restoreEditorialFocus.current = true/);
+  assert.match(shell, /if \(Stage \|\| !restoreEditorialFocus.current\) return;/);
+  assert.match(shell, /focused === document.body \|\|\s*focused === document.documentElement \|\|\s*focused === link/);
+  assert.match(shell, /link.focus\(\{ preventScroll: true \}\)/);
+  assert.match(shell, /link.scrollIntoView\(\{ block: "center", behavior: "instant" \}\)/);
+  assert.match(shell, /ref=\{editorialCta\}/);
+  for (const event of ["focusin", "focusout"]) {
+    assert.ok(shell.includes('document.addEventListener("' + event + '"'));
+    assert.ok(shell.includes('document.removeEventListener("' + event + '"'));
+  }
 });

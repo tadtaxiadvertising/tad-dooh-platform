@@ -3111,15 +3111,21 @@ async function main() {
         };
         process.stdout.write('CINEMATIC_SCROLL_PROFILE ' + JSON.stringify(scrollReport) + '\n');
         // Resize and preference changes must remove the stage, not merely hide it.
+        const outsideStory = normalPage.locator('#hero-brand-name');
+        await outsideStory.focus();
         await normalPage.evaluate(() => scrollTo(0, 0));
         await normalPage.setViewportSize({ width: 390, height: 844 });
         await motionStory.locator('[data-tad-stage]').first().waitFor({ state: 'detached' });
         assert.equal(await motionStory.locator('article:visible').count(), 3);
+        assert.equal(await outsideStory.evaluate(el => document.activeElement === el), true,
+          'A responsive mode change must not steal focus from the brand editor.');
         await normalPage.setViewportSize({ width: 1440, height: 1000 });
         await motionStory.locator('[data-tad-stage]').first().waitFor({ state: 'visible' });
         await normalPage.emulateMedia({ reducedMotion: 'reduce' });
         await motionStory.locator('[data-tad-stage]').first().waitFor({ state: 'detached' });
         assert.equal(await motionStory.locator('article:visible').count(), 3);
+        assert.equal(await outsideStory.evaluate(el => document.activeElement === el), true,
+          'Reduced motion must not steal focus from the brand editor.');
         await normalPage.emulateMedia({ reducedMotion: 'no-preference' });
         await motionStory.locator('[data-tad-stage]').first().waitFor({ state: 'visible' });
         if (screenshots) fs.writeFileSync(path.join(screenshots, 'advertiser-cinematic-scroll-profile.json'),
@@ -3219,17 +3225,20 @@ async function main() {
           assert.equal(after.ready, false);
           assert.equal(after.stageCount, 0);
           assert.equal(after.visibleCtaCount, 1);
+          assert.equal(after.ctaFocused, true, trigger + ': equivalent editorial CTA retains focus');
+          assert.equal(after.ctaInViewport, true, trigger + ': focused CTA must be on screen');
           assert.equal(await story.locator('article:visible').count(), 3);
           samples.push({ trigger, before, after, focusPreserved: after.ctaFocused,
             scrollDeltaPx: after.scrollTop - before.scrollTop });
-          // Check the destination independently; explicit refocus here must not
-          // be mistaken for preservation during the preceding transition.
+          // Use the transferred focus directly before any helper can refocus.
+          await transitionPage.keyboard.press('Enter');
+          await transitionPage.waitForURL(url => url.hash === '#interaccion-qr');
           await assertCinematicNext(transitionPage, 'Static narrative after ' + trigger);
           await assertNoSideEffects(transition, transitionEvidence);
         } finally { await transition.close(); }
       }
-      const report = { status: 'LOCAL FOCUSED CINEMATIC EXIT DIAGNOSTIC', samples,
-        limitation: 'Focus and geometry after mode changes are observations, not regression pass claims. CTA destination and three static chapters are verified separately. One fresh sample per trigger.' };
+      const report = { status: 'LOCAL FOCUSED CINEMATIC EXIT REGRESSION PASSED', samples,
+        limitation: 'Focus, CTA visibility and keyboard destination are regression gates. Scroll/geometry remain diagnostic; one fresh sample per trigger.' };
       process.stdout.write('CINEMATIC_EXIT_PROFILE ' + JSON.stringify(report) + '\n');
       if (screenshots) fs.writeFileSync(path.join(screenshots, 'advertiser-cinematic-exit-profile.json'),
         JSON.stringify(report, null, 2) + '\n');

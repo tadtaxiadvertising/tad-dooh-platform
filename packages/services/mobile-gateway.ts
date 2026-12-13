@@ -184,16 +184,20 @@ export function startTadTracking(
   }
 
   stopTadTracking();
-  currentDeviceId = deviceId;
-  apiBaseUrl = baseUrl;
-  currentCredential = null;
 
   const saved = loadQueue(deviceId);
   if (saved === null) {
+    // The prior queue is already durable (or restart was refused above).
+    // Do not associate its in-memory snapshot with a failed initialization.
+    currentDeviceId = null;
+    apiBaseUrl = "";
+    gpsBatch = [];
     emitState("GPS_ERROR", "Cola GPS local ilegible; no se sobrescribirán datos.");
     return;
   }
   gpsBatch = saved;
+  currentDeviceId = deviceId;
+  apiBaseUrl = baseUrl;
 
   // Old unscoped data has no trustworthy device ownership. Preserve it for
   // audited migration rather than silently reassigning it to a scanned QR.

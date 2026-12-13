@@ -1856,6 +1856,53 @@ async function main() {
           await page.waitForFunction(() => window.__creativeUrlFixture.counts().live === 0);
           assert.deepEqual(await counts(), { allocated: expectedAllocated, live: 0, duplicateRevocations: 0 });
         }
+        // Native dimensions are a fallback when the bounded JPEG prefix has no SOF.
+        // Generate a real local JPEG with six APP segments before its frame header.
+        const selectLongHeaderJpeg = async (width, name) => {
+          await input.evaluate(async (element, { width, name }) => {
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = 4000;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#808080';
+            ctx.fillRect(0, 0, width, 4000);
+            const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.7));
+            canvas.width = canvas.height = 1;
+            if (!blob) throw new Error('JPEG fixture generation failed');
+            const raw = new Uint8Array(await blob.arrayBuffer());
+            if (raw[0] !== 0xff || raw[1] !== 0xd8) throw new Error('JPEG signature missing');
+            const app = new Uint8Array(50004);
+            app.set([0xff, 0xef, 0xc3, 0x52]); // APP15 length 50002.
+            const file = new File([raw.subarray(0, 2), ...Array(6).fill(app), raw.subarray(2)],
+              name, { type: 'image/jpeg' });
+            const transfer = new DataTransfer();
+            transfer.items.add(file);
+            element.files = transfer.files;
+            element.dispatchEvent(new Event('change', { bubbles: true }));
+          }, { width, name });
+        };
+        await selectLongHeaderJpeg(4001, 'long-header-over.jpg');
+        expectedAllocated++;
+        await studio.getByRole('alert').waitFor({ state: 'visible' });
+        assert.match(await studio.getByRole('alert').innerText(), /La imagen supera el límite de 16 megapíxeles/);
+        await preview.waitFor({ state: 'detached' });
+        await page.waitForFunction(() => window.__creativeUrlFixture.counts().live === 0);
+        assert.deepEqual(await counts(), { allocated: expectedAllocated, live: 0, duplicateRevocations: 0 });
+        for (const name of ['Mostrar completa', 'Llenar pantalla']) {
+          assert.equal(await studio.getByRole('button', { name, exact: true }).isDisabled(), true);
+        }
+        await selectLongHeaderJpeg(4000, 'long-header-limit.jpg');
+        expectedAllocated++;
+        await page.waitForFunction(() => {
+          const image = document.querySelector('img[alt="Vista previa de la creatividad seleccionada"]');
+          return image && image.complete && image.naturalWidth === 4000 && image.naturalHeight === 4000;
+        });
+        assert.equal(await studio.getByRole('alert').count(), 0);
+        assert.deepEqual(await counts(), { allocated: expectedAllocated, live: 1, duplicateRevocations: 0 });
+        await studio.getByRole('button', { name: 'Quitar', exact: true }).click();
+        await preview.waitFor({ state: 'detached' });
+        await page.waitForFunction(() => window.__creativeUrlFixture.counts().live === 0);
+        assert.deepEqual(await counts(), { allocated: expectedAllocated, live: 0, duplicateRevocations: 0 });
         // Real 2x3, two-frame APNG and WebP fixtures (red/blue, 400ms/frame).
         // Verify local preview compatibility and ownership, not animation timing.
         const animatedFixtures = [

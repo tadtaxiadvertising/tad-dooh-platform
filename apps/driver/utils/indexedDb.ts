@@ -1,87 +1,82 @@
 /**
  * IndexedDB utility for the TAD Driver PWA.
- * Provides a safe, structured-clone-based storage for telemetry data
- * without JSON serialization/deserialization overhead.
+ * Publish a connection only after the schema transaction commits.
  */
 
-let dbInstance: IDBDatabase | null;
+let dbInstance: IDBDatabase | null = null;
+let opening: Promise<IDBDatabase> | null = null;
 
-export async function openDB(): Promise<IDBDatabase> {
-  if (dbInstance) return dbInstance;
-
+function openDatabase(version?: number): Promise<IDBDatabase> {
   return new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open("TADTelemetryDB", 1);
+    const request =
+      version === undefined
+        ? indexedDB.open("TADTelemetryDB")
+        : indexedDB.open("TADTelemetryDB", version);
+    let blocked = false;
 
-    request.onupgradeneeded = (event) => {
-      const db = (event.target as IDBOpenDBRequest).result as IDBDatabase;
+    request.onupgradeneeded = () => {
+      if (blocked) {
+        request.transaction?.abort();
+        return;
+      }
+      const db = request.result;
       if (!db.objectStoreNames.contains("telemetry")) {
         db.createObjectStore("telemetry", { keyPath: "ts" });
       }
-      dbInstance = db;
-
-      db.onclose = () => {
-        dbInstance = null;
-      };
-
-      db.onversionchange = () => {
-        db.close();
-        dbInstance = null;
-      };
-
-      resolve(db);
     };
 
-    request.onsuccess = (event) => {
-      const db = (event.target as IDBOpenDBRequest).result as IDBDatabase;
+    request.onblocked = () => {
+      blocked = true;
+      reject(new Error("GPS_STORAGE_UPGRADE_BLOCKED"));
+    };
+
+    request.onerror = () => {
+      reject(request.error ?? new Error("GPS_STORAGE_OPEN_FAILED"));
+    };
+
+    request.onsuccess = () => {
+      const db = request.result;
+      if (blocked) {
+        db.close();
+        return;
+      }
+      resolve(db);
+    };
+  });
+}
+
+export async function openDB(): Promise<IDBDatabase> {
+  if (dbInstance) return dbInstance;
+  if (opening) return opening;
+
+  // Open the existing version rather than downgrading a previously upgraded DB.
+  opening = openDatabase()
+    .then(async (db) => {
       if (!db.objectStoreNames.contains("telemetry")) {
         const version = db.version + 1;
         db.close();
-        const upgradeRequest = indexedDB.open("TADTelemetryDB", version);
-        upgradeRequest.onupgradeneeded = (upgradeEvent) => {
-          const upgradeDb = (upgradeEvent.target as IDBOpenDBRequest)
-            .result as IDBDatabase;
-          if (!upgradeDb.objectStoreNames.contains("telemetry")) {
-            upgradeDb.createObjectStore("telemetry", { keyPath: "ts" });
-          }
-          dbInstance = upgradeDb;
-          upgradeDb.onclose = () => {
-            dbInstance = null;
-          };
-          upgradeDb.onversionchange = () => {
-            upgradeDb.close();
-            dbInstance = null;
-          };
-          resolve(upgradeDb);
-        };
-        upgradeRequest.onsuccess = (upgradeEvent) => {
-          const upgradeDb = (upgradeEvent.target as IDBOpenDBRequest)
-            .result as IDBDatabase;
-          dbInstance = upgradeDb;
-          upgradeDb.onclose = () => {
-            dbInstance = null;
-          };
-          upgradeDb.onversionchange = () => {
-            upgradeDb.close();
-            dbInstance = null;
-          };
-          resolve(upgradeDb);
-        };
-        upgradeRequest.onerror = (error) => reject(error);
-      } else {
-        dbInstance = db;
-        db.onclose = () => {
-          dbInstance = null;
-        };
-        db.onversionchange = () => {
-          db.close();
-          dbInstance = null;
-        };
-        resolve(db);
+        db = await openDatabase(version);
       }
-    };
+      if (!db.objectStoreNames.contains("telemetry")) {
+        db.close();
+        throw new Error("GPS_STORAGE_SCHEMA_MISSING");
+      }
 
-    request.onerror = (error) => reject(error);
-  });
+      dbInstance = db;
+      db.onclose = () => {
+        if (dbInstance === db) dbInstance = null;
+      };
+      db.onversionchange = () => {
+        db.close();
+        if (dbInstance === db) dbInstance = null;
+      };
+      return db;
+    })
+    .finally(() => {
+      opening = null;
+    });
+
+  return opening;
 }
 
 export function closeDB(): void {

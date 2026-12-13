@@ -955,13 +955,15 @@
   padding: clamp(16px, 3vw, 28px);
   border: 1px solid #ffd40036;
   border-radius: 24px;
-  background: radial-gradient(ellipse at 20% 10%, #ffd40012, transparent 70%), #15171b;
+  background: radial-gradient(ellipse at 20% 10%, #ffffff0d, transparent 65%),
+    radial-gradient(ellipse at 90% 100%, #ffd4000c, transparent 55%), #15171b;
 }
 .passengerScene > :global(img) {
   display: block;
   width: 100%;
   height: auto;
   border-radius: 14px;
+  box-shadow: 0 16px 30px #0006, 0 2px 5px #0004;
 }
 .passengerCaption { display: grid; gap: 12px; min-width: 0; }
 .passengerCaption > span {

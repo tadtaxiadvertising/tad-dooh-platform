@@ -406,6 +406,11 @@ async function assertHeroImage(page, base, label) {
     } finally { probe.remove(); }
   });
   assert.ok(slot, `${label}: sizes must declare a valid viewport slot.`);
+  const candidateWidths = (await image.getAttribute('srcset') || '').split(',')
+    .map(candidate => Number(candidate.trim().match(/(\d+)w$/)?.[1]));
+  assert.ok(candidateWidths.length > 1 &&
+    candidateWidths.every(width => Number.isFinite(width) && width >= 256),
+    `${label}: hero srcset must exclude thumbnail candidates.`);
   assert.ok(Math.abs(slot.declared - slot.painted) <= 8 + slot.scrollbar,
     `${label}: declared slot ${slot.declared}px differs from image width ${slot.painted}px.`);
   return source;

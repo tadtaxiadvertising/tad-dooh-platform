@@ -192,6 +192,30 @@ async function assertDriverNarrowHeroViewport(page, label) {
   process.stdout.write('DRIVER_NARROW_HERO ' + detail + '\n');
 }
 
+async function assertPrimaryActionPalette(page, actions) {
+  const ink = 'rgb(23, 23, 23)';
+  const yellow = 'rgb(255, 212, 0)';
+  const hoverYellow = 'rgb(255, 229, 108)';
+  for (const action of actions) {
+    assert.equal(await action.count(), 1);
+    await action.scrollIntoViewIfNeeded();
+    await page.mouse.move(0, 0);
+    const palette = () => action.evaluate(el => {
+      const style = getComputedStyle(el);
+      return [style.color, style.backgroundColor, parseFloat(style.minHeight)];
+    });
+    const normal = await palette();
+    assert.deepEqual(normal.slice(0, 2), [ink, yellow]);
+    assert.ok(normal[2] >= 44);
+    await action.hover();
+    const hover = await palette();
+    assert.deepEqual(hover.slice(0, 2), [ink, hoverYellow]);
+    assert.equal(hover[2], normal[2]);
+    await page.mouse.move(0, 0);
+    assert.deepEqual(await palette(), normal);
+  }
+}
+
 async function assertPassengerScene(page, base, label) {
   const scene = page.locator('[data-driver-passenger-scene]');
   const image = scene.locator('img');
@@ -499,6 +523,17 @@ async function main() {
       await activateMobileCalculator();
       assert.equal((await events()).length, 7, 'All login and calculator placements remain silent after revocation');
       await page.evaluate(() => { delete window.umami; document.activeElement?.blur(); window.scrollTo(0, 0); });
+    });
+
+    await check('Driver primary actions share the TAD ink and yellow interaction palette', async () => {
+      const finalHref = signupExpected ? '/register' : '#como-participar';
+      await assertPrimaryActionPalette(page, [
+        page.locator('section[aria-labelledby="hero-title"] a[href="#calculadora"]'),
+        page.locator('section[aria-labelledby="benefits-title"] a[href="#calculadora"]'),
+        page.locator('#calculadora a[href="' + finalHref + '"]'),
+        page.locator('section[aria-labelledby="closing-title"] a[href="' + finalHref + '"]'),
+      ]);
+      await page.evaluate(() => scrollTo(0, 0));
     });
 
     await check('Driver participation CTA events match actual destinations and analytics consent', async () => {

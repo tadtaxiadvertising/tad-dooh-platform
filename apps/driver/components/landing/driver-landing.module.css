@@ -299,8 +299,8 @@
 }
 .heroDescription { max-width: 495px; color: #c3c6cc; font-size: 16px; line-height: 1.75; }
 .heroNote { color: #b6bbc3; font-size: 12px; }
-.primaryButton { background: #ffd400; border-color: #ffd400; color: #121212; border-radius: 999px; min-height: 54px; box-shadow: 0 15px 42px #ffd40024; }
-.primaryButton:hover { background: #ffe568; border-color: #ffe568; box-shadow: 0 19px 48px #ffd40033; }
+.primaryButton { background: #ffd400; border-color: #ffd400; color: #171717; border-radius: 999px; min-height: 54px; box-shadow: 0 15px 42px #ffd40024; }
+.primaryButton:hover { background: #ffe56c; border-color: #ffe56c; box-shadow: 0 19px 48px #ffd40033; }
 .secondaryButton { border-radius: 999px; }
 .textLink { color: #f3f3ed; font-size: 13px; }
 .heroChannels {
@@ -361,7 +361,7 @@
 .promiseBar svg { color: #38300c; }
 .section { padding-block: 105px; }
 .sectionHeading h2 { font-size: clamp(38px, 4.8vw, 61px); line-height: 1.08; font-weight: 780; letter-spacing: -.059em; text-wrap: balance; }
-.sectionHeading h2 > span { color: #f2d667; }
+.sectionHeading h2 > span { color: #ffd400; }
 .sectionHeading > p:last-of-type:not(.eyebrow) { color: #bfc1c7; font-size: 15px; }
 .benefitGrid { gap: 16px; margin-top: 44px; }
 .benefitCard {

@@ -940,6 +940,27 @@ async function main() {
     });
 
     await check('Fresh visitor may reject optional cookies', async () => {
+      const banner = page.locator('section[aria-labelledby="tad-cookie-title"]');
+      await banner.waitFor({ state: 'visible' });
+      const frame = await banner.evaluate(el => {
+        const style = getComputedStyle(el);
+        const rect = el.getBoundingClientRect();
+        return { position: style.position, background: style.backgroundColor,
+          zIndex: Number(style.zIndex), overflow: style.overflowY, top: rect.top,
+          bottom: rect.bottom, left: rect.left, right: rect.right,
+          width: innerWidth, height: innerHeight, boxHeight: rect.height };
+      });
+      assert.equal(frame.position, 'fixed');
+      assert.equal(frame.background, 'rgb(16, 16, 20)');
+      assert.equal(frame.zIndex, 220);
+      assert.equal(frame.overflow, 'auto');
+      assert.ok(Math.abs(frame.bottom - frame.height) <= 1 && Math.abs(frame.left) <= 1
+        && Math.abs(frame.right - frame.width) <= 1 && frame.boxHeight <= frame.height * 0.85 + 1,
+        'Public Tailwind sources must preserve the consent banner viewport geometry.');
+      for (const name of ['Rechazar opcionales', 'Personalizar', 'Aceptar opcionales']) {
+        const action = banner.getByRole('button', { name, exact: true });
+        assert.ok((await action.boundingBox()).height >= 44, name + ': consent target');
+      }
       const policy = page.getByRole('link', { name: 'Ver política e inventario', exact: true });
       assert.match(await policy.evaluate(element => getComputedStyle(element).textDecorationLine),
         /underline/, 'The cookie policy link must remain distinguishable without relying on color.');

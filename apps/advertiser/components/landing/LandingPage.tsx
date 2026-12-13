@@ -173,7 +173,7 @@ export default function LandingPage() {
     : "Ingresar al portal";
   const nextHint = links.signupEnabled
     ? "Podrás revisar tu configuración antes de solicitar la campaña."
-    : "Acceso para anunciantes registrados.";
+    : "Registro público no disponible. Acceso para anunciantes registrados.";
   function recordSimulatorEngagement() {
     if (simulatorEngaged.current || !hasCookieConsent("analytics")) return;
     simulatorEngaged.current = trackAnalyticsEvent("simulator_engaged", {
@@ -743,12 +743,13 @@ export default function LandingPage() {
                   id="campaign-next"
                   className="landing-button landing-button-primary"
                   href={finalDestination}
+                  aria-describedby="campaign-next-hint"
                   onClick={() => cta(finalEvent, "simulator_result")}
                 >
                   {nextLabel}
                   <ArrowRight size={18} aria-hidden="true" />
                 </a>
-                <p>{nextHint}</p>
+                <p id="campaign-next-hint">{nextHint}</p>
               </div>
               {projection.warnings.length > 0 && (
                 <details className="landing-warning-details">
@@ -839,11 +840,20 @@ export default function LandingPage() {
           aria-labelledby="final-title"
         >
           <p className="landing-eyebrow">TU PRÓXIMO MOVIMIENTO</p>
-          <h2 id="final-title">{content.finalTitle}</h2>
-          <p className="landing-final-copy">{content.finalCopy}</p>
+          <h2 id="final-title">
+            {links.signupEnabled
+              ? content.finalTitle
+              : "¿Ya tienes cuenta de anunciante?"}
+          </h2>
+          <p id="advertiser-final-hint" className="landing-final-copy">
+            {links.signupEnabled
+              ? content.finalCopy
+              : "El registro público no está disponible en este momento. Si ya tienes cuenta, ingresa al portal para revisar tus campañas. La simulación no reserva inventario."}
+          </p>
           <a
             href={finalDestination}
             className="landing-button landing-button-primary"
+            aria-describedby="advertiser-final-hint"
             onClick={() => cta(finalEvent, "final")}
           >
             {links.signupEnabled ? "Continuar con mi campaña" : content.cta}

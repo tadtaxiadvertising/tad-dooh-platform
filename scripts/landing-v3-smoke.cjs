@@ -2368,6 +2368,14 @@ async function main() {
       assert.deepEqual(cinematicEvents.at(-1).data, { role: 'advertiser', destination: 'campaign_qr', placement: 'cinematic_story' });
       const next = panel.locator('#campaign-next');
       assert.equal(await next.getAttribute('href'), '/advertiser/login');
+      assert.equal(await next.getAttribute('aria-describedby'), 'campaign-next-hint');
+      assert.match(await panel.locator('#campaign-next-hint').innerText(), /Registro público no disponible/);
+      const closing = page.locator('section[aria-labelledby="final-title"]');
+      assert.equal(await closing.locator('h2').innerText(), '¿Ya tienes cuenta de anunciante?');
+      const finalAction = closing.locator('a.landing-button-primary');
+      assert.equal(await finalAction.getAttribute('href'), '/advertiser/login');
+      assert.equal(await finalAction.getAttribute('aria-describedby'), 'advertiser-final-hint');
+      assert.match(await closing.locator('#advertiser-final-hint').innerText(), /El registro público no está disponible.*La simulación no reserva inventario/);
       await next.scrollIntoViewIfNeeded();
       assert.ok((await next.boundingBox()).height >= 44, 'Budget action must have a usable touch target');
       // Observe the real handler without navigating into an authenticated flow.

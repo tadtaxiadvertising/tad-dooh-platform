@@ -40,26 +40,78 @@ function extractAccessToken(request: NextRequest): string | null {
   return readAccessTokenCookie(request.cookies.getAll());
 }
 
+/** Ask the configured password-session issuer, never trust decoded identity. */
+async function verifyLegacyEntry(token: string): Promise<boolean> {
+  if (!token || token.length > 8192) return false;
+  const configured =
+    process.env.INTERNAL_BACKEND_URL ||
+    process.env.BACKEND_INTERNAL_URL ||
+    process.env.BACKEND_URL ||
+    process.env.NEXT_PUBLIC_API_URL ||
+    "https://tad.api.ibusiness.com.do/api/v1";
+  try {
+    const url = new URL(configured);
+    if (
+      (url.protocol !== "http:" && url.protocol !== "https:") ||
+      url.username ||
+      url.password
+    ) {
+      return false;
+    }
+    const basePath = url.pathname
+      .replace(/\/api\/v1\/?$/, "")
+      .replace(/\/api\/?$/, "")
+      .replace(/\/$/, "");
+    url.pathname = basePath + "/api/v1/drivers/session";
+    url.search = "";
+    url.hash = "";
+    const response = await fetch(url.toString(), {
+      method: "GET",
+      headers: { Authorization: "Bearer " + token },
+      redirect: "error",
+      cache: "no-store",
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!response.ok) return false;
+    const data: unknown = await response.json();
+    if (!data || typeof data !== "object") return false;
+    return (
+      "role" in data &&
+      data.role === EXPECTED_ROLE &&
+      "driverId" in data &&
+      typeof data.driverId === "string" &&
+      !!data.driverId.trim() &&
+      "status" in data &&
+      (data.status === "OPERATIVO" || data.status === "PENDIENTE_PAGO")
+    );
+  } catch {
+    return false;
+  }
+}
+
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
   if (isPublicLegalPath(pathname)) return NextResponse.next();
   const sessionToken = extractAccessToken(request);
   const quickRole = sessionToken ? decodeTokenRole(sessionToken) : "GUEST";
 
-  // 1. Root landing redirect
-  if (pathname === "/") {
-    if (quickRole === EXPECTED_ROLE) {
-      return NextResponse.redirect(new URL(DASHBOARD_PATH, request.url));
-    }
+  const isEntry =
+    pathname === "/" || pathname === LOGIN_PATH || pathname === "/login";
+  if (isEntry && (!sessionToken || quickRole !== EXPECTED_ROLE)) {
     return NextResponse.next();
   }
 
-  // 2. Auth routes
-  if (pathname === LOGIN_PATH || pathname === "/login") {
-    if (quickRole === EXPECTED_ROLE) {
-      return NextResponse.redirect(new URL(DASHBOARD_PATH, request.url));
+  // Decoded claims are only a routing hint, never an entry authorization.
+  if (isEntry && sessionToken) {
+    const canonical = request.cookies
+      .getAll()
+      .some((cookie) => /^sb-.+-auth-token(?:\.\d+)?$/.test(cookie.name));
+    if (!canonical) {
+      if (await verifyLegacyEntry(sessionToken)) {
+        return NextResponse.redirect(new URL(DASHBOARD_PATH, request.url));
+      }
+      return NextResponse.next();
     }
-    return NextResponse.next();
   }
 
   // 3. Static assets bypass (PWA icons and other public assets)
@@ -79,6 +131,7 @@ export async function middleware(request: NextRequest) {
 
   // 5. Public paths (onboarding, legal, check-in)
   if (
+    !isEntry &&
     PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(p + "/"))
   ) {
     return NextResponse.next();
@@ -90,7 +143,7 @@ export async function middleware(request: NextRequest) {
   //    unavailable (offline-first driver, R1) or the canonical cookie is
   //    missing, fall back to the local decode — cloud-free session survives.
   let response = NextResponse.next({ request: { headers: request.headers } });
-  let role = quickRole;
+  let role = isEntry ? "GUEST" : quickRole;
 
   if (sessionToken) {
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -127,10 +180,20 @@ export async function middleware(request: NextRequest) {
           role = data.user.app_metadata?.role || data.user.role || "GUEST";
         }
       } catch {
-        // Network failure (offline driver, Supabase hiccup) → local decode
-        role = quickRole;
+        // Preserve the existing private navigation fallback for now.
+        role = isEntry ? "GUEST" : quickRole;
       }
     }
+  }
+
+  if (isEntry) {
+    if (role !== EXPECTED_ROLE) return response;
+    const target = new URL(DASHBOARD_PATH, request.url);
+    const redirect = NextResponse.redirect(target);
+    for (const cookie of response.cookies.getAll()) {
+      redirect.cookies.set(cookie);
+    }
+    return redirect;
   }
 
   if (role !== EXPECTED_ROLE) {

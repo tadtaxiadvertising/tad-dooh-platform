@@ -619,7 +619,7 @@ export default function LandingPage() {
                 max={15}
                 step={1}
                 value={screens}
-                aria-valuetext={`${screens} pantallas`}
+                aria-valuetext={`${screens} ${screens === 1 ? "pantalla" : "pantallas"}`}
                 onChange={(e) => {
                   const next = Number(e.target.value);
                   if (next !== screens) markRangeChange();
@@ -648,7 +648,7 @@ export default function LandingPage() {
                 max={12}
                 step={1}
                 value={months}
-                aria-valuetext={`${months} meses`}
+                aria-valuetext={`${months} ${months === 1 ? "mes" : "meses"}`}
                 onChange={(e) => {
                   const next = Number(e.target.value);
                   if (next !== months) markRangeChange();
@@ -692,13 +692,15 @@ export default function LandingPage() {
                     : "No incluida · RD$ 0"}
                 </strong>
               </div>
-              <p className="landing-total-label">
+              <p id="budget-total-context" className="landing-total-label">
                 Subtotal ilustrativo · impuestos no incluidos
               </p>
               <output
                 ref={budgetOutputRef}
                 className="landing-large-number"
                 id="budget-total"
+                aria-labelledby="budget-total-context"
+                aria-describedby="budget-total-notice"
                 htmlFor="campaign-screens campaign-months campaign-production"
               >
                 {money(projection.totalCost)}
@@ -712,7 +714,7 @@ export default function LandingPage() {
                 modelo; revisa las fuentes y advertencias antes de interpretar
                 el alcance.
               </p>
-              <p className="landing-disclaimer">
+              <p id="budget-total-notice" className="landing-disclaimer">
                 Las tarifas de esta simulación son ilustrativas y requieren
                 confirmación comercial antes de contratar. No sustituyen las
                 tarifas aprobadas, no son una cotización, no reservan inventario

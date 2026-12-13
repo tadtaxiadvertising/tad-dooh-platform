@@ -1722,3 +1722,22 @@ test('legacy advertiser recovery view never promises email, submits credentials 
   assert.ok(tree.some(n => n.type === 'GoogleSignInButton'));
   assert.equal(requests, 0);
 });
+
+test('advertiser subtotal keeps its commercial context and singular range labels', () => {
+  const harness = landingComponentHarness();
+  harness.render();
+  const total = () => harness.control('budget-total');
+  assert.equal(total()['aria-labelledby'], 'budget-total-context');
+  assert.equal(total()['aria-describedby'], 'budget-total-notice');
+  assert.match(harness.control('budget-total-context').children, /Subtotal ilustrativo · impuestos no incluidos/);
+  assert.equal(harness.control('campaign-screens')['aria-valuetext'], '3 pantallas');
+  assert.equal(harness.control('campaign-months')['aria-valuetext'], '2 meses');
+  for (const id of ['campaign-screens', 'campaign-months']) {
+    harness.control(id).onChange({ target: { value: '1' } });
+    harness.render();
+  }
+  assert.equal(harness.control('campaign-screens')['aria-valuetext'], '1 pantalla');
+  assert.equal(harness.control('campaign-months')['aria-valuetext'], '1 mes');
+  assert.equal(Number(total().children.replace(/\D/g, '')), 2500);
+  assert.equal(total()['aria-describedby'], 'budget-total-notice');
+});

@@ -2161,6 +2161,15 @@ async function main() {
       const conditions = panel.getByRole('complementary', { name: 'Cómo interpretar esta estimación' });
       assert.equal(await terms.count(), 1);
       assert.equal(await terms.isVisible(), true);
+      const namedSubtotal = panel.getByRole('status', {
+        name: 'Subtotal ilustrativo · impuestos no incluidos', exact: true,
+      });
+      assert.equal(await namedSubtotal.count(), 1);
+      assert.equal(await namedSubtotal.getAttribute('id'), 'budget-total');
+      assert.equal(await namedSubtotal.getAttribute('aria-describedby'), 'budget-total-notice');
+      assert.equal(await terms.getAttribute('id'), 'budget-total-notice');
+      assert.equal(await screens.getAttribute('aria-valuetext'), '3 pantallas');
+      assert.equal(await months.getAttribute('aria-valuetext'), '2 meses');
       assert.equal(await conditions.isVisible(), true);
       assert.match((await terms.innerText()).replace(/\s+/g, ' '),
         /No sustituyen las tarifas aprobadas, no son una cotización, no reservan inventario ni garantizan alcance\./);
@@ -2191,7 +2200,13 @@ async function main() {
       await pressRange(screens, 'End', 15);
       assert.equal(amount(await panel.locator('#budget-total').innerText()), 75000);
       await pressRange(months, 'Home', 1);
+      assert.equal(await months.getAttribute('aria-valuetext'), '1 mes');
       assert.equal(amount(await panel.locator('#budget-total').innerText()), 37500);
+      await pressRange(screens, 'Home', 1);
+      assert.equal(await screens.getAttribute('aria-valuetext'), '1 pantalla');
+      assert.equal(amount(await namedSubtotal.innerText()), 2500);
+      await pressRange(screens, 'End', 15);
+      assert.equal(amount(await namedSubtotal.innerText()), 37500);
       const city = panel.getByLabel('Ciudad del ejemplo');
       await city.selectOption('stgo');
       assert.equal(await city.inputValue(), 'stgo');

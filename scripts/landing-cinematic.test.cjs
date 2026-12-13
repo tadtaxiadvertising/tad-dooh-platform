@@ -395,3 +395,21 @@ test("late cinematic delivery never replaces editorial content already reached b
   assert.match(shell, /editorialLocked.current = true;\s*setDeferred\(true\);\s*setFailed\(false\);\s*return;\s*\}\s*setStage\(\(\) => MotionStage\)/);
   assert.match(shell, /data-motion-deferred=\{deferred \? "true" : undefined\}/);
 });
+
+test("cinematic exit diagnostic observes focus before any explicit refocus", () => {
+  const smoke = read("scripts/landing-v3-smoke.cjs");
+  const start = smoke.indexOf("await check('Focused animated CTA remains measurable");
+  const end = smoke.indexOf("await check('Without JavaScript, advertiser heading", start);
+  assert.ok(start >= 0 && end > start);
+  const diagnostic = smoke.slice(start, end);
+  assert.match(diagnostic, /\['reduced-motion', 'compact-viewport'\]/);
+  assert.match(diagnostic, /assert.equal\(before.ctaFocused, true\)/);
+  assert.match(diagnostic, /emulateMedia\(\{ reducedMotion: 'reduce' \}\)/);
+  assert.match(diagnostic, /setViewportSize\(\{ width: 390, height: 844 \}\)/);
+  assert.match(diagnostic, /state: 'detached'/);
+  assert.match(diagnostic, /const after = await snapshot\(\);/);
+  assert.ok(diagnostic.indexOf("const after = await snapshot();") <
+    diagnostic.indexOf("await assertCinematicNext("));
+  assert.match(diagnostic, /focusPreserved: after.ctaFocused/);
+  assert.match(diagnostic, /finally \{ await transition.close\(\); \}/);
+});

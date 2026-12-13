@@ -20,38 +20,65 @@ function loadTs(relativePath, options = {}) {
     throw new Error(`Unexpected import in isolated driver test: ${name}`);
   };
   const execute = new Function('exports', 'require', 'module', 'process', 'window',
-    'document', 'navigator', 'URL', 'atob', 'console', source);
+    'document', 'navigator', 'URL', 'atob', 'console', 'fetch', source);
   execute(mod.exports, requireStub, mod, { env: options.env || {} },
-    undefined, undefined, {}, URL, atob, options.console || console);
+    undefined, undefined, {}, URL, atob, options.console || console,
+    options.fetch || (() => { throw new Error('Real fetch is forbidden in this fixture.'); }));
   return mod.exports;
 }
 
-function middlewareHarness() {
+function middlewareHarness(options = {}) {
   let supabaseCalls = 0;
+  const fetchCalls = [];
   const legal = loadTs('packages/services/cookie-consent.ts');
-  const middleware = loadTs('apps/driver/middleware.ts', { imports: {
-    '@tad/services/session-cookies': {
-      AUTH_COOKIE_MAX_AGE: 604800,
-      readAccessTokenCookie: cookies => cookies.find(cookie => cookie.name === 'fixture-session')?.value || null,
+  const makeResponse = (kind, destination) => {
+    const written = [];
+    return { kind, ...(destination ? { destination } : {}), cookies: {
+      set(...args) {
+        written.push(args.length === 1 ? args[0] : { name: args[0], value: args[1], ...args[2] });
+      },
+      getAll: () => written,
+    } };
+  };
+  const middleware = loadTs('apps/driver/middleware.ts', {
+    env: options.env || {},
+    fetch: async (url, init) => {
+      fetchCalls.push({ url, init });
+      if (!options.legacyResponse) throw new Error('Fixture issuer unavailable');
+      return options.legacyResponse();
     },
-    '@tad/services/cookie-consent': { isPublicLegalPath: legal.isPublicLegalPath },
-    'next/server': { NextResponse: {
-      next: () => ({ kind: 'next', cookies: { set() {} } }),
-      redirect: url => ({ kind: 'redirect', destination: url.href }),
-    } },
-    '@supabase/ssr': { createServerClient() {
-      supabaseCalls++;
-      throw new Error('Real clients are forbidden in this fixture.');
-    } },
-  } }).middleware;
+    imports: {
+      '@tad/services/session-cookies': {
+        AUTH_COOKIE_MAX_AGE: 604800,
+        readAccessTokenCookie: cookies => cookies.find(cookie => cookie.name === 'fixture-session')?.value || null,
+      },
+      '@tad/services/cookie-consent': { isPublicLegalPath: legal.isPublicLegalPath },
+      'next/server': { NextResponse: {
+        next: () => makeResponse('next'),
+        redirect: url => makeResponse('redirect', url.href),
+      } },
+      '@supabase/ssr': { createServerClient(_url, _key, config) {
+        supabaseCalls++;
+        return { auth: { async getUser() {
+          if (options.refresh) config.cookies.setAll(options.refresh);
+          if (!options.supabaseResponse) throw new Error('Fixture provider unavailable');
+          return options.supabaseResponse();
+        } } };
+      } },
+    },
+  }).middleware;
   return {
-    async run(pathname, token) {
+    async run(pathname, token, canonical = false) {
       const url = new URL(pathname, 'http://127.0.0.1:3004');
       const cookies = token ? [{ name: 'fixture-session', value: token }] : [];
-      return middleware({ url: url.href, nextUrl: url, headers: new Headers(),
+      if (canonical) cookies.push({ name: 'sb-fixture-auth-token', value: 'fixture-canonical' });
+      const response = await middleware({ url: url.href, nextUrl: url, headers: new Headers(),
         cookies: { getAll: () => cookies, set() {} } });
+      const { cookies: outputCookies, ...result } = response;
+      return { ...result, ...(outputCookies.getAll().length ? { cookies: outputCookies.getAll() } : {}) };
     },
     calls: () => supabaseCalls,
+    fetchCalls,
   };
 }
 
@@ -67,14 +94,80 @@ test('driver guest root is public, including malformed and other-role sessions',
   assert.equal(harness.calls(), 0);
 });
 
-test('driver root and login retain the previous DRIVER dashboard redirect', async () => {
-  const harness = middlewareHarness();
-  for (const pathname of ['/', '/driver/login', '/login']) {
-    assert.deepEqual(await harness.run(pathname, fixtureToken('DRIVER')), {
-      kind: 'redirect', destination: 'http://127.0.0.1:3004/driver/dashboard',
+test('driver entry redirects require issuer-verified password session identity', async () => {
+  const token = fixtureToken('DRIVER');
+  for (const status of ['OPERATIVO', 'PENDIENTE_PAGO']) {
+    const harness = middlewareHarness({
+      env: { INTERNAL_BACKEND_URL: 'http://fixture.invalid/api/v1', BACKEND_URL: 'https://other.invalid' },
+      legacyResponse: () => ({ ok: true, json: async () => ({ role: 'DRIVER', driverId: 'fixture-driver', status }) }),
     });
+    for (const pathname of ['/', '/driver/login', '/login']) {
+      assert.deepEqual(await harness.run(pathname, token), {
+        kind: 'redirect', destination: 'http://127.0.0.1:3004/driver/dashboard',
+      });
+    }
+    assert.equal(harness.calls(), 0);
+    assert.equal(harness.fetchCalls.length, 3);
+    for (const { url, init } of harness.fetchCalls) {
+      assert.equal(url, 'http://fixture.invalid/api/v1/drivers/session');
+      assert.equal(init.headers.Authorization, 'Bearer ' + token);
+      assert.equal(init.cache, 'no-store');
+      assert.equal(init.redirect, 'error');
+      assert.equal(init.method, 'GET');
+    }
   }
-  assert.equal(harness.calls(), 0);
+});
+
+test('driver public entry remains accessible on password-session rejection or unavailability', async () => {
+  const token = fixtureToken('DRIVER');
+  for (const legacyResponse of [
+    undefined,
+    () => ({ ok: false, status: 401 }),
+    () => ({ ok: false, status: 503 }),
+    () => ({ ok: true, json: async () => ({ role: 'DRIVER', driverId: 'fixture-driver', status: 'BLOQUEADO' }) }),
+    () => ({ ok: true, json: async () => ({ role: 'DRIVER', driverId: '', status: 'OPERATIVO' }) }),
+    () => ({ ok: true, json: async () => ({ role: 'ADVERTISER', driverId: 'fixture-driver', status: 'OPERATIVO' }) }),
+    () => ({ ok: true, json: async () => { throw new Error('malformed fixture'); } }),
+  ]) {
+    const harness = middlewareHarness({ legacyResponse });
+    for (const pathname of ['/', '/driver/login', '/login']) {
+      assert.deepEqual(await harness.run(pathname, token), { kind: 'next' });
+    }
+    assert.equal(harness.fetchCalls.length, 3);
+    assert.equal(harness.calls(), 0);
+  }
+  const invalid = middlewareHarness({ env: { INTERNAL_BACKEND_URL: 'file:///fixture' } });
+  assert.deepEqual(await invalid.run('/driver/login', token), { kind: 'next' });
+  assert.equal(invalid.fetchCalls.length, 0);
+});
+
+test('driver canonical entry requires Supabase verification and preserves refreshed cookies', async () => {
+  const env = { NEXT_PUBLIC_SUPABASE_URL: 'https://fixture.invalid', NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fixture-only' };
+  const token = fixtureToken('DRIVER');
+  const refresh = [{ name: 'sb-fixture-auth-token', value: 'fixture-refreshed', options: { path: '/' } }];
+  const valid = middlewareHarness({ env, refresh, supabaseResponse: () => ({
+    data: { user: { app_metadata: { role: 'DRIVER' } } }, error: null,
+  }) });
+  for (const pathname of ['/', '/driver/login', '/login']) {
+    const result = await valid.run(pathname, token, true);
+    assert.equal(result.kind, 'redirect');
+    assert.equal(result.destination, 'http://127.0.0.1:3004/driver/dashboard');
+    assert.deepEqual(result.cookies, [{ name: 'sb-fixture-auth-token', value: 'fixture-refreshed',
+      path: '/', maxAge: 604800, sameSite: 'lax', secure: false }]);
+  }
+  assert.equal(valid.fetchCalls.length, 0);
+  for (const supabaseResponse of [
+    undefined,
+    () => ({ data: { user: null }, error: { status: 401 } }),
+    () => ({ data: { user: { app_metadata: { role: 'ADVERTISER' } } }, error: null }),
+  ]) {
+    const harness = middlewareHarness({ env, supabaseResponse });
+    for (const pathname of ['/', '/driver/login', '/login']) {
+      assert.deepEqual(await harness.run(pathname, token, true), { kind: 'next' });
+    }
+    assert.equal(harness.calls(), 3);
+    assert.equal(harness.fetchCalls.length, 0);
+  }
 });
 
 test('driver private pages still redirect guests and malformed sessions to login', async () => {

@@ -1134,6 +1134,17 @@ async function main() {
       await summary.press('Enter');
       assert.equal(await menu.evaluate(element => element.open), true);
       const target = menu.locator('a[href="#calculadora"]');
+      const beforeDismiss = new URL(page.url()).hash;
+      await target.focus();
+      await page.keyboard.press('Escape');
+      assert.equal(await menu.evaluate(element => element.open), false,
+        'Escape closes the mobile disclosure.');
+      assert.equal(await summary.evaluate(element => document.activeElement === element), true,
+        'Escape returns focus to Secciones.');
+      assert.equal(new URL(page.url()).hash, beforeDismiss, 'Escape does not navigate.');
+      await summary.press('Enter');
+      assert.equal(await menu.evaluate(element => element.open), true,
+        'The same disclosure reopens by keyboard after dismissal.');
       const height = await target.evaluate(element => element.getBoundingClientRect().height);
       assert.ok(height >= 44, 'Menu link must have a >=44px touch target.');
       await target.click();

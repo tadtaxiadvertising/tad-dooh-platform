@@ -275,7 +275,16 @@ export default function DriverLandingPage() {
               <a href="#preguntas" className={styles.navSection}>
                 Preguntas
               </a>
-              <details className={styles.mobileMenu}>
+              <details
+                className={styles.mobileMenu}
+                onKeyDown={(event) => {
+                  if (event.key !== "Escape" || !event.currentTarget.open)
+                    return;
+                  event.preventDefault();
+                  event.currentTarget.open = false;
+                  event.currentTarget.querySelector("summary")?.focus();
+                }}
+              >
                 <summary>Secciones</summary>
                 <div>
                   <a

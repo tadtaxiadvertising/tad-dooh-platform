@@ -23,7 +23,7 @@ function loadTs(relativePath, options = {}) {
     'document', 'navigator', 'URL', 'atob', 'console', 'fetch', 'localStorage',
     'setInterval', 'clearInterval', source);
   execute(mod.exports, requireStub, mod, { env: options.env || {} },
-    options.window, undefined, {}, URL, atob, options.console || console,
+    options.window, undefined, options.navigator || {}, URL, atob, options.console || console,
     options.fetch || (() => { throw new Error('Real fetch is forbidden in this fixture.'); }),
     options.localStorage, options.setInterval || setInterval, options.clearInterval || clearInterval);
   return mod.exports;
@@ -844,4 +844,62 @@ test('driver query persistence is limited to the known successful local draft', 
   assert.equal(h.mount(h.select(null, null)).type, h.QueryClientProvider);
   assert.equal(h.mount(h.select('auth-B', 'fixture-B', 'ADMIN')).type, h.QueryClientProvider);
   assert.equal(h.persisters.length, 1);
+});
+
+test('gateway preserves durable queues when a device cannot initialize', () => {
+  const point = { latitude: 19.45, longitude: -70.69, speed: 0,
+    timestamp: '2026-11-22T01:00:00.000Z' };
+  const firstKey = 'tad_gps_batch_device:fixture-A';
+  const secondKey = 'tad_gps_batch_device:fixture-B';
+  const previous = JSON.stringify([point]);
+  const values = new Map([[firstKey, previous], [secondKey, 'unreadable fixture'],
+    ['tad_gps_batch', 'legacy fixture']]);
+  const writes = [];
+  const calls = [];
+  let watch = 0;
+  const navigator = { onLine: true, geolocation: {
+    watchPosition: () => ++watch, clearWatch() {},
+  } };
+  const gateway = loadTs('packages/services/mobile-gateway.ts', {
+    window: { addEventListener() {}, removeEventListener() {} },
+    navigator,
+    localStorage: {
+      getItem: key => values.get(key) ?? null,
+      setItem: (key, value) => { writes.push(key); values.set(key, value); },
+    },
+    setInterval: () => 1, clearInterval() {},
+    console: { warn() {} },
+    fetch: async (...args) => { calls.push(args); throw new Error('No real upload permitted'); },
+    imports: { './mobile-gateway-contract': loadTs('packages/services/mobile-gateway-contract.ts') },
+  });
+  const credential = { deviceId: 'fixture-B', driverId: 'fixture-driver', deviceToken: 'fixture-only' };
+  try {
+    gateway.startTadTracking('fixture-A', '/fixture');
+    assert.equal(gateway.getGatewayState().deviceId, 'fixture-A');
+    assert.equal(gateway.getGatewayState().batchSize, 1);
+
+    gateway.startTadTracking('fixture-B', '/fixture');
+    assert.equal(gateway.getGatewayState().status, 'GPS_ERROR');
+    assert.equal(gateway.getGatewayState().deviceId, null);
+    assert.equal(gateway.getGatewayState().batchSize, 0);
+    assert.equal(gateway.authorizeTadTracking(credential), false);
+    assert.equal(calls.length, 0);
+    assert.equal(writes.length, 0);
+    assert.equal(values.get(firstKey), previous);
+    assert.equal(values.get(secondKey), 'unreadable fixture');
+    assert.equal(values.get('tad_gps_batch'), 'legacy fixture');
+
+    // Recovery is explicit: only a readable queue can activate a device.
+    values.set(secondKey, JSON.stringify([{ ...point, speed: 12 }]));
+    navigator.onLine = false;
+    gateway.startTadTracking('fixture-B', '/fixture');
+    assert.equal(gateway.getGatewayState().deviceId, 'fixture-B');
+    assert.equal(gateway.getGatewayState().batchSize, 1);
+    assert.equal(gateway.authorizeTadTracking(credential), true);
+    assert.equal(calls.length, 0);
+    assert.equal(values.get(firstKey), previous);
+    assert.equal(writes.length, 0);
+  } finally {
+    gateway.stopTadTracking();
+  }
 });

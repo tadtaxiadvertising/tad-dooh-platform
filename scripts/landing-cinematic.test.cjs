@@ -363,3 +363,25 @@ test("static fallback does not override the common editorial reading scale", () 
   assert.doesNotMatch(fallback[1], /font-size|line-height/);
   assert.match(css, /\.section \.staticCard > p \{\s*font-size: 15px;\s*line-height: 1\.75;/);
 });
+
+test("advertiser public CSS scans only landing sources and shared public UI", () => {
+  const layout = read("apps/advertiser/app/layout.tsx");
+  const privateShell = read("apps/advertiser/pages/_app.tsx");
+  const publicCss = read("apps/advertiser/styles/landing-globals.css");
+  const privateCss = read("apps/advertiser/styles/globals.css");
+  assert.match(layout, /import "\.\.\/styles\/landing-globals\.css"/);
+  assert.match(privateShell, /import "\.\.\/styles\/globals\.css"/);
+  assert.match(publicCss, /@import "tailwindcss" source\(none\);/);
+  assert.deepEqual([...publicCss.matchAll(/@source "([^"]+)";/g)].map(match => match[1]), [
+    "../app", "../components/landing",
+    "../../../packages/ui/components/CookieBanner.tsx",
+    "../../../packages/ui/components/TADLogo.tsx",
+  ]);
+  assert.match(privateCss, /@import "tailwindcss";/);
+  assert.match(privateCss, /\.tad-slider\s*\{/);
+  assert.doesNotMatch(publicCss, /\.tad-slider\s*\{|\.stitched-card\s*\{|\.prose-legal\s*\{/);
+  for (const token of ["--font-sans", "--font-display", "--color-tad-yellow"]) {
+    const pattern = new RegExp(token + ":\\s*([^;]+);");
+    assert.equal(publicCss.match(pattern)?.[1], privateCss.match(pattern)?.[1], token);
+  }
+});

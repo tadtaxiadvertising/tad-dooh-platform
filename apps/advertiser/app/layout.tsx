@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import "../styles/globals.css";
+import "../styles/landing-globals.css";
 
 export const metadata: Metadata = {
   title: "TAD | Tu ciudad se mueve. Tu marca también.",

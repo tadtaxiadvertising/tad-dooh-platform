@@ -15,8 +15,8 @@
 .chapterEyebrow{font-size:10px;letter-spacing:.12em;color:#73736e;font-weight:800;margin:14px 0}
 .chapter h3{font-size:clamp(24px,2.65vw,37px);font-weight:750;letter-spacing:-.035em;line-height:1.14;max-width:450px;margin:0;color:#151515}
 .chapterDescription{font-size:13px;line-height:1.75;color:#65655f;max-width:410px;margin-top:14px}
-.link{display:inline-flex;align-items:center;justify-content:space-between;gap:26px;min-height:48px;border-radius:100px;padding:13px 21px;background:#ffd400;color:#111;text-decoration:none;font-size:12px;font-weight:800;transition:transform .2s ease,background-color .2s ease;width:max-content}
-.link:hover{transform:translateY(-3px);background:#ffe15f}
+.link{display:inline-flex;align-items:center;justify-content:space-between;gap:26px;min-height:48px;border-radius:100px;padding:13px 21px;background:#ffd400;color:#171717;text-decoration:none;font-size:12px;font-weight:800;transition:transform .2s ease,background-color .2s ease;width:max-content}
+.link:hover{transform:translateY(-3px);background:#ffe56c}
 .link:focus-visible{outline:3px solid #171717;outline-offset:3px}
 .art{position:relative;width:100%;height:min(61vh,575px);min-height:390px;border-radius:32px;background:#f1f0eb;overflow:hidden;isolation:isolate;border:1px solid #e1e0db;box-shadow:0 30px 75px #1717170c}
 .artGrid{position:absolute;inset:0;background-image:linear-gradient(#15151509 1px,transparent 1px),linear-gradient(90deg,#15151509 1px,transparent 1px);background-size:44px 44px;mask-image:linear-gradient(to bottom,transparent,#000)}

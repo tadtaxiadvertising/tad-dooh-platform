@@ -227,7 +227,7 @@
 .landing :global(h1 > span) { color: var(--yellow); }
 .landing :global(.landing-lead) { color: #c4c1ba; font-size: 16px; line-height: 1.75; max-width: 500px; }
 .landing :global(.landing-button) { border-radius: 999px; min-height: 52px; font-size: 13px; padding: 15px 23px; max-width: 100%; min-width: 0; overflow-wrap: anywhere; }
-.landing :global(.landing-button-primary) { background: var(--yellow); color: #151515; box-shadow: 0 12px 37px #ffd40025; }
+.landing :global(.landing-button-primary) { background: var(--yellow); color: #171717; box-shadow: 0 12px 37px #ffd40025; }
 .landing :global(.landing-button-primary:hover) { background: #ffe56c; }
 .landing :global(.landing-button-light) { background: #f3f1e7; color: #111517; }
 .landing :global(.landing-text-link) { color: #f3f0e7; font-size: 13px; font-weight: 690; }

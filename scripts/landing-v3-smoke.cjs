@@ -550,6 +550,30 @@ async function assertStaticEditorialRoute(page, label) {
   assert.equal(geometry[2].content, 'none', label + ': no dangling route after last chapter');
 }
 
+async function assertPrimaryActionPalette(page, actions) {
+  const ink = 'rgb(23, 23, 23)';
+  const yellow = 'rgb(255, 212, 0)';
+  const hoverYellow = 'rgb(255, 229, 108)';
+  for (const action of actions) {
+    assert.equal(await action.count(), 1);
+    await action.scrollIntoViewIfNeeded();
+    await page.mouse.move(0, 0);
+    const palette = () => action.evaluate(el => {
+      const style = getComputedStyle(el);
+      return [style.color, style.backgroundColor, parseFloat(style.minHeight)];
+    });
+    const normal = await palette();
+    assert.deepEqual(normal.slice(0, 2), [ink, yellow]);
+    assert.ok(normal[2] >= 44);
+    await action.hover();
+    const hover = await palette();
+    assert.deepEqual(hover.slice(0, 2), [ink, hoverYellow]);
+    assert.equal(hover[2], normal[2]);
+    await page.mouse.move(0, 0);
+    assert.deepEqual(await palette(), normal);
+  }
+}
+
 async function collectScrollGeometry(page, mode) {
   await assertSimulatorCreative(page, mode);
   const geometry = await page.evaluate(readScrollGeometry);
@@ -1003,6 +1027,16 @@ async function main() {
         assert.equal(await label.evaluate(el => getComputedStyle(el).color), 'rgb(82, 82, 82)');
       }
       assert.equal(await page.locator('.landing-final').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(20, 20, 20)');
+    });
+
+    await check('Advertiser primary actions share the TAD ink and yellow interaction palette', async () => {
+      await assertPrimaryActionPalette(page, [
+        page.locator('.landing-hero-actions a.landing-button-primary'),
+        page.locator('.landing-budget-next a.landing-button-primary'),
+        page.locator('#motion-story').getByRole('link', { name: 'Ver la interacción QR', exact: true }),
+        page.locator('.landing-final a.landing-button-primary'),
+      ]);
+      await page.evaluate(() => scrollTo(0, 0));
     });
 
     await check('Keyboard focus contrasts with white editorial surfaces and dark closing panel', async () => {

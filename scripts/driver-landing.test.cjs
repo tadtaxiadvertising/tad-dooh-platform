@@ -1120,3 +1120,17 @@ test('telemetry database is published only after committed schema open', async (
 test('telemetry database supports additive schema recovery and blocked upgrades', async () => {
   await checkIdbExpand(indexedDB => loadTs('apps/driver/utils/indexedDb.ts', { indexedDB }), assert);
 });
+
+test('driver editorial chapter accent is decorative and progressive', () => {
+  const css = fs.readFileSync(path.resolve(__dirname, '../apps/driver/components/landing/driver-landing.module.css'), 'utf8');
+  const accent = css.match(/\.benefitCard::before \{[\s\S]*?\n\}/);
+  assert.ok(accent);
+  assert.match(accent[0], /pointer-events: none/);
+  assert.match(accent[0], /content: ""/);
+  const animation = css.match(/@keyframes tadBenefitAccent \{[\s\S]*?\n\}/);
+  assert.ok(animation);
+  assert.match(animation[0], /scaleX\(\.25\)/);
+  assert.match(animation[0], /scaleX\(1\)/);
+  assert.doesNotMatch(animation[0], /opacity|visibility|display/);
+  assert.match(css, /@supports \(view-timeline-name: --tad-benefit-card\) and \(animation-timeline: --tad-benefit-card\) \{\s*@media \(prefers-reduced-motion: no-preference\)/);
+});

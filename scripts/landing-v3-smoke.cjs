@@ -550,6 +550,43 @@ async function assertStaticEditorialRoute(page, label) {
   assert.equal(geometry[2].content, 'none', label + ': no dangling route after last chapter');
 }
 
+async function assertEditorialReadingScale(page, paragraphs, label) {
+  const original = page.viewportSize();
+  try {
+    for (const width of [320, 390, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      const questions = page.locator('#preguntas summary');
+      assert.ok(await questions.count() > 0);
+      for (const question of await questions.all()) {
+        const geometry = await question.evaluate(el => {
+          const style = getComputedStyle(el);
+          const bounds = el.getBoundingClientRect();
+          return { font: parseFloat(style.fontSize), line: parseFloat(style.lineHeight),
+            height: bounds.height, fits: el.scrollWidth <= el.clientWidth + 1 };
+        });
+        assert.equal(geometry.font, 16, label + ': FAQ question font at ' + width);
+        assert.ok(geometry.line >= 24 && geometry.height >= 44 && geometry.fits,
+          label + ': readable and tappable FAQ at ' + width);
+      }
+      // Measure styles without changing disclosure state or emitting clicks.
+      for (const selector of paragraphs) {
+        const copy = page.locator(selector);
+        assert.ok(await copy.count() > 0, label + ': missing ' + selector);
+        const styles = await copy.evaluateAll(nodes => nodes.map(el => {
+          const style = getComputedStyle(el);
+          return [parseFloat(style.fontSize), parseFloat(style.lineHeight)];
+        }));
+        assert.ok(styles.every(([font, line]) => font === 15 && line >= 26),
+          label + ': editorial reading scale ' + selector + ' at ' + width);
+      }
+      await assertNoHorizontalOverflow(page, label + ': editorial copy ' + width);
+    }
+  } finally {
+    if (original) await page.setViewportSize(original);
+    await page.evaluate(() => { document.activeElement?.blur(); scrollTo(0, 0); });
+  }
+}
+
 async function assertPrimaryActionPalette(page, actions) {
   const ink = 'rgb(23, 23, 23)';
   const yellow = 'rgb(255, 212, 0)';
@@ -2130,6 +2167,14 @@ async function main() {
       await objective.selectOption('local');
       assert.equal(await objective.inputValue(), 'local');
       assert.match(await panel.innerText(), /benchmarks internacionales/i);
+    });
+
+    await check('Advertiser editorial reading scale remains readable across narrow and wide screens', async () => {
+      await assertEditorialReadingScale(page, [
+        '.landing-steps p',
+        '#preguntas details > p',
+        '#motion-story article > p',
+      ], 'Advertiser');
     });
 
     await check('Measurement education and contextual FAQ are accessible', async () => {

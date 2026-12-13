@@ -993,3 +993,18 @@
 @media (max-width: 800px) {
   .passengerScene { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Shared editorial reading scale: keep the acquisition hero unchanged. */
+.benefitCard p,
+.processSection .steps p,
+.faqItem > p {
+  font-size: 15px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.faqItem summary {
+  font-size: 16px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.faqItem summary > svg { flex-shrink: 0; }

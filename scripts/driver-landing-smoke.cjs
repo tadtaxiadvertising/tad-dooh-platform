@@ -192,6 +192,43 @@ async function assertDriverNarrowHeroViewport(page, label) {
   process.stdout.write('DRIVER_NARROW_HERO ' + detail + '\n');
 }
 
+async function assertEditorialReadingScale(page, paragraphs, label) {
+  const original = page.viewportSize();
+  try {
+    for (const width of [320, 390, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      const questions = page.locator('#preguntas summary');
+      assert.ok(await questions.count() > 0);
+      for (const question of await questions.all()) {
+        const geometry = await question.evaluate(el => {
+          const style = getComputedStyle(el);
+          const bounds = el.getBoundingClientRect();
+          return { font: parseFloat(style.fontSize), line: parseFloat(style.lineHeight),
+            height: bounds.height, fits: el.scrollWidth <= el.clientWidth + 1 };
+        });
+        assert.equal(geometry.font, 16, label + ': FAQ question font at ' + width);
+        assert.ok(geometry.line >= 24 && geometry.height >= 44 && geometry.fits,
+          label + ': readable and tappable FAQ at ' + width);
+      }
+      // Measure styles without changing disclosure state or emitting clicks.
+      for (const selector of paragraphs) {
+        const copy = page.locator(selector);
+        assert.ok(await copy.count() > 0, label + ': missing ' + selector);
+        const styles = await copy.evaluateAll(nodes => nodes.map(el => {
+          const style = getComputedStyle(el);
+          return [parseFloat(style.fontSize), parseFloat(style.lineHeight)];
+        }));
+        assert.ok(styles.every(([font, line]) => font === 15 && line >= 26),
+          label + ': editorial reading scale ' + selector + ' at ' + width);
+      }
+      await assertNoHorizontalOverflow(page, label + ': editorial copy ' + width);
+    }
+  } finally {
+    if (original) await page.setViewportSize(original);
+    await page.evaluate(() => { document.activeElement?.blur(); scrollTo(0, 0); });
+  }
+}
+
 async function assertPrimaryActionPalette(page, actions) {
   const ink = 'rgb(23, 23, 23)';
   const yellow = 'rgb(255, 212, 0)';
@@ -1028,6 +1065,13 @@ async function main() {
       assert.equal(await summary.evaluate(element => element.parentElement.open), !before);
       await summary.press('Enter');
       assert.equal(await summary.evaluate(element => element.parentElement.open), before);
+    });
+
+    await check('Driver editorial reading scale remains readable across narrow and wide screens', async () => {
+      await assertEditorialReadingScale(page, [
+        '[data-driver-benefit-chapter] p',
+        '#preguntas details > p',
+      ], 'Driver');
     });
 
     await check('Driver mobile sections menu opens by keyboard and navigates without private routes', async () => {

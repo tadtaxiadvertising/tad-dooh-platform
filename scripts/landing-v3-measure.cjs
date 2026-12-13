@@ -416,6 +416,103 @@ async function advertiserInteractionSample(page) {
   return results;
 }
 
+// Coverage offsets are UTF-16 code units, not transferred or gzip bytes.
+// Keep only local build asset paths and numeric aggregates; never report source.
+function summarizeCoverage(entries, base, kind) {
+  assert.ok(['js', 'css'].includes(kind));
+  const files = [];
+  for (const entry of entries) {
+    let url;
+    try { url = new URL(entry.url); } catch { continue; }
+    if (url.origin !== base.origin || !url.pathname.startsWith('/_next/static/')
+        || !url.pathname.endsWith('.' + kind) || typeof entry.text !== 'string') continue;
+    const total = entry.text.length;
+    const ranges = entry.ranges.filter(r => Number.isSafeInteger(r.start) && Number.isSafeInteger(r.end)
+      && r.start >= 0 && r.end > r.start && r.end <= total).sort((a, b) => a.start - b.start);
+    let used = 0;
+    let end = 0;
+    for (const range of ranges) {
+      used += Math.max(0, range.end - Math.max(end, range.start));
+      end = Math.max(end, range.end);
+    }
+    files.push({ path: url.pathname, sourceCodeUnits: total, coveredCodeUnits: used });
+  }
+  return {
+    entries: files.length,
+    sourceCodeUnits: files.reduce((sum, file) => sum + file.sourceCodeUnits, 0),
+    coveredCodeUnits: files.reduce((sum, file) => sum + file.coveredCodeUnits, 0),
+    files: files.sort((a, b) => b.sourceCodeUnits - a.sourceCodeUnits),
+  };
+}
+
+// Separate contexts avoid contaminating the timed navigation samples.
+async function landingCoverage(browser, base, bundle) {
+  const scenarios = [];
+  for (const scenario of [
+    { width: 390, height: 844, reducedMotion: 'reduce' },
+    { width: 1440, height: 1000, reducedMotion: 'no-preference' },
+  ]) {
+    const context = await browser.newContext({
+      viewport: { width: scenario.width, height: scenario.height },
+      reducedMotion: scenario.reducedMotion, serviceWorkers: 'block',
+    });
+    try {
+      const evidence = evidenceCollector();
+      await guardContext(context, base, evidence);
+      const page = await context.newPage();
+      recordErrors(page, evidence);
+      await page.coverage.startJSCoverage({ resetOnNavigation: true });
+      await page.coverage.startCSSCoverage({ resetOnNavigation: true });
+      const response = await page.goto(base.href, { waitUntil: 'networkidle', timeout: 60_000 });
+      assert.equal(response.status(), 200);
+      assertPortalLinks(PORTAL, await page.locator('header a[href]').evaluateAll(nodes =>
+        nodes.map(node => node.getAttribute('href'))));
+      const scriptPaths = await page.locator('script[src]').evaluateAll(nodes =>
+        nodes.map(node => new URL(node.src).pathname));
+      assert.ok(runtimeIdentity({ rootHtmlSha256: bundle.rootHtmlSha256,
+        responseBody: await response.body(), routeExclusiveJs: bundle.routeExclusiveJs.files,
+        scriptPaths }).matches, 'Coverage requires the measured build.');
+      await rejectCookies(page);
+      if (PORTAL === 'advertiser') {
+        await advertiserInteractionSampleWithoutConsentReset(page);
+      } else {
+        await page.locator('#driver-lab-ads').press('ArrowRight');
+        assert.equal(await page.locator('#driver-lab-ads').inputValue(), '9');
+        await page.locator('[data-driver-passenger-scene] img').scrollIntoViewIfNeeded();
+      }
+      await page.locator('#preguntas summary').first().press('Enter');
+      assert.equal(await page.locator('#preguntas details').first().evaluate(el => el.open), true);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const js = await page.coverage.stopJSCoverage();
+      const css = await page.coverage.stopCSSCoverage();
+      await assertNoSideEffects(context, evidence);
+      scenarios.push({ ...scenario, js: summarizeCoverage(js, base, 'js'),
+        css: summarizeCoverage(css, base, 'css') });
+    } finally {
+      await context.close();
+    }
+  }
+  return { status: 'LOCAL SELECTED JOURNEY COVERAGE', scenarios,
+    limitation: 'Selected interactions only; unobserved code is not necessarily unused. Counts are source UTF-16 code units, not gzip or network bytes. Coverage is not a deletion list or a timing benchmark.' };
+}
+
+async function advertiserInteractionSampleWithoutConsentReset(page) {
+  await page.locator('#campaign-screens').press('ArrowRight');
+  assert.equal(await page.locator('#campaign-screens').inputValue(), '4');
+  await page.locator('#campaign-production').press('Space');
+  assert.equal(await page.locator('#campaign-production').isChecked(), true);
+  // Exercise the cinematic section at three positions without asserting timing.
+  const story = page.locator('#motion-story');
+  for (const progress of [0.1, 0.5, 0.9]) {
+    await story.evaluate((element, p) => {
+      const rect = element.getBoundingClientRect();
+      scrollTo({ top: scrollY + rect.top + Math.max(0, rect.height - innerHeight) * p,
+        behavior: 'instant' });
+    }, progress);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  }
+}
+
 async function browserSamples(base, bundle) {
   const count = Number(process.env.LANDING_MEASURE_SAMPLES || 3);
   assert.ok(Number.isInteger(count) && count >= 1 && count <= 5, 'Sample count must be 1..5.');
@@ -423,6 +520,7 @@ async function browserSamples(base, bundle) {
   const samples = [];
   const developmentAllowed = process.env.LANDING_ALLOW_DEV_HMR === 'true';
   let userAgent;
+  let coverage = { status: 'NOT RUN', reason: 'Development mode does not provide comparable build coverage.' };
   try {
     for (let index = 0; index < count; index += 1) {
       const context = await browser.newContext({ viewport: { width: 390, height: 844 },
@@ -496,6 +594,7 @@ async function browserSamples(base, bundle) {
       await assertNoSideEffects(context, evidence);
       await context.close();
     }
+    if (!developmentAllowed) coverage = await landingCoverage(browser, base, bundle);
   } finally {
     await browser.close();
   }
@@ -504,7 +603,7 @@ async function browserSamples(base, bundle) {
     developmentHmrAllowed: developmentAllowed,
     allSamplesMatchMeasuredBuild: samples.every(sample => sample.runtimeMatchesBuild),
     network: { latencyMs: 150, downloadBytesPerSecond: 200 * 1024, uploadBytesPerSecond: 75 * 1024 },
-    cpuSlowdown: 4, freshContexts: true, reducedMotion: true, samples,
+    cpuSlowdown: 4, freshContexts: true, reducedMotion: true, samples, coverage,
     median: { lcpMs: median('lcpMs'), cls: median('cls'), fcpMs: median('fcpMs') },
     limitations: ['Not Lighthouse; no Lighthouse scores are claimed.', 'Not real Android hardware or field p75.',
       'No field or lab INP claim: selected synthetic keyboard interactions are diagnostic only.',
@@ -539,7 +638,7 @@ async function main() {
 }
 
 module.exports = { computeCls, medianFinite, runtimeIdentity, measurementPortal, resolveBuildDirectory,
-  assertPortalLinks, assertBaselinePortal, workingTreeObservation, installLabObservers, compareLabReports, installInteractionObserver };
+  assertPortalLinks, assertBaselinePortal, workingTreeObservation, installLabObservers, compareLabReports, installInteractionObserver, summarizeCoverage };
 
 if (require.main === module) main().catch(error => {
   process.stderr.write(`FAIL ${error.message}\n`);

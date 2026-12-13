@@ -884,3 +884,33 @@
 @media (max-width: 580px) {
   .processSection .steps { --process-marker-size: 36px; --process-step-gap: 20px; }
 }
+
+/* Editorial chapter accent: progress belongs to the scroll, not the account.
+   The full accent is the static fallback, including reduced motion. */
+.benefitCard { position: relative; }
+.benefitCard::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 26px;
+  width: 64px;
+  height: 2px;
+  border-radius: 2px;
+  background: #ffd400;
+  pointer-events: none;
+  transform-origin: left center;
+}
+@keyframes tadBenefitAccent {
+  from { transform: scaleX(.25); }
+  to { transform: scaleX(1); }
+}
+@supports (view-timeline-name: --tad-benefit-card) and (animation-timeline: --tad-benefit-card) {
+  @media (prefers-reduced-motion: no-preference) {
+    .benefitCard { view-timeline-name: --tad-benefit-card; }
+    .benefitCard::before {
+      animation: tadBenefitAccent 1ms linear both;
+      animation-timeline: --tad-benefit-card;
+      animation-range: entry 0% entry 100%;
+    }
+  }
+}

@@ -750,6 +750,12 @@ async function main() {
       for (const card of await chapters.all()) {
         assert.equal(await card.isVisible(), true);
         assert.equal(await card.evaluate(el => getComputedStyle(el).animationName), 'none');
+        const accent = await card.evaluate(el => {
+          const style = getComputedStyle(el, '::before');
+          return { animation: style.animationName, transform: style.transform, width: style.width };
+        });
+        assert.deepEqual(accent, { animation: 'none', transform: 'none', width: '64px' });
+
       }
       const next = benefits.getByRole('link', { name: 'Simula tus ingresos', exact: true });
       assert.equal(await next.getAttribute('href'), '#calculadora');
@@ -1150,6 +1156,41 @@ async function main() {
         await reject.waitFor({ state: 'visible' });
         await reject.click();
         await reject.waitFor({ state: 'hidden' });
+
+        // The editorial accent tracks scroll in both directions without hiding text.
+        const supported = await normalPage.evaluate(() =>
+          CSS.supports('view-timeline-name: --tad-benefit-card') &&
+          CSS.supports('animation-timeline: --tad-benefit-card'));
+        if (supported) {
+          for (const width of [320, 1440]) {
+            await normalPage.setViewportSize({ width, height: 844 });
+            const card = normalPage.locator('[data-driver-benefit-chapter]').first();
+            const scaleAt = async portion => {
+              await card.evaluate((el, fraction) => {
+                const top = el.getBoundingClientRect().top + scrollY;
+                scrollTo({ top: top - innerHeight + el.offsetHeight * fraction, behavior: 'instant' });
+              }, portion);
+              await normalPage.evaluate(() => new Promise(resolve =>
+                requestAnimationFrame(() => requestAnimationFrame(resolve))));
+              return card.evaluate(el => {
+                const accent = getComputedStyle(el, '::before');
+                return { name: accent.animationName,
+                  scale: new DOMMatrixReadOnly(accent.transform).a,
+                  opacity: getComputedStyle(el).opacity };
+              });
+            };
+            const early = await scaleAt(0.15);
+            const late = await scaleAt(0.9);
+            const reverse = await scaleAt(0.15);
+            // CSS Modules scopes keyframe names in the compiled Next.js build.
+            assert.match(early.name, /(?:^|_)tadBenefitAccent(?:__[-\w]+)?$/);
+            assert.equal(late.name, early.name);
+            assert.ok(late.scale > early.scale + 0.3, 'Accent expands with scroll at ' + width);
+            assert.ok(Math.abs(reverse.scale - early.scale) < 0.1, 'Accent reverses at ' + width);
+            assert.equal(late.opacity, '1');
+          }
+          await normalPage.setViewportSize({ width: 1440, height: 1000 });
+        }
         await assertAmountFeedback(normalPage, { outputSelector: amountSelector,
           inputSelector: '#driver-lab-ads', nextValue: 9, nextAmount: 5500 });
       } finally { await normal.close(); }

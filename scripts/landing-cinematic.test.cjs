@@ -432,3 +432,11 @@ test("cinematic exit transfers focus only when the animated link owned it", () =
     assert.ok(shell.includes('document.removeEventListener("' + event + '"'));
   }
 });
+
+test("driver mobile disclosure supports Escape without replacing its native semantics", () => {
+  const driver = read("apps/driver/components/landing/DriverLandingPage.tsx");
+  assert.match(driver, /<details\s+className=\{styles.mobileMenu\}\s+onKeyDown=/);
+  assert.match(driver, /event.key !== "Escape" \|\| !event.currentTarget.open/);
+  assert.match(driver, /event.preventDefault\(\);\s*event.currentTarget.open = false;\s*event.currentTarget.querySelector\("summary"\)\?\.focus\(\);/);
+  assert.match(driver, /<summary>Secciones<\/summary>/);
+});

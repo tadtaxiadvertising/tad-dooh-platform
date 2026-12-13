@@ -903,3 +903,102 @@ test('gateway preserves durable queues when a device cannot initialize', () => {
     gateway.stopTadTracking();
   }
 });
+
+function telemetryReadHarness(modes, initialRows = [], online = true) {
+  const rows = new Map(initialRows.map(row => [row.ts, row]));
+  const state = [];
+  const notifications = [];
+  const requests = [];
+  let reads = 0;
+  const openDB = async () => ({
+    transaction(_name, mode) {
+      const tx = {
+        objectStore() {
+          return {
+            getAll() {
+              const outcome = modes[reads++] || 'ok';
+              const req = { result: [...rows.values()] };
+              queueMicrotask(() => {
+                if (outcome === 'request') { req.onerror?.(); return; }
+                req.onsuccess?.();
+                if (outcome === 'abort') { tx.onabort?.(); return; }
+                tx.oncomplete?.();
+              });
+              return req;
+            },
+            get(key) {
+              const req = { result: rows.get(key) };
+              queueMicrotask(() => {
+                req.onsuccess?.();
+                queueMicrotask(() => tx.oncomplete?.());
+              });
+              return req;
+            },
+            delete(key) { rows.delete(key); },
+          };
+        },
+      };
+      if (mode === 'readonly' && modes[reads] === 'open') {
+        reads++;
+        throw new Error('fixture read failure');
+      }
+      return tx;
+    },
+  });
+  const hook = loadTs('apps/driver/hooks/useBackgroundTelemetry.ts', {
+    navigator: { onLine: online },
+    localStorage: { getItem: key => ({
+      tad_driver_user: JSON.stringify({ entityId: 'fixture-driver' }),
+      TAD_DEVICE_ID: 'fixture-device',
+    })[key] ?? null },
+    fetch: async (_url, init) => {
+      requests.push(JSON.parse(init.body));
+      return { status: 200, ok: true };
+    },
+    imports: {
+      react: {
+        useState(initial) {
+          const index = state.length;
+          state.push(initial);
+          return [initial, value => { state[index] = value; }];
+        },
+        useRef: initial => ({ current: initial }),
+        useCallback: callback => callback,
+        useEffect() {},
+      },
+      '@tad/services': { supabase: {} },
+      '../store/usePaymentStore': { usePaymentStore: () => ({ setLock() {} }) },
+      '../utils/indexedDb': { openDB },
+      '../lib/notificationEngine': { emitNotification: async (name, detail) => notifications.push({ name, detail }) },
+      '../lib/gps-batch-receipt': { isCompleteGpsBatchReceipt: async () => true },
+    },
+  }).useBackgroundTelemetry();
+  return { hook, state, rows, notifications, requests };
+}
+
+test('telemetry does not report unreadable IndexedDB as an empty synchronized queue', async () => {
+  for (const mode of ['open', 'request', 'abort']) {
+    const h = telemetryReadHarness([mode]);
+    assert.deepEqual(await h.hook.syncPending(), { processed: 0, remaining: null, success: false });
+    assert.equal(h.state[0], 'offline');
+    assert.equal(h.requests.length, 0);
+    assert.equal(h.notifications.length, 0);
+    // A new read is allowed after a transient storage failure.
+    assert.deepEqual(await h.hook.syncPending(), { processed: 0, remaining: 0, success: true });
+  }
+  const offline = telemetryReadHarness(['request'], [], false);
+  assert.deepEqual(await offline.hook.syncPending(), { processed: 0, remaining: null, success: false });
+  assert.equal(offline.requests.length, 0);
+});
+
+test('telemetry preserves committed ACK count when the next queue read fails', async () => {
+  const row = { ts: 1, lat: 19.45, lng: -70.69, status: 'offline' };
+  const h = telemetryReadHarness(['ok', 'abort'], [row]);
+  assert.deepEqual(await h.hook.syncPending(), { processed: 1, remaining: null, success: false });
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.rows.size, 0);
+  assert.equal(h.notifications.length, 0);
+  assert.equal(h.state[0], 'offline');
+  assert.deepEqual(await h.hook.syncPending(), { processed: 0, remaining: 0, success: true });
+  assert.equal(h.requests.length, 1);
+});

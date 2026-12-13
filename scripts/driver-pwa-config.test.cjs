@@ -83,3 +83,139 @@ test('the real Driver PWA plugin preserves precache defaults and manual registra
     fs.rmSync(fixture, { recursive: true, force: true });
   }
 });
+
+function workerHarness(worker, URL, Request, Response) {
+  const origin = 'https://fixture.invalid';
+  const values = new Map();
+  const handlers = new Map();
+  let network;
+  let failure = false;
+  let storageFailure = false;
+  let fetchCalls = 0;
+  const key = request => typeof request === 'string' ? new URL(request, origin).href : request.url;
+  const cache = {
+    match: async request => values.get(key(request)),
+    put: async (request, response) => { values.set(key(request), response); },
+    delete: async request => values.delete(key(request)),
+    keys: async () => [],
+    addAll: async () => {},
+  };
+  const self = {
+    location: { origin },
+    addEventListener: (name, handler) => handlers.set(name, handler),
+    skipWaiting() {},
+    clients: { claim() {}, matchAll: async () => [] },
+  };
+  const caches = {
+    open: async () => {
+      if (storageFailure) throw new Error('fixture storage unavailable');
+      return cache;
+    },
+    match: cache.match,
+  };
+  new Function('self', 'caches', 'fetch', 'URL', 'Request', 'Response', worker)(
+    self, caches, async () => {
+      fetchCalls++;
+      if (failure) throw new Error('fixture offline');
+      return network;
+    }, URL, Request, Response,
+  );
+  return {
+    values,
+    response(pathname, status = 200, options = {}) {
+      const headers = { 'content-type': 'text/html; charset=utf-8', ...options.headers };
+      return {
+        url: new URL(pathname, origin).href, status, ok: status >= 200 && status < 300,
+        redirected: false, type: 'basic', clone() { return this; },
+        headers: { get: name => headers[name.toLowerCase()] ?? null },
+        ...Object.fromEntries(Object.entries(options).filter(([name]) => name !== 'headers')),
+      };
+    },
+    online(response) { network = response; failure = false; },
+    offline() { failure = true; },
+    storageFailure() { storageFailure = true; },
+    calls: () => fetchCalls,
+    async navigate(pathname, options = {}) {
+      let response;
+      handlers.get('fetch')({
+        request: { url: new URL(pathname, origin).href, method: 'GET', mode: 'navigate',
+          destination: 'document', ...options },
+        respondWith: promise => { response = promise; },
+        waitUntil() {},
+      });
+      return response;
+    },
+  };
+}
+
+async function checkNetworkAuthority(h, assert) {
+  const url = 'https://fixture.invalid/driver/dashboard';
+  const valid = h.response('/driver/dashboard');
+  h.online(valid);
+  assert.equal(await h.navigate('/driver/dashboard'), valid);
+  assert.equal(h.values.get(url), valid);
+  for (const status of [401, 403, 503]) {
+    h.values.set(url, valid);
+    const result = h.response('/driver/dashboard', status);
+    h.online(result);
+    assert.equal(await h.navigate('/driver/dashboard'), result);
+    assert.equal(h.values.has(url), status === 503);
+  }
+  for (const redirected of [
+    h.response('/driver/login', 200, { redirected: true }),
+    h.response('/driver/dashboard', 0, { type: 'opaqueredirect' }),
+  ]) {
+    h.values.set(url, valid);
+    h.online(redirected);
+    assert.equal(await h.navigate('/driver/dashboard'), redirected);
+    assert.equal(h.values.has(url), false);
+  }
+  for (const headers of [
+    { 'cache-control': 'no-store' },
+    { 'cache-control': 'private, max-age=0' },
+    { 'cache-control': 'no-cache' },
+    { vary: 'Cookie' },
+    { vary: 'Authorization' },
+    { vary: '*' },
+    { 'content-type': 'application/json' },
+  ]) {
+    h.values.set(url, valid);
+    const result = h.response('/driver/dashboard', 200, { headers });
+    h.online(result);
+    assert.equal(await h.navigate('/driver/dashboard'), result);
+    assert.equal(h.values.has(url), false);
+  }
+}
+
+async function checkOfflineRecovery(h, assert) {
+  const url = 'https://fixture.invalid/driver/dashboard';
+  const valid = h.response('/driver/dashboard');
+  h.online(valid);
+  await h.navigate('/driver/dashboard');
+  h.offline();
+  assert.equal(await h.navigate('/driver/dashboard'), valid);
+  for (const pathname of ['/driver/wallet', '/driver/dashboard?fixture=1']) {
+    assert.equal((await h.navigate(pathname)).status, 503);
+  }
+  h.values.set(url, h.response('/driver/login', 200, { redirected: true }));
+  assert.equal((await h.navigate('/driver/dashboard')).status, 503);
+  h.values.set(url, h.response('/driver/dashboard', 200, { headers: { 'cache-control': 'private' } }));
+  assert.equal((await h.navigate('/driver/dashboard')).status, 503);
+  h.online(valid);
+  h.storageFailure();
+  assert.equal(await h.navigate('/driver/dashboard'), valid);
+  const calls = h.calls();
+  assert.equal(await h.navigate('/api/proxy/drivers/me/hub'), undefined);
+  assert.equal(await h.navigate('/driver/dashboard', { method: 'POST' }), undefined);
+  assert.equal(h.calls(), calls);
+}
+
+test('manual driver worker honors network authentication responses before cached shells', async () => {
+  const worker = fs.readFileSync(path.join(driverDir, 'public/service-worker.js'), 'utf8');
+  await checkNetworkAuthority(workerHarness(worker, URL, Request, Response), assert);
+});
+
+test('manual driver worker recovers only an exact reusable shell on connection loss', async () => {
+  const worker = fs.readFileSync(path.join(driverDir, 'public/service-worker.js'), 'utf8');
+  await checkOfflineRecovery(workerHarness(worker, URL, Request, Response), assert);
+});

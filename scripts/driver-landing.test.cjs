@@ -40,6 +40,11 @@ function middlewareHarness(options = {}) {
       getAll: () => written,
     } };
   };
+  function MockNextResponse(body, init) {
+    return { ...makeResponse('unavailable'), status: init.status, headers: init.headers, body };
+  }
+  MockNextResponse.next = () => makeResponse('next');
+  MockNextResponse.redirect = url => makeResponse('redirect', url.href);
   const middleware = loadTs('apps/driver/middleware.ts', {
     env: options.env || {},
     fetch: async (url, init) => {
@@ -53,10 +58,7 @@ function middlewareHarness(options = {}) {
         readAccessTokenCookie: cookies => cookies.find(cookie => cookie.name === 'fixture-session')?.value || null,
       },
       '@tad/services/cookie-consent': { isPublicLegalPath: legal.isPublicLegalPath },
-      'next/server': { NextResponse: {
-        next: () => makeResponse('next'),
-        redirect: url => makeResponse('redirect', url.href),
-      } },
+      'next/server': { NextResponse: MockNextResponse },
       '@supabase/ssr': { createServerClient(_url, _key, config) {
         supabaseCalls++;
         return { auth: { async getUser() {
@@ -180,6 +182,75 @@ test('driver private pages still redirect guests and malformed sessions to login
     }
   }
   assert.equal(harness.calls(), 0);
+});
+
+test('private password navigation requires a current verified identity', async () => {
+  const token = fixtureToken('DRIVER');
+  const valid = middlewareHarness({
+    legacyResponse: () => ({ ok: true, json: async () => ({ role: 'DRIVER', driverId: 'fixture-driver', status: 'OPERATIVO' }) }),
+  });
+  assert.deepEqual(await valid.run('/driver/dashboard', token), { kind: 'next' });
+  assert.equal(valid.fetchCalls.length, 1);
+  assert.equal(valid.calls(), 0);
+
+  for (const legacyResponse of [
+    () => ({ ok: false, status: 401 }),
+    () => ({ ok: false, status: 403 }),
+    () => ({ ok: true, json: async () => ({ role: 'DRIVER', driverId: 'fixture-driver', status: 'BLOQUEADO' }) }),
+  ]) {
+    const harness = middlewareHarness({ legacyResponse });
+    assert.deepEqual(await harness.run('/driver/dashboard', token), {
+      kind: 'redirect', destination: 'http://127.0.0.1:3004/driver/login',
+    });
+  }
+
+  for (const legacyResponse of [
+    undefined,
+    () => ({ ok: false, status: 429 }),
+    () => ({ ok: false, status: 503 }),
+    () => ({ ok: true, json: async () => { throw new Error('fixture malformed'); } }),
+  ]) {
+    const harness = middlewareHarness({ legacyResponse });
+    const result = await harness.run('/driver/dashboard', token);
+    assert.equal(result.kind, 'unavailable');
+    assert.equal(result.status, 503);
+    assert.equal(result.headers['Cache-Control'], 'no-store');
+    assert.equal(result.cookies, undefined);
+  }
+});
+
+test('private canonical navigation distinguishes rejection and temporary failure', async () => {
+  const env = { NEXT_PUBLIC_SUPABASE_URL: 'https://fixture.invalid', NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fixture-only' };
+  const token = fixtureToken('DRIVER');
+  const valid = middlewareHarness({ env, supabaseResponse: () => ({
+    data: { user: { app_metadata: { role: 'DRIVER' } } }, error: null,
+  }) });
+  assert.deepEqual(await valid.run('/driver/dashboard', token, true), { kind: 'next' });
+  assert.equal(valid.calls(), 1);
+  for (const supabaseResponse of [
+    () => ({ data: { user: null }, error: { status: 401 } }),
+    () => ({ data: { user: null }, error: null }),
+    () => ({ data: { user: { app_metadata: { role: 'ADVERTISER' } } }, error: null }),
+  ]) {
+    const harness = middlewareHarness({ env, supabaseResponse });
+    assert.deepEqual(await harness.run('/driver/dashboard', token, true), {
+      kind: 'redirect', destination: 'http://127.0.0.1:3004/driver/login',
+    });
+    assert.equal(harness.fetchCalls.length, 0);
+  }
+  for (const supabaseResponse of [
+    undefined,
+    () => ({ data: { user: null }, error: { status: 503 } }),
+    () => ({ data: { user: null }, error: { status: 0 } }),
+  ]) {
+    const harness = middlewareHarness({ env, supabaseResponse });
+    const result = await harness.run('/driver/dashboard', token, true);
+    assert.equal(result.kind, 'unavailable');
+    assert.equal(result.status, 503);
+    assert.equal(result.headers['Cache-Control'], 'no-store');
+    assert.equal(result.cookies, undefined);
+    assert.equal(harness.fetchCalls.length, 0);
+  }
 });
 
 test('driver legal pages remain public without exposing arbitrary descendants', async () => {

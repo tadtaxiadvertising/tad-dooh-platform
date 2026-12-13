@@ -353,7 +353,8 @@ export default function CreativePreview({
                   alt="Vista previa de la creatividad seleccionada"
                   style={{ objectFit: fit }}
                   onLoad={(event) => {
-                    const { naturalWidth, naturalHeight } = event.currentTarget;
+                    const { naturalWidth, naturalHeight } =
+                      event.currentTarget;
                     if (
                       naturalWidth > 0 &&
                       naturalHeight > Math.floor(MAX_IMAGE_PIXELS / naturalWidth)

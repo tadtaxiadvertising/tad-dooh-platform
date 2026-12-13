@@ -70,7 +70,9 @@ test("both public landings retain mobile navigation with working anchor destinat
   const driver = read("apps/driver/components/landing/DriverLandingPage.tsx");
   assert.match(advertiser, /<details className="landing-mobile-menu">/);
   assert.match(advertiser, /aria-label="Secciones de anunciantes en móvil"/);
-  assert.match(driver, /<details className=\{styles\.mobileMenu\}>/);
+  const driverMobileNav = driver.match(/<details\s+className=\{styles\.mobileMenu\}[\s\S]*?<\/details>/)?.[0];
+  assert.ok(driverMobileNav, "Driver mobile navigation absent");
+  assert.match(driverMobileNav, /<summary>Secciones<\/summary>/);
   const mobileNav = advertiser.match(/<details className="landing-mobile-menu">[\s\S]*?<\/details>/)?.[0];
   assert.ok(mobileNav, "Advertiser mobile navigation absent");
   for (const id of ["#como-funciona", "#interaccion-qr", "#experiencia", "#preguntas"]) {
@@ -84,6 +86,7 @@ test("both public landings retain mobile navigation with working anchor destinat
   }
   for (const id of ["#calculadora", "#como-participar", "#preguntas"]) {
     assert.ok(driver.includes(`href="${id}"`), "Driver anchor absent: " + id);
+    assert.ok(driverMobileNav.includes(`href="${id}"`), "Driver mobile anchor absent: " + id);
   }
   assert.match(collapseLayout(advertiser), /closest\("details"\)\s*\?\.\s*removeAttribute\("open"\)/);
   assert.match(collapseLayout(driver), /closest\("details"\)\s*\?\.\s*removeAttribute\("open"\)/);

@@ -210,6 +210,32 @@ test('lab comparison reports observed medians and overlapping sample ranges with
     medianDelta: -44, rangesOverlap: true,
   });
   assert.equal(result.metrics.cls.medianDelta, 0);
+  // Historical reports without resource measurements remain comparable.
+  assert.equal(result.metrics.transferredBytes, null);
+  assert.equal(result.metrics.encodedResourceBytes, null);
+  assert.equal(result.metrics.resourceCount, null);
+  assert.equal(result.metrics.scriptResourceCount, null);
+  for (const sample of baseline.performance.samples) Object.assign(sample, {
+    transferredBytes: 344027, encodedResourceBytes: 339227, resourceCount: 16, scriptResourceCount: 8,
+  });
+  for (const sample of current.performance.samples) Object.assign(sample, {
+    transferredBytes: 259050, encodedResourceBytes: 254550, resourceCount: 15, scriptResourceCount: 8,
+  });
+  const transfer = compareLabReports(current, baseline);
+  assert.equal(transfer.metrics.transferredBytes.medianDelta, -84977);
+  assert.equal(transfer.metrics.transferredBytes.rangesOverlap, false);
+  assert.equal(transfer.metrics.encodedResourceBytes.medianDelta, -84677);
+  assert.equal(transfer.metrics.resourceCount.medianDelta, -1);
+  assert.equal(transfer.metrics.scriptResourceCount.medianDelta, 0);
+  for (const invalid of [null, -1, 1.5, Infinity, '259050']) {
+    current.performance.samples[0].transferredBytes = invalid;
+    const comparison = compareLabReports(current, baseline);
+    assert.equal(comparison.status, 'OBSERVED LAB DELTA');
+    assert.equal(comparison.metrics.transferredBytes, null);
+    assert.equal(comparison.metrics.resourceCount.medianDelta, -1);
+  }
+  for (const sample of current.performance.samples) sample.transferredBytes = 0;
+  assert.equal(compareLabReports(current, baseline).metrics.transferredBytes.current.median, 0);
   assert.match(result.limitation, /no causal/);
   const incompatible = [
     r => { r.portal = 'driver'; },

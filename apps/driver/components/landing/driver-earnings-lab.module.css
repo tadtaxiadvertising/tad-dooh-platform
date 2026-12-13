@@ -129,3 +129,33 @@
 @media (max-width: 400px) {
   .rangeNote { font-size: 13px; padding-inline: 2px; }
 }
+
+/* Let mobile visitors iterate on the same example without another long scroll.
+   Native fragment navigation keeps the controls and disclosure available. */
+.nextHint {
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: #c5c5c5;
+  overflow-wrap: anywhere;
+}
+.adjustLink { display: none; }
+@media (max-width: 850px) {
+  .adjustLink {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    margin-top: 8px;
+    padding: 8px;
+    color: #ffd400;
+    font-size: 14px;
+    font-weight: 700;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+  .adjustLink:focus-visible { outline: 3px solid #ffd400; outline-offset: 4px; }
+  .control input[type=range] { scroll-margin-top: 24px; }
+}

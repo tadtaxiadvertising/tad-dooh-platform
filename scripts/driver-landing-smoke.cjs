@@ -1079,6 +1079,40 @@ async function main() {
       ], 'Driver');
     });
 
+    await check('Driver mobile result returns to the same example and explains the available next step', async () => {
+      const original = page.viewportSize();
+      const lab = page.locator('#calculadora');
+      const adjust = lab.locator('a[href="#driver-lab-ads"]');
+      const next = lab.locator('a[aria-describedby="driver-lab-next-hint"]');
+      assert.equal(await next.getAttribute('href'), signupExpected ? '/register' : '#como-participar');
+      const hint = await lab.locator('#driver-lab-next-hint').innerText();
+      assert.match(hint, signupExpected ? /sujeta a revisión y aprobación/ : /Registro público no disponible/);
+      try {
+        await page.setViewportSize({ width: 1440, height: 844 });
+        assert.equal(await adjust.isVisible(), false);
+        for (const width of [320, 390, 768]) {
+          await page.setViewportSize({ width, height: 844 });
+          const snapshot = () => lab.locator('input[type=range], output').evaluateAll(elements =>
+            elements.map(el => el.tagName === 'INPUT' ? el.value : el.textContent));
+          const before = await snapshot();
+          assert.equal(await adjust.count(), 1);
+          await adjust.scrollIntoViewIfNeeded();
+          assert.ok((await adjust.boundingBox()).height >= 44);
+          await adjust.press('Enter');
+          await page.waitForURL(url => url.hash === '#driver-lab-ads');
+          const target = lab.locator('#driver-lab-ads');
+          await target.evaluate(el => {
+            if (document.activeElement !== el) throw new Error('Native fragment must focus the first range');
+          });
+          assert.deepEqual(await snapshot(), before, 'Return link preserves the example');
+          await assertNoHorizontalOverflow(page, 'Driver adjust example ' + width);
+        }
+      } finally {
+        if (original) await page.setViewportSize(original);
+        await page.evaluate(() => { document.activeElement?.blur(); history.replaceState(history.state, '', location.pathname + location.search); scrollTo(0, 0); });
+      }
+    });
+
     await check('Driver mobile sections menu opens by keyboard and navigates without private routes', async () => {
       await page.setViewportSize({ width: 390, height: 844 });
       const menu = page.locator('header details');
@@ -1506,6 +1540,9 @@ async function main() {
           assert.equal(await staticPage.locator('section[aria-labelledby="hero-title"] a[href="/register"]').count(), signupExpected ? 1 : 0);
           assert.equal(await staticPage.locator('#calculadora a[href="/register"]').count(), signupExpected ? 1 : 0);
           assert.equal(await staticPage.locator('section[aria-labelledby="closing-title"] a[href="/register"]').count(), signupExpected ? 1 : 0);
+          const staticAdjust = staticPage.locator('#calculadora a[href="#driver-lab-ads"]');
+          assert.equal(await staticAdjust.isVisible(), width <= 850);
+          assert.equal(await staticPage.locator('#driver-lab-next-hint').count(), 1);
           const staticHeroNote = staticPage.locator('#driver-hero-participation-note');
           assert.equal(await staticHeroNote.count(), 1);
           assert.equal(await staticHeroNote.isVisible(), true);

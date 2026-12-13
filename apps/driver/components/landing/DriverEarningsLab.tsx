@@ -285,6 +285,7 @@ export default function DriverEarningsLab({
           <a
             className={styles.next}
             href={signupEnabled ? "/register" : "#como-participar"}
+            aria-describedby="driver-lab-next-hint"
             onClick={() =>
               trackAnalyticsEvent("cta_clicked", {
                 role: "driver",
@@ -299,6 +300,14 @@ export default function DriverEarningsLab({
               ? "Solicitar evaluación"
               : "Entender cómo participar"}
             <ArrowRight size={17} aria-hidden="true" />
+          </a>
+          <p id="driver-lab-next-hint" className={styles.nextHint}>
+            {signupEnabled
+              ? "La evaluación está sujeta a revisión y aprobación."
+              : "Registro público no disponible. Puedes conocer el proceso y las condiciones."}
+          </p>
+          <a className={styles.adjustLink} href="#driver-lab-ads">
+            Ajustar mi ejemplo
           </a>
         </div>
       </div>

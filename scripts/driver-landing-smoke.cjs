@@ -1182,7 +1182,8 @@ async function main() {
             const early = await scaleAt(0.15);
             const late = await scaleAt(0.9);
             const reverse = await scaleAt(0.15);
-            assert.equal(early.name, 'tadBenefitAccent');
+            // CSS Modules scopes keyframe names in the compiled Next.js build.
+            assert.match(early.name, /(?:^|_)tadBenefitAccent(?:__[-\w]+)?$/);
             assert.equal(late.name, early.name);
             assert.ok(late.scale > early.scale + 0.3, 'Accent expands with scroll at ' + width);
             assert.ok(Math.abs(reverse.scale - early.scale) < 0.1, 'Accent reverses at ' + width);

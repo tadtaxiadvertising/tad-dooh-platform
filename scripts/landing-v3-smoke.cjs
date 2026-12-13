@@ -923,6 +923,7 @@ async function main() {
       assert.equal(await story.evaluate(element => getComputedStyle(element).backgroundColor),
         'rgb(255, 255, 255)', 'The narrative should sit on the white page canvas.');
       assert.equal(await story.locator('article').count(), 3, 'All three chapters must remain in the DOM.');
+      assert.equal(await story.locator('[data-tad-stage]').count(), 0, 'Reduced-motion clients must not mount the cinematic engine.');
       assert.equal(await story.locator('article').first().isVisible(), true,
         'Reduced-motion visitors must receive a readable static sequence.');
       await assertStaticEditorialRoute(page, 'Advertiser reduced motion');
@@ -2693,6 +2694,7 @@ async function main() {
         assert.equal(await motionStory.count(), 1);
         await normalPage.waitForFunction(() =>
           document.querySelector('#motion-story')?.getAttribute('data-motion-ready') === 'true');
+        assert.equal(await motionStory.locator('[data-tad-stage]').count(), 3);
         const motionOpacityAt = async (fraction, stage) => {
           await normalPage.evaluate(async ratio => {
             const element = document.querySelector('#motion-story');

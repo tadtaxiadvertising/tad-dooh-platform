@@ -175,6 +175,36 @@ async function assertDriverNarrowHeroViewport(page, label) {
   process.stdout.write('DRIVER_NARROW_HERO ' + detail + '\n');
 }
 
+async function assertPassengerScene(page, base, label) {
+  const scene = page.locator('[data-driver-passenger-scene]');
+  const image = scene.locator('img');
+  await image.scrollIntoViewIfNeeded();
+  await image.evaluate(async element => { await element.decode(); });
+  const data = await image.evaluate(element => {
+    const rect = element.getBoundingClientRect();
+    return { src: element.currentSrc, naturalWidth: element.naturalWidth,
+      naturalHeight: element.naturalHeight, width: rect.width, height: rect.height,
+      left: rect.left, right: rect.right, viewport: innerWidth, loading: element.getAttribute('loading') };
+  });
+  assert.ok(data.naturalWidth > 0 && data.naturalHeight > 0, label + ': cabin decodes');
+  assert.ok(data.width > 0 && data.height > 0 && data.left >= -1 && data.right <= data.viewport + 1,
+    label + ': cabin stays within the viewport');
+  assert.ok(Math.abs(data.width / data.height - data.naturalWidth / data.naturalHeight) < 0.03,
+    label + ': cabin is not cropped');
+  assert.equal(data.loading, 'lazy');
+  const request = new URL(data.src, base);
+  assert.equal(request.origin, base.origin);
+  const media = new URL(request.pathname === '/_next/image' ? request.searchParams.get('url') : request.href, base);
+  assert.equal(media.origin, base.origin);
+  assert.ok(media.pathname.startsWith('/_next/static/media/tad-driver-passenger-cabin-v1.') && media.pathname.endsWith('.webp'));
+  const caption = scene.locator('figcaption');
+  assert.match(await caption.innerText(), /Imagen ilustrativa/);
+  await assertOpaque(caption, label + ': passenger caption');
+  if (await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches)) {
+    assert.equal(await caption.evaluate(el => getComputedStyle(el).animationName), 'none');
+  }
+}
+
 async function assertHeroImage(page, base, label) {
   const image = page.locator('section[aria-labelledby="hero-title"] figure img');
   await assertOpaque(image, `${label}: approved taxi image`);
@@ -1099,6 +1129,7 @@ async function main() {
           assert.ok(order.choicesTop >= order.taxiBottom - 2,
             `Driver ${width}px: earning chapters must follow the taxi image.`);
         }
+        if ([320, 390, 768, 1440].includes(width)) await assertPassengerScene(page, base, `Driver ${width}px`);
         await page.evaluate(() => scrollTo(0, 0));
         if (screenshots) {
           if ([320, 390].includes(width)) await page.screenshot({ path: path.join(screenshots, `driver-landing-${width}-first-viewport.png`) });
@@ -1365,6 +1396,7 @@ async function main() {
           await assertDriverMobileHeader(staticPage, `Driver no-JS ${width}px`);
           await assertHeroImage(staticPage, base, `Driver no-JS ${width}px`);
           await assertDriverNarrowHeroViewport(staticPage, `Driver no-JS ${width}px`);
+          if ([320, 1440].includes(width)) await assertPassengerScene(staticPage, base, `Driver no-JS ${width}px`);
           await staticPage.evaluate(() => scrollTo(0, 0));
           assert.equal(await staticPage.locator('header a[href="/driver/login"]').count(), 1);
           assert.equal(await staticPage.locator('a[href="/register"]').count(), signupExpected ? 3 : 0);

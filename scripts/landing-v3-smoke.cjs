@@ -2705,14 +2705,26 @@ async function main() {
             const style = getComputedStyle(element);
             const label = element.firstElementChild.getBoundingClientRect();
             const stage = element.parentElement.getBoundingClientRect();
+            const art = element.querySelector('[data-report-handoff-art]');
+            const artRect = art.getBoundingClientRect();
+            const artStyle = getComputedStyle(art);
             return { opacity: Number(style.opacity), text: element.textContent.trim(),
               pointerEvents: style.pointerEvents, decorative: !!element.closest('[aria-hidden="true"]'),
               contained: label.left >= stage.left && label.right <= stage.right &&
-                label.top >= stage.top && label.bottom <= stage.bottom };
+                label.top >= stage.top && label.bottom <= stage.bottom,
+              art: { hidden: art.getAttribute('aria-hidden'), focusable: art.getAttribute('focusable'),
+                pointerEvents: artStyle.pointerEvents, width: artRect.width, height: artRect.height,
+                contained: artRect.left >= label.left - 1 && artRect.right <= label.right + 1 &&
+                  artRect.top >= label.top - 1 && artRect.bottom <= label.bottom + 1 } };
           });
           assert.equal(handoff.text, 'De la pantalla al reporte');
           assert.equal(handoff.pointerEvents, 'none');
           assert.ok(handoff.decorative && handoff.contained);
+          assert.equal(handoff.art.hidden, 'true');
+          assert.equal(handoff.art.focusable, 'false');
+          assert.equal(handoff.art.pointerEvents, 'none');
+          assert.ok(handoff.art.contained && handoff.art.width > 0 && handoff.art.height > 0);
+          assert.ok(Math.abs(handoff.art.width / handoff.art.height - 144 / 56) < 0.02);
           assert.ok(Number.isFinite(handoff.opacity) && handoff.opacity >= 0 && handoff.opacity <= 1);
           if (fraction !== 0.705 && Math.max(opacity[1], opacity[2]) >= 0.26) {
             assert.ok(handoff.opacity <= 0.01, 'Bridge must not paint over a dominant scene at ' + fraction);

@@ -386,7 +386,60 @@ function TaxiScrollStoryContent({ city, brandName, onQrClick }: Props) {
               data-report-handoff
               style={{ opacity: handoffOpacity }}
             >
-              <span>De la pantalla al reporte</span>
+              <span>
+                <svg
+                  className={styles.handoffArt}
+                  data-report-handoff-art
+                  viewBox="0 0 144 56"
+                  width="144"
+                  height="56"
+                  fill="none"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <rect
+                    x="4"
+                    y="10"
+                    width="46"
+                    height="32"
+                    rx="6"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                  />
+                  <path d="M21 19L21 33L32 26Z" fill="#ffd400" />
+                  <path
+                    d="M59 26H84M78 20L84 26L78 32"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <rect
+                    x="95"
+                    y="4"
+                    width="44"
+                    height="48"
+                    rx="6"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                  />
+                  <path
+                    d="M105 17H129M105 27H129M105 37H121"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                  />
+                  <rect
+                    x="105"
+                    y="42"
+                    width="24"
+                    height="3"
+                    rx="1.5"
+                    fill="#ffd400"
+                  />
+                </svg>
+                De la pantalla al reporte
+              </span>
             </m.div>
             <m.div
               className={styles.sceneMask}

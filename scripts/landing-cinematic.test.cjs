@@ -242,6 +242,19 @@ test("cinematic wipe edge follows the complementary reveal and remains decorativ
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.revealEdge \{ display: none; \}/);
 });
 
+test("report handoff illustrates the screen to report connection without metric claims", () => {
+  const story = read("apps/advertiser/components/landing/TaxiScrollStory.tsx");
+  const css = read("apps/advertiser/components/landing/taxi-scroll-story.module.css");
+  const art = story.match(/<svg\s+className=\{styles\.handoffArt\}[\s\S]*?<\/svg>/);
+  assert.ok(art);
+  assert.match(art[0], /data-report-handoff-art/);
+  assert.match(art[0], /viewBox="0 0 144 56"/);
+  assert.match(art[0], /aria-hidden="true"/);
+  assert.match(art[0], /focusable="false"/);
+  assert.doesNotMatch(art[0], /<text\b|<image\b|https?:|<script\b|<animate\b/);
+  assert.match(css, /\.handoffArt \{[\s\S]*?pointer-events: none;/);
+});
+
 test("Motion Play branding uses identical vector geometry on every web surface", () => {
   const component = read("packages/ui/components/TADLogo.tsx");
   const geometry = [...component.matchAll(/\bd="([^"]+)"/g)].map(match => match[1]);

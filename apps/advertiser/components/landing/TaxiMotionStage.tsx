@@ -1,9 +1,21 @@
 "use client";
 
 import type { RefObject } from "react";
-import { LazyMotion, domAnimation, m, useScroll, useTransform } from "framer-motion";
+import {
+  LazyMotion,
+  domAnimation,
+  m,
+  useScroll,
+  useTransform,
+} from "framer-motion";
 import { CITIES } from "../../lib/landing/model";
-import { ExteriorPhoto, StoryCabinPhoto, ReportMetricGuide, scenes, type StoryProps } from "./TaxiStoryEditorial";
+import {
+  ExteriorPhoto,
+  StoryCabinPhoto,
+  ReportMetricGuide,
+  scenes,
+  type StoryProps,
+} from "./TaxiStoryEditorial";
 import styles from "./taxi-scroll-story.module.css";
 
 /**
@@ -52,7 +64,12 @@ type StageProps = StoryProps & {
   sectionRef: RefObject<HTMLElement | null>;
 };
 
-function TaxiMotionContent({ sectionRef, city, brandName, onQrClick }: StageProps) {
+function TaxiMotionContent({
+  sectionRef,
+  city,
+  brandName,
+  onQrClick,
+}: StageProps) {
   const { scrollYProgress } = useScroll({
     target: sectionRef,
     offset: ["start start", "end end"],
@@ -131,233 +148,233 @@ function TaxiMotionContent({ sectionRef, city, brandName, onQrClick }: StageProp
     brandName.trim().replace(/\s+/g, " ").slice(0, 24) || "TU MARCA";
 
   return (
-  <div className={styles.sticky}>
-    <div className={styles.topline}>
-      <span>TAD / EXPERIENCIA EN MOVIMIENTO</span>
-      <span>
-        DESLIZA PARA DESCUBRIR <span aria-hidden="true">↓</span>
-      </span>
-    </div>
-    <div className={styles.layout}>
-      <div className={styles.words}>
-        <p className={styles.overline}>UNA NUEVA FORMA DE ESTAR PRESENTE</p>
-        <h2 id="motion-story-title">
-          De tu idea <em>a la ciudad.</em>
-        </h2>
-        <div className={styles.chapterWindow} aria-hidden="true">
-          {scenes.map((chapter, index) => (
-            <m.div
-              key={chapter.number}
-              className={styles.chapter}
-              data-story-caption={index}
-              style={{ opacity: captions[index] }}
-            >
-              <span className={styles.chapterNumber}>{chapter.number}</span>
-              <p className={styles.chapterEyebrow}>{chapter.eyebrow}</p>
-              <h3>{chapter.title}</h3>
-              <p className={styles.chapterDescription}>
-                {chapter.description}
-              </p>
-            </m.div>
-          ))}
-        </div>
-        <ol className={styles.accessibleSummary}>
-          {scenes.map((chapter) => (
-            <li key={chapter.number}>
-              <strong>{chapter.title}</strong>
-              <p>{chapter.description}</p>
-            </li>
-          ))}
-        </ol>
-        <a
-          className={styles.link}
-          href="#interaccion-qr"
-          onClick={onQrClick}
-        >
-          Ver la interacción QR <span aria-hidden="true">↗</span>
-        </a>
+    <div className={styles.sticky}>
+      <div className={styles.topline}>
+        <span>TAD / EXPERIENCIA EN MOVIMIENTO</span>
+        <span>
+          DESLIZA PARA DESCUBRIR <span aria-hidden="true">↓</span>
+        </span>
       </div>
-      <div className={styles.art} aria-hidden="true">
-        <div className={styles.artGrid} />
-        <div className={styles.artTop}>
-          <span>IMAGEN DE REFERENCIA</span>
-          <span data-story-selected-city>
-            CIUDAD ELEGIDA · {CITIES[city].toUpperCase()}
-          </span>
+      <div className={styles.layout}>
+        <div className={styles.words}>
+          <p className={styles.overline}>UNA NUEVA FORMA DE ESTAR PRESENTE</p>
+          <h2 id="motion-story-title">
+            De tu idea <em>a la ciudad.</em>
+          </h2>
+          <div className={styles.chapterWindow} aria-hidden="true">
+            {scenes.map((chapter, index) => (
+              <m.div
+                key={chapter.number}
+                className={styles.chapter}
+                data-story-caption={index}
+                style={{ opacity: captions[index] }}
+              >
+                <span className={styles.chapterNumber}>{chapter.number}</span>
+                <p className={styles.chapterEyebrow}>{chapter.eyebrow}</p>
+                <h3>{chapter.title}</h3>
+                <p className={styles.chapterDescription}>
+                  {chapter.description}
+                </p>
+              </m.div>
+            ))}
+          </div>
+          <ol className={styles.accessibleSummary}>
+            {scenes.map((chapter) => (
+              <li key={chapter.number}>
+                <strong>{chapter.title}</strong>
+                <p>{chapter.description}</p>
+              </li>
+            ))}
+          </ol>
+          <a
+            className={styles.link}
+            href="#interaccion-qr"
+            onClick={onQrClick}
+          >
+            Ver la interacción QR <span aria-hidden="true">↗</span>
+          </a>
         </div>
-        <m.div
-          className={styles.reportHandoff}
-          data-report-handoff
-          style={{ opacity: handoffOpacity }}
-        >
-          <span>
-            <svg
-              className={styles.handoffArt}
-              data-report-handoff-art
-              viewBox="0 0 144 56"
-              width="144"
-              height="56"
-              fill="none"
-              aria-hidden="true"
-              focusable="false"
-            >
-              <rect
-                x="4"
-                y="10"
-                width="46"
-                height="32"
-                rx="6"
-                stroke="currentColor"
-                strokeWidth="2"
-              />
-              <path d="M21 19L21 33L32 26Z" fill="#ffd400" />
-              <path
-                d="M59 26H84M78 20L84 26L78 32"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <rect
-                x="95"
-                y="4"
-                width="44"
-                height="48"
-                rx="6"
-                stroke="currentColor"
-                strokeWidth="2"
-              />
-              <path
-                d="M105 17H129M105 27H129M105 37H121"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-              />
-              <rect
-                x="105"
-                y="42"
-                width="24"
-                height="3"
-                rx="1.5"
-                fill="#ffd400"
-              />
-            </svg>
-            De la pantalla al reporte
-          </span>
-        </m.div>
-        <m.div
-          className={styles.sceneMask}
-          data-story-mask="taxi"
-          style={{ clipPath: taxiClip }}
-        >
+        <div className={styles.art} aria-hidden="true">
+          <div className={styles.artGrid} />
+          <div className={styles.artTop}>
+            <span>IMAGEN DE REFERENCIA</span>
+            <span data-story-selected-city>
+              CIUDAD ELEGIDA · {CITIES[city].toUpperCase()}
+            </span>
+          </div>
           <m.div
-            data-tad-stage="taxi"
-            className={styles.taxiScene}
-            style={{ opacity: taxiOpacity, x: taxiX, scale: taxiScale }}
+            className={styles.reportHandoff}
+            data-report-handoff
+            style={{ opacity: handoffOpacity }}
           >
-            <div className={styles.sun} />
-            <div className={styles.route}>
-              <i />
-              <i />
-              <i />
-              <i />
-            </div>
-            <div className={styles.taxi}>
-              <div className={styles.roofSign}>TAD TAXI</div>
-              <div className={styles.carWindow} />
-              <div className={styles.carDoor} />
-              <div className={styles.wheelLeft} />
-              <div className={styles.wheelRight} />
-              <div className={styles.carLight} />
-            </div>
-            <ExteriorPhoto />
+            <span>
+              <svg
+                className={styles.handoffArt}
+                data-report-handoff-art
+                viewBox="0 0 144 56"
+                width="144"
+                height="56"
+                fill="none"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <rect
+                  x="4"
+                  y="10"
+                  width="46"
+                  height="32"
+                  rx="6"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                />
+                <path d="M21 19L21 33L32 26Z" fill="#ffd400" />
+                <path
+                  d="M59 26H84M78 20L84 26L78 32"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <rect
+                  x="95"
+                  y="4"
+                  width="44"
+                  height="48"
+                  rx="6"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                />
+                <path
+                  d="M105 17H129M105 27H129M105 37H121"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                />
+                <rect
+                  x="105"
+                  y="42"
+                  width="24"
+                  height="3"
+                  rx="1.5"
+                  fill="#ffd400"
+                />
+              </svg>
+              De la pantalla al reporte
+            </span>
           </m.div>
-        </m.div>
-        <m.div
-          className={styles.sceneMask}
-          data-story-mask="tablet"
-          style={{ clipPath: tabletClip }}
-        >
           <m.div
-            data-tad-stage="tablet"
-            className={styles.tabletScene}
-            style={{ opacity: tabletOpacity, scale: tabletScale }}
+            className={styles.sceneMask}
+            data-story-mask="taxi"
+            style={{ clipPath: taxiClip }}
           >
-            <div className={styles.headrest} />
-            <div className={styles.device}>
-              <div className={styles.deviceContent}>
-                <span>TAD · CREATIVIDAD DE EJEMPLO</span>
-                <strong>{displayBrand}</strong>
-                <p>Puede ir a su encuentro.</p>
-                <span className={styles.demoPill}>SIMULACIÓN</span>
+            <m.div
+              data-tad-stage="taxi"
+              className={styles.taxiScene}
+              style={{ opacity: taxiOpacity, x: taxiX, scale: taxiScale }}
+            >
+              <div className={styles.sun} />
+              <div className={styles.route}>
+                <i />
+                <i />
+                <i />
+                <i />
+              </div>
+              <div className={styles.taxi}>
+                <div className={styles.roofSign}>TAD TAXI</div>
+                <div className={styles.carWindow} />
+                <div className={styles.carDoor} />
+                <div className={styles.wheelLeft} />
+                <div className={styles.wheelRight} />
+                <div className={styles.carLight} />
+              </div>
+              <ExteriorPhoto />
+            </m.div>
+          </m.div>
+          <m.div
+            className={styles.sceneMask}
+            data-story-mask="tablet"
+            style={{ clipPath: tabletClip }}
+          >
+            <m.div
+              data-tad-stage="tablet"
+              className={styles.tabletScene}
+              style={{ opacity: tabletOpacity, scale: tabletScale }}
+            >
+              <div className={styles.headrest} />
+              <div className={styles.device}>
+                <div className={styles.deviceContent}>
+                  <span>TAD · CREATIVIDAD DE EJEMPLO</span>
+                  <strong>{displayBrand}</strong>
+                  <p>Puede ir a su encuentro.</p>
+                  <span className={styles.demoPill}>SIMULACIÓN</span>
+                </div>
+              </div>
+              <div className={styles.mount} />
+              <StoryCabinPhoto brand={displayBrand} />
+            </m.div>
+          </m.div>
+          <m.div
+            className={styles.revealEdge}
+            data-story-reveal-edge
+            style={{ left: revealEdgeLeft, opacity: revealEdgeOpacity }}
+          />
+          <m.div
+            data-tad-stage="report"
+            className={styles.reportScene}
+            style={{ opacity: reportOpacity, y: reportY }}
+          >
+            <div className={styles.reportCard}>
+              <div className={styles.reportHeader}>
+                <strong>
+                  TAD<span>.</span>
+                </strong>
+                <small>EJEMPLO DIDÁCTICO</small>
+              </div>
+              <h3>Actividad con contexto.</h3>
+              <p>
+                Del contenido distribuido a la reproducción registrada y su
+                validación.
+              </p>
+              <ReportMetricGuide />
+              <div className={styles.reportNote}>
+                SIN DATOS OPERATIVOS NI MÉTRICAS REALES
               </div>
             </div>
-            <div className={styles.mount} />
-            <StoryCabinPhoto brand={displayBrand} />
           </m.div>
-        </m.div>
-        <m.div
-          className={styles.revealEdge}
-          data-story-reveal-edge
-          style={{ left: revealEdgeLeft, opacity: revealEdgeOpacity }}
-        />
-        <m.div
-          data-tad-stage="report"
-          className={styles.reportScene}
-          style={{ opacity: reportOpacity, y: reportY }}
-        >
-          <div className={styles.reportCard}>
-            <div className={styles.reportHeader}>
-              <strong>
-                TAD<span>.</span>
-              </strong>
-              <small>EJEMPLO DIDÁCTICO</small>
-            </div>
-            <h3>Actividad con contexto.</h3>
-            <p>
-              Del contenido distribuido a la reproducción registrada y su
-              validación.
-            </p>
-            <ReportMetricGuide />
-            <div className={styles.reportNote}>
-              SIN DATOS OPERATIVOS NI MÉTRICAS REALES
-            </div>
+          <m.span
+            className={styles.artSceneLabel}
+            data-story-art-caption="0"
+            style={{ opacity: firstCaption }}
+          >
+            PUBLICIDAD EN MOVIMIENTO
+          </m.span>
+          <m.span
+            className={styles.artSceneLabel}
+            data-story-art-caption="1"
+            style={{ opacity: secondCaption }}
+          >
+            PANTALLA DETRÁS DEL REPOSACABEZAS DEL COPILOTO
+          </m.span>
+          <div className={styles.artBottom}>
+            <span>CONCEPTO VISUAL · NO REPRESENTA UNA CAMPAÑA PUBLICADA</span>
+            <span>↗</span>
           </div>
-        </m.div>
-        <m.span
-          className={styles.artSceneLabel}
-          data-story-art-caption="0"
-          style={{ opacity: firstCaption }}
-        >
-          PUBLICIDAD EN MOVIMIENTO
-        </m.span>
-        <m.span
-          className={styles.artSceneLabel}
-          data-story-art-caption="1"
-          style={{ opacity: secondCaption }}
-        >
-          PANTALLA DETRÁS DEL REPOSACABEZAS DEL COPILOTO
-        </m.span>
-        <div className={styles.artBottom}>
-          <span>CONCEPTO VISUAL · NO REPRESENTA UNA CAMPAÑA PUBLICADA</span>
-          <span>↗</span>
         </div>
       </div>
+      <div className={styles.progressTrack} aria-hidden="true">
+        {chapterLabels.map((label, index) => (
+          <div className={styles.progressChapter} key={label}>
+            <span className={styles.progressSegment}>
+              <m.span
+                data-story-progress={index}
+                style={{ opacity: captions[index] }}
+              />
+            </span>
+            <span>{label}</span>
+          </div>
+        ))}
+      </div>
     </div>
-    <div className={styles.progressTrack} aria-hidden="true">
-      {chapterLabels.map((label, index) => (
-        <div className={styles.progressChapter} key={label}>
-          <span className={styles.progressSegment}>
-            <m.span
-              data-story-progress={index}
-              style={{ opacity: captions[index] }}
-            />
-          </span>
-          <span>{label}</span>
-        </div>
-      ))}
-    </div>
-  </div>
   );
 }
 

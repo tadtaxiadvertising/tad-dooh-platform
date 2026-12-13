@@ -3067,6 +3067,18 @@ async function main() {
           ],
         };
         process.stdout.write('CINEMATIC_SCROLL_PROFILE ' + JSON.stringify(scrollReport) + '\n');
+        // Resize and preference changes must remove the stage, not merely hide it.
+        await normalPage.evaluate(() => scrollTo(0, 0));
+        await normalPage.setViewportSize({ width: 390, height: 844 });
+        await motionStory.locator('[data-tad-stage]').first().waitFor({ state: 'detached' });
+        assert.equal(await motionStory.locator('article:visible').count(), 3);
+        await normalPage.setViewportSize({ width: 1440, height: 1000 });
+        await motionStory.locator('[data-tad-stage]').first().waitFor({ state: 'visible' });
+        await normalPage.emulateMedia({ reducedMotion: 'reduce' });
+        await motionStory.locator('[data-tad-stage]').first().waitFor({ state: 'detached' });
+        assert.equal(await motionStory.locator('article:visible').count(), 3);
+        await normalPage.emulateMedia({ reducedMotion: 'no-preference' });
+        await motionStory.locator('[data-tad-stage]').first().waitFor({ state: 'visible' });
         if (screenshots) fs.writeFileSync(path.join(screenshots, 'advertiser-cinematic-scroll-profile.json'),
           JSON.stringify(scrollReport, null, 2) + '\n');
         await normalPage.evaluate(() => {

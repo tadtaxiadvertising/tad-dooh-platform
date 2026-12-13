@@ -2,16 +2,24 @@
 
 import { memo, useEffect, useRef, useState } from "react";
 import type { ComponentType, RefObject } from "react";
-import { ExteriorPhoto, StoryCabinPhoto, ReportMetricGuide, scenes, type StoryProps } from "./TaxiStoryEditorial";
+import {
+  ExteriorPhoto,
+  StoryCabinPhoto,
+  ReportMetricGuide,
+  scenes,
+  type StoryProps,
+} from "./TaxiStoryEditorial";
 import StoryChapterArt from "./StoryChapterArt";
 import styles from "./taxi-scroll-story.module.css";
 
 const MOTION_QUERY =
   "(min-width: 901px) and (min-height: 691px) and (prefers-reduced-motion: no-preference)";
 
-type StageComponent = ComponentType<StoryProps & {
-  sectionRef: RefObject<HTMLElement | null>;
-}>;
+type StageComponent = ComponentType<
+  StoryProps & {
+    sectionRef: RefObject<HTMLElement | null>;
+  }
+>;
 
 // SSR and compact/reduced-motion clients retain the full editorial sequence.
 // Only an eligible browser imports the cinematic engine.
@@ -66,7 +74,12 @@ function TaxiScrollStory({ city, brandName, onQrClick }: StoryProps) {
       aria-label="De tu idea a la ciudad: recorrido publicitario ilustrativo"
     >
       {Stage && (
-        <Stage sectionRef={sectionRef} city={city} brandName={brandName} onQrClick={onQrClick} />
+        <Stage
+          sectionRef={sectionRef}
+          city={city}
+          brandName={brandName}
+          onQrClick={onQrClick}
+        />
       )}
       <div className={styles.staticSequence}>
         <p className={styles.overline}>TAD / EXPERIENCIA EN MOVIMIENTO</p>

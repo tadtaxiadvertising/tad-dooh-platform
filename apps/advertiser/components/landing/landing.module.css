@@ -938,3 +938,25 @@
   overflow-wrap: anywhere;
 }
 .landing :global(.landing-faq summary > span) { flex-shrink: 0; }
+
+/* Return to the same estimate on compact screens without adding a second
+   commercial CTA or changing the existing estimate and disclosure order. */
+.landing :global(.landing-budget-adjust) { display: none; }
+@media (max-width: 760px) {
+  .landing :global(.landing-budget-adjust) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    padding: 8px;
+    color: #171717;
+    font-size: 14px;
+    font-weight: 700;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+  .landing :global(.landing-budget-adjust:focus-visible) { outline: 3px solid #171717; outline-offset: 3px; }
+  .landing :global(#campaign-city) { scroll-margin-top: 24px; }
+}

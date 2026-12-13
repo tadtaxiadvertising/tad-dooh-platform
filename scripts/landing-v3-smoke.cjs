@@ -2438,6 +2438,47 @@ async function main() {
       assert.deepEqual(await readEngagement(), expectedEngagement);
     });
 
+    await check('Advertiser mobile budget return preserves all selections and commercial disclosures', async () => {
+      const original = page.viewportSize();
+      const preview = page.locator('#experiencia .landing-preview');
+      const adjust = preview.locator('a[href="#campaign-city"]');
+      const next = preview.locator('#campaign-next');
+      const snapshot = () => preview.evaluate(element => {
+        const ids = ['campaign-city', 'campaign-objective', 'campaign-screens', 'campaign-months'];
+        return {
+          values: ids.map(id => element.querySelector('#' + id).value),
+          production: element.querySelector('#campaign-production').checked,
+          total: element.querySelector('#budget-total').textContent,
+          destination: element.querySelector('#campaign-next').getAttribute('href'),
+          referral: element.querySelector('#campaign-referral-status').textContent,
+          hint: element.querySelector('#campaign-next-hint').textContent,
+        };
+      });
+      try {
+        await page.setViewportSize({ width: 1440, height: 844 });
+        assert.equal(await adjust.count(), 1);
+        assert.equal(await adjust.isVisible(), false);
+        for (const width of [320, 390, 760, 761]) {
+          await page.setViewportSize({ width, height: 844 });
+          assert.equal(await adjust.isVisible(), width <= 760);
+          if (width > 760) continue;
+          const before = await snapshot();
+          await adjust.scrollIntoViewIfNeeded();
+          assert.ok((await adjust.boundingBox()).height >= 44);
+          await adjust.press('Enter');
+          await page.waitForURL(url => url.hash === '#campaign-city');
+          assert.equal(await preview.locator('#campaign-city').evaluate(el => document.activeElement === el), true,
+            'Native fragment focuses the city selector');
+          assert.deepEqual(await snapshot(), before, 'Return link preserves budget and commercial context');
+          assert.equal(await next.getAttribute('aria-describedby'), 'campaign-next-hint');
+          await assertNoHorizontalOverflow(page, 'Advertiser adjust budget ' + width);
+        }
+      } finally {
+        if (original) await page.setViewportSize(original);
+        await page.evaluate(() => { document.activeElement?.blur(); history.replaceState(history.state, '', location.pathname + location.search); scrollTo(0, 0); });
+      }
+    });
+
     await check('Native mobile menu reaches simulator with keyboard and closes after navigation', async () => {
       await page.setViewportSize({ width: 390, height: 844 });
       const menu = page.locator('header details.landing-mobile-menu');
@@ -3081,6 +3122,9 @@ async function main() {
           assert.equal((await staticPage.locator('#hero-title').innerText()).replace(/\s+/g, ' ').trim(),
             'Anuncia tu negocio en pantallas dentro de taxis.');
           await assertAdvertiserLinks(staticPage);
+          const staticAdjust = staticPage.locator('#experiencia a[href="#campaign-city"]');
+          assert.equal(await staticAdjust.count(), 1);
+          assert.equal(await staticAdjust.isVisible(), width <= 760);
           await assertAdvertiserBrand(staticPage);
           await assertAdvertiserHeaderFlow(staticPage, `Advertiser no-JS ${width}px`);
           await assertAdvertiserProductFirst(staticPage, `Advertiser no-JS ${width}px`);

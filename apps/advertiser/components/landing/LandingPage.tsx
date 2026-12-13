@@ -750,6 +750,9 @@ export default function LandingPage() {
                   <ArrowRight size={18} aria-hidden="true" />
                 </a>
                 <p id="campaign-next-hint">{nextHint}</p>
+                <a className="landing-budget-adjust" href="#campaign-city">
+                  Ajustar mi presupuesto
+                </a>
               </div>
               {projection.warnings.length > 0 && (
                 <details className="landing-warning-details">

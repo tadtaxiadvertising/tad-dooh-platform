@@ -104,15 +104,32 @@ async function guardContext(context, base, effects) {
   });
 }
 
-function recordErrors(page, errors, failedRequests) {
+function recordErrors(page, errors, failedRequests, contextLabel) {
+  // Record only local image paths and numeric variant widths, never raw URLs
+  // or arbitrary query values. Preserve every failure in the final assertion.
+  const requests = new WeakMap();
+  const describe = request => {
+    const url = new URL(request.url());
+    const detail = { path: url.pathname, resourceType: request.resourceType(),
+      context: contextLabel, viewport: page.viewportSize() };
+    if (url.pathname === '/_next/image') {
+      const asset = url.searchParams.get('url') || '';
+      const width = url.searchParams.get('w') || '';
+      if (/^\/_next\/static\/media\/[\w.-]+$/.test(asset)) detail.asset = asset;
+      if (/^\d{1,5}$/.test(width)) detail.variantWidth = Number(width);
+    }
+    return detail;
+  };
+  page.on('request', request => requests.set(request, describe(request)));
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   page.on('requestfailed', request => failedRequests.push({
-    path: new URL(request.url()).pathname, error: request.failure()?.errorText,
+    ...(requests.get(request) || describe(request)),
+    failedViewport: page.viewportSize(), error: request.failure()?.errorText,
   }));
   page.on('response', response => {
     if (response.status() >= 400) failedRequests.push({
-      path: new URL(response.url()).pathname, status: response.status(),
+      ...(requests.get(response.request()) || describe(response.request())), status: response.status(),
     });
   });
 }
@@ -173,6 +190,38 @@ async function assertDriverNarrowHeroViewport(page, label) {
   assert.equal(geometry.targets.length, 2, 'Both hero actions must remain available: ' + detail);
   assert.ok(geometry.targets.every(height => height >= 44), 'Hero actions remain touch accessible: ' + detail);
   process.stdout.write('DRIVER_NARROW_HERO ' + detail + '\n');
+}
+
+async function assertPassengerScene(page, base, label) {
+  const scene = page.locator('[data-driver-passenger-scene]');
+  const image = scene.locator('img');
+  await image.scrollIntoViewIfNeeded();
+  await image.evaluate(async element => { await element.decode(); });
+  const data = await image.evaluate(element => {
+    const rect = element.getBoundingClientRect();
+    return { src: element.currentSrc, naturalWidth: element.naturalWidth,
+      naturalHeight: element.naturalHeight, width: rect.width, height: rect.height,
+      left: rect.left, right: rect.right, viewport: innerWidth, loading: element.getAttribute('loading') };
+  });
+  assert.ok(data.naturalWidth > 0 && data.naturalHeight > 0, label + ': cabin decodes');
+  assert.ok(data.width > 0 && data.height > 0 && data.left >= -1 && data.right <= data.viewport + 1,
+    label + ': cabin stays within the viewport');
+  assert.ok(Math.abs(data.width / data.height - data.naturalWidth / data.naturalHeight) < 0.03,
+    label + ': cabin is not cropped');
+  assert.equal(data.loading, 'lazy');
+  const request = new URL(data.src, base);
+  assert.equal(request.origin, base.origin);
+  // This small pre-optimized WebP has one immutable source at every viewport.
+  assert.ok(request.pathname.startsWith('/_next/static/media/tad-driver-passenger-cabin-v1.') && request.pathname.endsWith('.webp'));
+  assert.equal(request.search, '');
+  assert.equal(await image.getAttribute('srcset'), null);
+  assert.equal(await image.getAttribute('sizes'), null);
+  const caption = scene.locator('figcaption');
+  assert.match(await caption.innerText(), /Imagen ilustrativa/);
+  await assertOpaque(caption, label + ': passenger caption');
+  if (await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches)) {
+    assert.equal(await caption.evaluate(el => getComputedStyle(el).animationName), 'none');
+  }
 }
 
 async function assertHeroImage(page, base, label) {
@@ -328,7 +377,7 @@ async function main() {
     await installAmountFeedbackProbe(context, amountSelector);
     const page = await context.newPage();
     page.setDefaultTimeout(15_000);
-    recordErrors(page, errors, failedRequests);
+    recordErrors(page, errors, failedRequests, 'main-responsive');
 
     await check('Guest driver root responds 200 without login redirect', async () => {
       const response = await page.goto(base.href, { waitUntil: 'networkidle', timeout: 60_000 });
@@ -1099,6 +1148,7 @@ async function main() {
           assert.ok(order.choicesTop >= order.taxiBottom - 2,
             `Driver ${width}px: earning chapters must follow the taxi image.`);
         }
+        if ([320, 390, 768, 1440].includes(width)) await assertPassengerScene(page, base, `Driver ${width}px`);
         await page.evaluate(() => scrollTo(0, 0));
         if (screenshots) {
           if ([320, 390].includes(width)) await page.screenshot({ path: path.join(screenshots, `driver-landing-${width}-first-viewport.png`) });
@@ -1163,7 +1213,7 @@ async function main() {
       await guardContext(normal, base, { remote, api, workers });
       await installAmountFeedbackProbe(normal, amountSelector);
       const normalPage = await normal.newPage();
-      recordErrors(normalPage, errors, failedRequests);
+      recordErrors(normalPage, errors, failedRequests, 'normal-motion');
       try {
         const response = await normalPage.goto(base.href, { waitUntil: 'networkidle', timeout: 60_000 });
         assert.equal(response.status(), 200);
@@ -1220,7 +1270,7 @@ async function main() {
       await guardContext(touch, base, { remote, api, workers });
       const mobile = await touch.newPage();
       mobile.setDefaultTimeout(15_000);
-      recordErrors(mobile, errors, failedRequests);
+      recordErrors(mobile, errors, failedRequests, 'touch');
       try {
         const response = await mobile.goto(base.href, { waitUntil: 'networkidle', timeout: 60_000 });
         assert.equal(response.status(), 200);
@@ -1347,7 +1397,7 @@ async function main() {
         viewport: { width: 390, height: 844 } });
       await guardContext(noJs, base, { remote, api, workers });
       const staticPage = await noJs.newPage();
-      recordErrors(staticPage, errors, failedRequests);
+      recordErrors(staticPage, errors, failedRequests, 'no-js');
       try {
         const response = await staticPage.goto(base.href, { waitUntil: 'load', timeout: 60_000 });
         assert.equal(response.status(), 200);
@@ -1365,6 +1415,7 @@ async function main() {
           await assertDriverMobileHeader(staticPage, `Driver no-JS ${width}px`);
           await assertHeroImage(staticPage, base, `Driver no-JS ${width}px`);
           await assertDriverNarrowHeroViewport(staticPage, `Driver no-JS ${width}px`);
+          if ([320, 1440].includes(width)) await assertPassengerScene(staticPage, base, `Driver no-JS ${width}px`);
           await staticPage.evaluate(() => scrollTo(0, 0));
           assert.equal(await staticPage.locator('header a[href="/driver/login"]').count(), 1);
           assert.equal(await staticPage.locator('a[href="/register"]').count(), signupExpected ? 3 : 0);

@@ -3,6 +3,7 @@ import Head from "next/head";
 import Image from "next/image";
 import { trackAnalyticsEvent } from "@tad/services/cookie-consent";
 import driverTaxi from "../../public/tad-driver-taxi-headrest.png";
+import passengerCabin from "../../public/tad-driver-passenger-cabin-v1.webp";
 import {
   ArrowDown,
   ArrowRight,
@@ -451,6 +452,29 @@ export default function DriverLandingPage() {
                 encaja con la forma en que trabajas.
               </p>
             </div>
+            <figure
+              className={styles.passengerScene}
+              data-driver-passenger-scene
+            >
+              <Image
+                src={passengerCabin}
+                alt="Vista desde el asiento trasero hacia la pantalla del reposacabezas del copiloto"
+                unoptimized
+                loading="lazy"
+              />
+              <figcaption className={styles.passengerCaption}>
+                <span>DESDE EL ASIENTO TRASERO</span>
+                <strong>Así viaja la publicidad.</strong>
+                <p>
+                  El pasajero ve los mensajes en una pantalla orientada hacia
+                  los asientos traseros, durante los viajes.
+                </p>
+                <small>
+                  Imagen ilustrativa. La instalación y las campañas dependen de
+                  la disponibilidad y las condiciones del programa.
+                </small>
+              </figcaption>
+            </figure>
             <div className={styles.benefitGrid}>
               {benefits.map(({ icon: Icon, chapter, title, text }) => (
                 <article

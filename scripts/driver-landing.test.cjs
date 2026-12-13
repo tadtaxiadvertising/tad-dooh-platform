@@ -366,6 +366,9 @@ function landingHarness(env = {}) {
     './DriverEarningsLab': { __esModule: true, default: EarningsLab },
     '@tad/services/cookie-consent': { trackAnalyticsEvent: (name, data) => events.push({ name, data }) },
     '../../public/tad-driver-taxi-headrest.png': { __esModule: true, default: taxiImage },
+    '../../public/tad-driver-passenger-cabin-v1.webp': {
+      __esModule: true, default: { src: '/_next/static/media/tad-driver-passenger-cabin-v1.fixture.webp', width: 1200, height: 800 },
+    },
   };
   const Landing = loadTs('apps/driver/components/landing/DriverLandingPage.tsx', { imports, env }).default;
   return { tree: nodes(Landing()), Image, EarningsLab, taxiImage, events };
@@ -550,6 +553,29 @@ test('driver participation events reflect actual gated destinations in both buil
       name: 'cta_clicked', data: { role: 'driver', destination, placement },
     })));
   }
+});
+
+test('driver passenger scene reuses the local cabin image without hero priority', () => {
+  const { tree, Image } = landingHarness();
+  const benefits = tree.find(node => node.type === 'section' && node.props['aria-labelledby'] === 'benefits-title');
+  const scene = nodes(benefits).find(node => node.type === 'figure' && 'data-driver-passenger-scene' in node.props);
+  assert.ok(scene);
+  const image = nodes(scene).find(node => node.type === Image);
+  assert.match(image.props.src.src, /tad-driver-passenger-cabin-v1/);
+  assert.equal(image.props.loading, 'lazy');
+  assert.equal(image.props.unoptimized, true, 'Serve the already optimized WebP as a stable local source.');
+  assert.equal(image.props.sizes, undefined);
+  assert.notEqual(image.props.priority, true);
+  assert.match(image.props.alt, /asiento trasero.*reposacabezas del copiloto/);
+  assert.match(JSON.stringify(scene), /Imagen ilustrativa/);
+  const root = path.resolve(__dirname, '..');
+  const asset = fs.readFileSync(path.join(root, 'apps/driver/public/tad-driver-passenger-cabin-v1.webp'));
+  assert.deepEqual(asset, fs.readFileSync(path.join(root, 'apps/advertiser/public/tad-cabin-desktop-v3.webp')));
+  assert.ok(asset.length < 100_000);
+  const css = fs.readFileSync(path.join(root, 'apps/driver/components/landing/driver-landing.module.css'), 'utf8');
+  const animation = css.match(/@keyframes tadPassengerCaptionIn \{[\s\S]*?\n\}/);
+  assert.ok(animation);
+  assert.doesNotMatch(animation[0], /opacity|visibility|display/);
 });
 
 test('driver benefit chapters lead to the existing calculator without extra registration links', () => {

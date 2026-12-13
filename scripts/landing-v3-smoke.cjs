@@ -3161,6 +3161,80 @@ async function main() {
       } finally { await normal.close(); }
     });
 
+    await check('Focused animated CTA remains measurable during responsive and reduced-motion transitions', async () => {
+      const samples = [];
+      for (const trigger of ['reduced-motion', 'compact-viewport']) {
+        const transition = await browser.newContext({ viewport: { width: 1440, height: 1000 },
+          reducedMotion: 'no-preference', serviceWorkers: 'block' });
+        const transitionEvidence = evidenceCollector();
+        try {
+          await guardContext(transition, base, transitionEvidence);
+          const transitionPage = await transition.newPage();
+          recordErrors(transitionPage, transitionEvidence);
+          const response = await transitionPage.goto(base.href, { waitUntil: 'networkidle', timeout: 60_000 });
+          assert.equal(response.status(), 200);
+          await rejectCookies(transitionPage);
+          const story = transitionPage.locator('#motion-story');
+          await story.locator('[data-tad-stage]').first().waitFor({ state: 'visible' });
+          const cta = story.getByRole('link', { name: 'Ver la interacción QR', exact: true });
+          const snapshot = () => story.evaluate(section => {
+            const links = [...section.querySelectorAll('a[href="#interaccion-qr"]')];
+            const visible = links.filter(link => link.getClientRects().length > 0);
+            const link = visible.length === 1 ? visible[0] : null;
+            const rect = link?.getBoundingClientRect();
+            return {
+              scrollTop: scrollY, viewport: { width: innerWidth, height: innerHeight },
+              storyHeight: section.getBoundingClientRect().height,
+              ready: section.getAttribute('data-motion-ready') === 'true',
+              stageCount: section.querySelectorAll('[data-tad-stage]').length,
+              visibleCtaCount: visible.length,
+              ctaFocused: link !== null && document.activeElement === link,
+              ctaTop: rect?.top ?? null, ctaBottom: rect?.bottom ?? null,
+              ctaInViewport: !!rect && rect.top >= 0 && rect.bottom <= innerHeight,
+            };
+          });
+          await transitionPage.evaluate(async () => {
+            document.documentElement.style.scrollBehavior = 'auto';
+            const section = document.querySelector('#motion-story');
+            scrollTo(0, scrollY + section.getBoundingClientRect().top
+              + (section.getBoundingClientRect().height - innerHeight) * 0.52);
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          });
+          await cta.scrollIntoViewIfNeeded();
+          await cta.focus();
+          const before = await snapshot();
+          assert.equal(before.ready, true);
+          assert.equal(before.stageCount, 3);
+          assert.equal(before.visibleCtaCount, 1);
+          assert.equal(before.ctaFocused, true);
+          assert.equal(before.ctaInViewport, true);
+          if (trigger === 'reduced-motion') {
+            await transitionPage.emulateMedia({ reducedMotion: 'reduce' });
+          } else {
+            await transitionPage.setViewportSize({ width: 390, height: 844 });
+          }
+          await story.locator('[data-tad-stage]').first().waitFor({ state: 'detached' });
+          await transitionPage.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          const after = await snapshot();
+          assert.equal(after.ready, false);
+          assert.equal(after.stageCount, 0);
+          assert.equal(after.visibleCtaCount, 1);
+          assert.equal(await story.locator('article:visible').count(), 3);
+          samples.push({ trigger, before, after, focusPreserved: after.ctaFocused,
+            scrollDeltaPx: after.scrollTop - before.scrollTop });
+          // Check the destination independently; explicit refocus here must not
+          // be mistaken for preservation during the preceding transition.
+          await assertCinematicNext(transitionPage, 'Static narrative after ' + trigger);
+          await assertNoSideEffects(transition, transitionEvidence);
+        } finally { await transition.close(); }
+      }
+      const report = { status: 'LOCAL FOCUSED CINEMATIC EXIT DIAGNOSTIC', samples,
+        limitation: 'Focus and geometry after mode changes are observations, not regression pass claims. CTA destination and three static chapters are verified separately. One fresh sample per trigger.' };
+      process.stdout.write('CINEMATIC_EXIT_PROFILE ' + JSON.stringify(report) + '\n');
+      if (screenshots) fs.writeFileSync(path.join(screenshots, 'advertiser-cinematic-exit-profile.json'),
+        JSON.stringify(report, null, 2) + '\n');
+    });
+
     await check('Without JavaScript, advertiser heading and all controls remain opaque at all eight widths', async () => {
       const noJs = await browser.newContext({ javaScriptEnabled: false, serviceWorkers: 'block',
         viewport: { width: 390, height: 844 } });

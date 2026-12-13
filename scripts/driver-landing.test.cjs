@@ -21,11 +21,11 @@ function loadTs(relativePath, options = {}) {
   };
   const execute = new Function('exports', 'require', 'module', 'process', 'window',
     'document', 'navigator', 'URL', 'atob', 'console', 'fetch', 'localStorage',
-    'setInterval', 'clearInterval', source);
+    'setInterval', 'clearInterval', 'indexedDB', source);
   execute(mod.exports, requireStub, mod, { env: options.env || {} },
     options.window, undefined, options.navigator || {}, URL, atob, options.console || console,
     options.fetch || (() => { throw new Error('Real fetch is forbidden in this fixture.'); }),
-    options.localStorage, options.setInterval || setInterval, options.clearInterval || clearInterval);
+    options.localStorage, options.setInterval || setInterval, options.clearInterval || clearInterval, options.indexedDB);
   return mod.exports;
 }
 
@@ -1001,4 +1001,122 @@ test('telemetry preserves committed ACK count when the next queue read fails', a
   assert.equal(h.state[0], 'offline');
   assert.deepEqual(await h.hook.syncPending(), { processed: 0, remaining: 0, success: true });
   assert.equal(h.requests.length, 1);
+});
+
+function idbOpenHarness(load) {
+  const requests = [];
+  const indexedDB = {
+    open(...args) {
+      const request = { args, result: null, error: null, transaction: null };
+      requests.push(request);
+      return request;
+    },
+  };
+  const api = load(indexedDB);
+  function database(version, existing = false) {
+    let hasStore = existing;
+    const db = {
+      version, closed: 0, created: 0,
+      objectStoreNames: { contains: name => name === 'telemetry' && hasStore },
+      createObjectStore(name, options) {
+        if (name !== 'telemetry' || options.keyPath !== 'ts' || hasStore) throw new Error('unexpected schema write');
+        hasStore = true;
+        db.created++;
+      },
+      close() { db.closed++; },
+    };
+    return db;
+  }
+  return { requests, api, database };
+}
+
+async function checkIdbOpenCommit(load, assert) {
+  const h = idbOpenHarness(load);
+  let resolved = false;
+  const first = h.api.openDB();
+  const concurrent = h.api.openDB();
+  const outcome = first.then(() => { resolved = true; }, () => {});
+  const other = concurrent.then(() => {}, () => {});
+  assert.equal(h.requests.length, 1);
+  const request = h.requests[0];
+  const db = h.database(1);
+  request.result = db;
+  request.onupgradeneeded({ target: request });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(resolved, false);
+  assert.equal(db.created, 1);
+  request.error = new Error('fixture abort');
+  request.onerror({ target: request });
+  await assert.rejects(first, /fixture abort/);
+  await assert.rejects(concurrent, /fixture abort/);
+  await outcome;
+  await other;
+  assert.equal(resolved, false);
+
+  const retry = h.api.openDB();
+  assert.equal(h.requests.length, 2);
+  const existing = h.database(3, true);
+  h.requests[1].result = existing;
+  h.requests[1].onsuccess({ target: h.requests[1] });
+  assert.equal(await retry, existing);
+  assert.equal(h.requests[1].args.length, 1);
+  assert.equal(await h.api.openDB(), existing);
+  assert.equal(existing.created, 0);
+  existing.onversionchange();
+  assert.equal(existing.closed, 1);
+  const next = h.api.openDB();
+  const replacement = h.database(4, true);
+  h.requests[2].result = replacement;
+  h.requests[2].onsuccess({ target: h.requests[2] });
+  assert.equal(await next, replacement);
+  existing.onclose();
+  assert.equal(await h.api.openDB(), replacement);
+  h.api.closeDB();
+  assert.equal(replacement.closed, 1);
+}
+
+async function checkIdbExpand(load, assert) {
+  const h = idbOpenHarness(load);
+  const initial = h.api.openDB();
+  const missing = h.database(2);
+  h.requests[0].result = missing;
+  h.requests[0].onsuccess({ target: h.requests[0] });
+  await Promise.resolve();
+  assert.equal(missing.closed, 1);
+  assert.equal(h.requests[1].args[1], 3);
+  const upgrade = h.requests[1];
+  const db = h.database(3);
+  upgrade.result = db;
+  upgrade.onupgradeneeded({ target: upgrade });
+  assert.equal(db.created, 1);
+  upgrade.onsuccess({ target: upgrade });
+  assert.equal(await initial, db);
+  h.api.closeDB();
+
+  const blocked = h.api.openDB();
+  const request = h.requests[2];
+  request.onblocked();
+  await assert.rejects(blocked, /GPS_STORAGE_UPGRADE_BLOCKED/);
+  let aborted = false;
+  request.transaction = { abort() { aborted = true; } };
+  request.result = h.database(4);
+  request.onupgradeneeded({ target: request });
+  assert.equal(aborted, true);
+  assert.equal(request.result.created, 0);
+  request.onsuccess({ target: request });
+  assert.equal(request.result.closed, 1);
+  const retry = h.api.openDB();
+  h.requests[3].result = h.database(3, true);
+  h.requests[3].onsuccess({ target: h.requests[3] });
+  assert.equal(await retry, h.requests[3].result);
+  h.api.closeDB();
+}
+
+test('telemetry database is published only after committed schema open', async () => {
+  await checkIdbOpenCommit(indexedDB => loadTs('apps/driver/utils/indexedDb.ts', { indexedDB }), assert);
+});
+
+test('telemetry database supports additive schema recovery and blocked upgrades', async () => {
+  await checkIdbExpand(indexedDB => loadTs('apps/driver/utils/indexedDb.ts', { indexedDB }), assert);
 });

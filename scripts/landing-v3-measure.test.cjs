@@ -405,8 +405,10 @@ test('V8 JavaScript coverage honors nested zero-count blocks and nested executed
 
 test('cold desktop activation diagnostic stays isolated from mobile medians and coverage', () => {
   const source = fs.readFileSync(path.join(__dirname, 'landing-v3-measure.cjs'), 'utf8');
-  const diagnostic = source.slice(source.indexOf('async function desktopActivationSamples('),
-    source.indexOf('async function browserSamples('));
+  const start = source.indexOf('async function desktopActivationSamples(');
+  const end = source.indexOf('\nfunction isDeferredLandingChunk(', start);
+  assert.ok(start >= 0 && end > start, 'Cold desktop diagnostic boundaries must exist.');
+  const diagnostic = source.slice(start, end);
   assert.match(diagnostic, /\['no-preference', 'reduce'\]/);
   assert.match(diagnostic, /width: 1440, height: 1000/);
   assert.match(diagnostic, /assert.equal\(sample.scrollTop, 0/);

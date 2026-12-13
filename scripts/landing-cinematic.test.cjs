@@ -220,6 +220,18 @@ test("mobile narrative has three original decorative vector scenes without exter
   assert.match(css, /staticPicture\[data-static-art\] svg/);
 });
 
+test("advertiser static narrative has a numbered editorial route without hiding content", () => {
+  const story = read("apps/advertiser/components/landing/TaxiScrollStory.tsx");
+  const css = read("apps/advertiser/components/landing/taxi-scroll-story.module.css");
+  assert.match(story, /<span className=\{styles\.staticChapterLabel\}>\s*<strong>\{chapter\.number\}<\/strong>\s*<span>\{chapter\.eyebrow\}<\/span>/);
+  const connector = css.match(/\.staticCard:not\(:last-of-type\)::after \{[\s\S]*?\n\}/);
+  assert.ok(connector);
+  assert.match(connector[0], /content: ""/);
+  assert.match(connector[0], /pointer-events: none/);
+  assert.doesNotMatch(connector[0], /animation|visibility|opacity/);
+  assert.match(css, /\.staticChapterLabel > strong \{[\s\S]*?color: #171717;\s*background: #ffd400;/);
+});
+
 test("Motion Play branding uses identical vector geometry on every web surface", () => {
   const component = read("packages/ui/components/TADLogo.tsx");
   const geometry = [...component.matchAll(/\bd="([^"]+)"/g)].map(match => match[1]);

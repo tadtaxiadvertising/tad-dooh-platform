@@ -273,3 +273,35 @@
 @media (max-width: 480px) {
   .section .staticSequence .staticCard { padding-inline: 16px; }
 }
+
+/* A continuous editorial route for mobile, short screens and static fallbacks.
+   The numbered labels identify chapters, not completed campaign milestones. */
+.staticCard { position: relative; }
+.staticCard:not(:last-of-type)::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -19px;
+  width: 2px;
+  height: 18px;
+  background: #ffd400;
+  pointer-events: none;
+}
+.staticCard > .staticChapterLabel {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.staticChapterLabel > strong {
+  flex: 0 0 auto;
+  padding: 5px 9px;
+  border-radius: 6px;
+  color: #171717;
+  background: #ffd400;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .06em;
+}
+.staticChapterLabel > span { flex: 1 1 130px; min-width: 0; }

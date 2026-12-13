@@ -519,6 +519,37 @@ async function recordCommercialResultReflow(page, label, reports, expectedReferr
   }
 }
 
+async function assertStaticEditorialRoute(page, label) {
+  const chapters = page.locator('#motion-story article');
+  assert.equal(await chapters.count(), 3);
+  assert.deepEqual(await chapters.locator(':scope > span > strong').allTextContents(),
+    ['01 / 03', '02 / 03', '03 / 03']);
+  const geometry = await chapters.evaluateAll(cards => cards.map(card => {
+    const rect = card.getBoundingClientRect();
+    const number = card.querySelector(':scope > span > strong');
+    const numberRect = number.getBoundingClientRect();
+    const ink = getComputedStyle(number);
+    const connector = getComputedStyle(card, '::after');
+    return { top: rect.top, bottom: rect.bottom, fits: numberRect.left >= rect.left &&
+      numberRect.right <= rect.right && numberRect.width > 0,
+      color: ink.color, background: ink.backgroundColor, content: connector.content,
+      pointerEvents: connector.pointerEvents, height: parseFloat(connector.height) };
+  }));
+  for (const card of geometry) {
+    assert.ok(card.fits, label + ': number badge stays inside chapter');
+    assert.equal(card.color, 'rgb(23, 23, 23)');
+    assert.equal(card.background, 'rgb(255, 212, 0)');
+  }
+  for (let index = 0; index < 2; index++) {
+    const gap = geometry[index + 1].top - geometry[index].bottom;
+    assert.ok(gap > 0 && Math.abs(gap - geometry[index].height) <= 2,
+      label + ': connector bridges the chapter gap');
+    assert.equal(geometry[index].content, '""');
+    assert.equal(geometry[index].pointerEvents, 'none');
+  }
+  assert.equal(geometry[2].content, 'none', label + ': no dangling route after last chapter');
+}
+
 async function collectScrollGeometry(page, mode) {
   await assertSimulatorCreative(page, mode);
   const geometry = await page.evaluate(readScrollGeometry);
@@ -824,6 +855,7 @@ async function main() {
       assert.equal(await story.locator('article').count(), 3, 'All three chapters must remain in the DOM.');
       assert.equal(await story.locator('article').first().isVisible(), true,
         'Reduced-motion visitors must receive a readable static sequence.');
+      await assertStaticEditorialRoute(page, 'Advertiser reduced motion');
       const reportGuide = story.locator('article').last().locator('[data-report-metrics]');
       assert.equal(await reportGuide.isVisible(), true);
       assert.deepEqual(await reportGuide.locator('dt').allTextContents(),
@@ -920,6 +952,7 @@ async function main() {
           await page.setViewportSize({ width, height: 844 });
           await assertExteriorPhoto(page.locator('#motion-story [data-static-art="0"]'),
             'Static exterior ' + width, width <= 900);
+          await assertStaticEditorialRoute(page, 'Advertiser static ' + width);
           await assertNoHorizontalOverflow(page, 'Static exterior ' + width);
         }
       } finally {
@@ -2952,6 +2985,7 @@ async function main() {
             'No-JS browser must retain all narrative chapters.');
           assert.equal(await chapters.first().isVisible(), true,
             'No-JS narrative may not disappear on any supported viewport.');
+          await assertStaticEditorialRoute(staticPage, 'Advertiser no-JS ' + width);
           await assertNoHorizontalOverflow(staticPage, `Advertiser no-JS ${width}px`);
           if (screenshots) {
             await qrPlate.scrollIntoViewIfNeeded();

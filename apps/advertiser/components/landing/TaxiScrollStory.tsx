@@ -494,8 +494,9 @@ function TaxiScrollStoryContent({ city, brandName, onQrClick }: Props) {
         </h2>
         {scenes.map((chapter, index) => (
           <article className={styles.staticCard} key={chapter.number}>
-            <span>
-              {chapter.number} · {chapter.eyebrow}
+            <span className={styles.staticChapterLabel}>
+              <strong>{chapter.number}</strong>
+              <span>{chapter.eyebrow}</span>
             </span>
             <div className={styles.staticPicture} data-static-art={index}>
               <div className={staticArtClasses[index]}>

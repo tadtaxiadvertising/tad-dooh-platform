@@ -39,9 +39,9 @@ function heroFixture(origin, profile, renderedWidth) {
   const attr = value => String(value).replaceAll('&', '&amp;').replaceAll('"', '&quot;')
     .replaceAll('<', '&lt;').replaceAll('>', '&gt;');
   return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,">' +
-    `<link rel="preload" as="image" imagesrcset="+"attr(profile.srcSet)"+String.raw" imagesizes="+"attr(profile.sizes)"+String.raw">` +
-    `</head><body><img alt="" width="1536" height="1024" style="width:+"renderedWidth"+String.rawpx;height:auto" ` +
-    `sizes="+"attr(profile.sizes)"+String.raw" srcset="+"attr(profile.srcSet)"+String.raw" src="+"attr(profile.src)"+String.raw"></body></html>`;
+    `<link rel="preload" as="image" imagesrcset="${attr(profile.srcSet)}" imagesizes="${attr(profile.sizes)}">` +
+    `</head><body><img alt="" width="1536" height="1024" style="width:${renderedWidth}px;height:auto" ` +
+    `sizes="${attr(profile.sizes)}" srcset="${attr(profile.srcSet)}" src="${attr(profile.src)}"></body></html>`;
 }
 
 function compareHeroPair(live, legacy, current) {

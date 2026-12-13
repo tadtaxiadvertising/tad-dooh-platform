@@ -352,6 +352,18 @@ export default function CreativePreview({
                   src={media.url}
                   alt="Vista previa de la creatividad seleccionada"
                   style={{ objectFit: fit }}
+                  onLoad={(event) => {
+                    const { naturalWidth, naturalHeight } = event.currentTarget;
+                    if (
+                      naturalWidth > 0 &&
+                      naturalHeight > Math.floor(MAX_IMAGE_PIXELS / naturalWidth)
+                    ) {
+                      failPreview(
+                        media,
+                        "La imagen supera el límite de 16 megapíxeles.",
+                      );
+                    }
+                  }}
                   onError={() =>
                     failPreview(
                       media,

@@ -68,7 +68,7 @@ export interface BackgroundTelemetryState {
 export interface UseBackgroundTelemetryReturn extends BackgroundTelemetryState {
   syncPending: () => Promise<{
     processed: number;
-    remaining: number;
+    remaining: number | null;
     success: boolean;
   }>;
   startTracking: () => void;
@@ -86,21 +86,20 @@ const scheduleIdleTask =
 async function readCoordsByStatus(
   status: "batch" | "offline",
 ): Promise<TelemetryCoord[]> {
-  try {
-    const db = await openDB();
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
     const tx = db.transaction("telemetry", "readonly");
     const store = tx.objectStore("telemetry");
-    return new Promise((resolve) => {
-      const request = store.getAll();
-      request.onsuccess = () => {
-        const all: StoredTelemetryCoord[] = request.result || [];
-        resolve(all.filter((x) => x.status === status));
-      };
-      request.onerror = () => resolve([]);
-    });
-  } catch {
-    return [];
-  }
+    const request = store.getAll();
+    const fail = () => reject(new Error("GPS_QUEUE_READ_FAILED"));
+    request.onerror = fail;
+    tx.onerror = fail;
+    tx.onabort = fail;
+    tx.oncomplete = () => {
+      const all: StoredTelemetryCoord[] = request.result;
+      resolve(all.filter((x) => x.status === status));
+    };
+  });
 }
 
 async function writeBatchCoords(batch: TelemetryCoord[]): Promise<void> {
@@ -222,10 +221,14 @@ export function useBackgroundTelemetry(): UseBackgroundTelemetryReturn {
   // ─── Hidratar contadores iniciales ────────────────────────────────────────
   useEffect(() => {
     (async () => {
-      const batch = await readCoordsByStatus("batch");
-      const offline = await readCoordsByStatus("offline");
-      setBatchCount(batch.length);
-      setOfflineCount(offline.length);
+      try {
+        const batch = await readCoordsByStatus("batch");
+        const offline = await readCoordsByStatus("offline");
+        setBatchCount(batch.length);
+        setOfflineCount(offline.length);
+      } catch {
+        setConnectionStatus("offline");
+      }
     })();
   }, []);
 
@@ -270,9 +273,13 @@ export function useBackgroundTelemetry(): UseBackgroundTelemetryReturn {
       apiBase: string,
       driverId: string,
       deviceId: string,
-    ): Promise<{ processed: number; remaining: number; success: boolean }> => {
+    ): Promise<{
+      processed: number;
+      remaining: number | null;
+      success: boolean;
+    }> => {
       if (syncInProgressRef.current) {
-        return { processed: 0, remaining: 0, success: false };
+        return { processed: 0, remaining: null, success: false };
       }
       syncInProgressRef.current = true;
 
@@ -323,7 +330,7 @@ export function useBackgroundTelemetry(): UseBackgroundTelemetryReturn {
           }
         }
 
-        if (processed > 0) {
+        if (processed > 0 && remainingQueue.length === 0) {
           void emitNotification("SYNC_COMPLETED", {
             processed,
             remaining: remainingQueue.length,
@@ -335,6 +342,9 @@ export function useBackgroundTelemetry(): UseBackgroundTelemetryReturn {
           remaining: remainingQueue.length,
           success: remainingQueue.length === 0,
         };
+      } catch {
+        // The unreadable queue is not empty. Preserve committed ACK count.
+        return { processed, remaining: null, success: false };
       } finally {
         syncInProgressRef.current = false;
       }
@@ -369,7 +379,10 @@ export function useBackgroundTelemetry(): UseBackgroundTelemetryReturn {
           setBatchCount(memoryBufferRef.current.length);
         };
 
-        if (combined.length === 0) return;
+        if (combined.length === 0) {
+          if (isOnlineRef.current) setConnectionStatus("online");
+          return;
+        }
         if (!forceFlush && combined.length < BATCH_SIZE) return;
 
         // Keep IndexedDB and memory intact while HTTP is in flight.
@@ -383,6 +396,7 @@ export function useBackgroundTelemetry(): UseBackgroundTelemetryReturn {
         }
 
         setConnectionStatus("syncing");
+        let batchAcknowledged = false;
 
         try {
           const apiBase = resolveApiBase();
@@ -431,6 +445,7 @@ export function useBackgroundTelemetry(): UseBackgroundTelemetryReturn {
           }
           // Commit local deletion only after server confirms full processing.
           await removeCoordsByKeys(processedKeys, "batch");
+          batchAcknowledged = true;
           dropAcknowledgedMemory();
 
           const offlineQueue = await readCoordsByStatus("offline");
@@ -448,13 +463,15 @@ export function useBackgroundTelemetry(): UseBackgroundTelemetryReturn {
 
           setConnectionStatus("online");
         } catch {
-          await appendOfflineCoords(combined);
-          dropAcknowledgedMemory();
-          setOfflineCount((await readCoordsByStatus("offline")).length);
           setConnectionStatus("offline");
-          void emitNotification("SYNC_FAILED", {
-            pointsBuffered: combined.length,
-          });
+          if (!batchAcknowledged) {
+            await appendOfflineCoords(combined);
+            dropAcknowledgedMemory();
+            setOfflineCount((await readCoordsByStatus("offline")).length);
+            void emitNotification("SYNC_FAILED", {
+              pointsBuffered: combined.length,
+            });
+          }
         }
       } catch {
         // A failed disk write leaves the original batch and RAM snapshot intact.
@@ -648,18 +665,17 @@ export function useBackgroundTelemetry(): UseBackgroundTelemetryReturn {
     const handleOnline = () => {
       isOnlineRef.current = true;
 
-      void emitNotification("SYNC_COMPLETED", { reason: "reconnect" });
-
-      // Delay para stabilizar la conexión antes de sync
+      // Reconnection alone is not an ACK.
       scheduleIdleTask(() => {
-        readCoordsByStatus("offline").then((offlineQueue) => {
-          if (offlineQueue.length > 0) {
-            void syncPending();
-            return;
-          }
-          setConnectionStatus("online");
-          void flushBatch(true);
-        });
+        void readCoordsByStatus("offline")
+          .then((offlineQueue) => {
+            if (offlineQueue.length > 0) {
+              void syncPending();
+              return;
+            }
+            void flushBatch(true);
+          })
+          .catch(() => setConnectionStatus("offline"));
       });
     };
 
@@ -705,11 +721,15 @@ export function useBackgroundTelemetry(): UseBackgroundTelemetryReturn {
 
     if (!isOnlineRef.current) {
       setConnectionStatus("offline");
-      return {
-        processed: 0,
-        remaining: (await readCoordsByStatus("offline")).length,
-        success: false,
-      };
+      try {
+        return {
+          processed: 0,
+          remaining: (await readCoordsByStatus("offline")).length,
+          success: false,
+        };
+      } catch {
+        return { processed: 0, remaining: null, success: false };
+      }
     }
 
     setConnectionStatus("syncing");

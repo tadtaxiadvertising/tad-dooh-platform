@@ -173,3 +173,19 @@ test("advertiser simulator concise copy preserves all material commercial bounda
   assert.match(simulator, /id="campaign-next"[\s\S]*?href=\{finalDestination\}[\s\S]*?cta\(finalEvent, "simulator_result"\)/);
   assert.doesNotMatch(simulator, /La simulación no reserva pantallas\./);
 });
+
+
+test("advertiser closing and simulator disclose the actual signup state without changing destinations", () => {
+  const landing = read("apps/advertiser/components/landing/LandingPage.tsx");
+  const content = read("apps/advertiser/lib/landing/content.ts");
+  assert.match(landing, /const finalDestination = links.signupEnabled\s*\? signupDestination\s*:\s*advertiserDestination/);
+  assert.match(landing, /const nextHint = links.signupEnabled[\s\S]*?Registro público no disponible\. Acceso para anunciantes registrados\./);
+  assert.match(landing, /id="campaign-next"[\s\S]*?aria-describedby="campaign-next-hint"/);
+  assert.match(landing, /<p id="campaign-next-hint">\{nextHint\}<\/p>/);
+  const closing = landing.split('aria-labelledby="final-title"')[1].split("</section>")[0];
+  assert.match(closing, /links.signupEnabled\s*\? content.finalTitle\s*:\s*"¿Ya tienes cuenta de anunciante\?"/);
+  assert.match(closing, /links.signupEnabled\s*\? content.finalCopy\s*:\s*"El registro público no está disponible/);
+  assert.match(closing, /La simulación no reserva inventario\./);
+  assert.match(closing, /href=\{finalDestination\}[\s\S]*?aria-describedby="advertiser-final-hint"[\s\S]*?cta\(finalEvent, "final"\)/);
+  assert.match(content, /Revisa tu configuración antes de solicitar una campaña\./);
+});

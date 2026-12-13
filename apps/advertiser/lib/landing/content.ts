@@ -24,7 +24,7 @@ export const ROLE_CONTENT = {
     cta: "Ingresar como anunciante",
     finalTitle: "Tu próxima campaña puede comenzar aquí.",
     finalCopy:
-      "Accede al portal de anunciantes para revisar la creatividad, las condiciones y la disponibilidad. La simulación no reserva inventario.",
+      "Revisa tu configuración antes de solicitar una campaña. La aprobación de la creatividad y la disponibilidad se confirman durante el proceso. La simulación no reserva inventario.",
   },
   driver: {
     eyebrow: "TU RECORRIDO. OTRA POSIBILIDAD.",

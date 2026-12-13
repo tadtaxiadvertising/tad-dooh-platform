@@ -176,7 +176,7 @@ function DriverHeroVisual() {
           width={1536}
           height={1024}
           priority
-          sizes="(max-width: 580px) calc(100vw - 36px), (max-width: 800px) 600px, (max-width: 1100px) 45vw, 600px"
+          sizes="(max-width: 580px) calc(100vw - 36px), (max-width: 664px) calc(100vw - 64px), (max-width: 800px) 600px, (max-width: 1100px) calc(44.16vw - 29px), (max-width: 1280px) calc(44.16vw - 36px), 530px"
         />
       </div>
       <figcaption>

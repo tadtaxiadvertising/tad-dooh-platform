@@ -1,5 +1,7 @@
 import { getErrorMessage } from "@tad/services";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { useAuth } from "@tad/ui";
+import { getErrorResponse } from "../lib/error-response";
 import api from "@tad/services";
 
 export interface DriverHubData {
@@ -65,19 +67,84 @@ const normalizeHubData = (input: unknown): DriverHubData => {
 
 const HUB_CACHE_KEY = "TAD_DRIVER_HUB_CACHE";
 
-const readHubCache = (): DriverHubData | null => {
-  if (typeof window === "undefined") return null;
+// Local identity is only a cache partition hint, never API authorization.
+function driverIdOf(identity: unknown): string | null {
+  if (
+    typeof identity !== "object" ||
+    identity === null ||
+    !("role" in identity) ||
+    identity.role !== "DRIVER" ||
+    !("entityId" in identity) ||
+    typeof identity.entityId !== "string" ||
+    !identity.entityId.trim()
+  ) {
+    return null;
+  }
+  return identity.entityId;
+}
 
-  const cached = localStorage.getItem(HUB_CACHE_KEY);
-  if (!cached) return null;
+function readLocalDriverId(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    if (!localStorage.getItem("tad_driver_token")) return null;
+    const raw = localStorage.getItem("tad_driver_user");
+    return raw ? driverIdOf(JSON.parse(raw)) : null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveCacheOwner(
+  sessionIdentity: unknown,
+  hasSession: boolean,
+): string | null {
+  const local = readLocalDriverId();
+  if (!hasSession) return local;
+  const current = driverIdOf(sessionIdentity);
+  if (!current || (local && local !== current)) return null;
+  return current;
+}
+
+const readHubCache = (owner: string | null): DriverHubData | null => {
+  if (!owner || typeof window === "undefined") return null;
 
   try {
-    return normalizeHubData(JSON.parse(cached));
+    const cached = localStorage.getItem(HUB_CACHE_KEY);
+    if (!cached) return null;
+    const raw = JSON.parse(cached);
+    if (raw?.driverId !== owner) return null;
+    return normalizeHubData(raw);
   } catch {
-    localStorage.removeItem(HUB_CACHE_KEY);
     return null;
   }
 };
+
+function writeHubCache(data: DriverHubData, owner: string | null): void {
+  if (!owner || data.driverId !== owner || typeof window === "undefined") {
+    return;
+  }
+  try {
+    localStorage.setItem(HUB_CACHE_KEY, JSON.stringify(data));
+  } catch {
+    // Storage failure must not turn a successful API read into an error.
+  }
+}
+
+function canRecoverHubCache(error: unknown): boolean {
+  const response = getErrorResponse(error);
+  if (response) {
+    const status = response.status;
+    return typeof status === "number" && status >= 500 && status <= 599;
+  }
+  const code =
+    error && typeof error === "object" && "code" in error ? error.code : null;
+  return (
+    code === "ERR_NETWORK" ||
+    code === "ECONNABORTED" ||
+    code === "ETIMEDOUT" ||
+    isDnsResolutionError(error)
+  );
+}
 
 const isDnsResolutionError = (error: unknown): boolean => {
   const payload = error as {
@@ -101,52 +168,80 @@ const isDnsResolutionError = (error: unknown): boolean => {
 };
 
 export function useDriverHub() {
-  const [data, setData] = useState<DriverHubData | null>(null);
+  const { session } = useAuth();
+  const identity = session?.user?.app_metadata ?? null;
+  const hasSession = !!session;
+  const owner = resolveCacheOwner(identity, hasSession);
+  const latestIdentity = useRef({ identity, hasSession, owner });
+  latestIdentity.current = { identity, hasSession, owner };
+  const requestVersion = useRef(0);
+  const [snapshot, setSnapshot] = useState<{
+    owner: string | null;
+    data: DriverHubData;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isLocalMode, setIsLocalMode] = useState(false);
 
   const fetchHub = useCallback(async () => {
+    const version = ++requestVersion.current;
+    const isCurrent = () => {
+      const active = latestIdentity.current;
+      return (
+        version === requestVersion.current &&
+        active.owner === owner &&
+        resolveCacheOwner(active.identity, active.hasSession) === owner
+      );
+    };
+
     try {
       setLoading(true);
       const res = await api.get("/drivers/me/hub");
+      if (!isCurrent()) return;
       const normalized = normalizeHubData(res.data);
-      setData(normalized);
-      if (typeof window !== "undefined") {
-        localStorage.setItem(HUB_CACHE_KEY, JSON.stringify(normalized));
+      if (!normalized.driverId || (owner && normalized.driverId !== owner)) {
+        setSnapshot(null);
+        setError("La identidad del conductor no coincide.");
+        setIsLocalMode(false);
+        return;
       }
+      setSnapshot({ owner, data: normalized });
+      writeHubCache(normalized, owner);
       setError(null);
       setIsLocalMode(false);
     } catch (err: unknown) {
+      if (!isCurrent()) return;
       setError(getErrorMessage(err) || "Error al conectar con el servidor");
 
-      // Circuit breaker DNS/offline-first: fallback inmediato al cache local
-      const cached = readHubCache();
-      const dnsResolutionError = isDnsResolutionError(err);
-      if (cached) {
-        setData(cached);
-        setIsLocalMode(true);
-      } else {
-        setIsLocalMode(dnsResolutionError);
-      }
+      const recoverable = canRecoverHubCache(err);
+      const cached = recoverable ? readHubCache(owner) : null;
+      setSnapshot(cached ? { owner, data: cached } : null);
+      setIsLocalMode(recoverable && !!cached);
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
-  }, []);
+  }, [owner]);
 
   useEffect(() => {
-    // Carga inicial desde caché para evitar flash en blanco
-    const cached = readHubCache();
-    if (cached) {
-      setData(cached);
-      setLoading(false);
-    }
+    const cached = readHubCache(owner);
+    setSnapshot(cached ? { owner, data: cached } : null);
+    setIsLocalMode(!!cached);
+    if (cached) setLoading(false);
 
     fetchHub();
-    // Refrescar cada 5 minutos
     const interval = setInterval(fetchHub, 300_000);
-    return () => clearInterval(interval);
-  }, [fetchHub]);
+    return () => {
+      requestVersion.current++;
+      clearInterval(interval);
+    };
+  }, [fetchHub, owner]);
 
-  return { data, loading, error, isLocalMode, refresh: fetchHub };
+  const data = snapshot?.owner === owner ? snapshot.data : null;
+  return {
+    data,
+    loading,
+    error,
+    isLocalMode: !!data && isLocalMode,
+    refresh: fetchHub,
+  };
 }

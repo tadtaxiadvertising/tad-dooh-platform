@@ -20,10 +20,12 @@ function loadTs(relativePath, options = {}) {
     throw new Error(`Unexpected import in isolated driver test: ${name}`);
   };
   const execute = new Function('exports', 'require', 'module', 'process', 'window',
-    'document', 'navigator', 'URL', 'atob', 'console', 'fetch', source);
+    'document', 'navigator', 'URL', 'atob', 'console', 'fetch', 'localStorage',
+    'setInterval', 'clearInterval', source);
   execute(mod.exports, requireStub, mod, { env: options.env || {} },
-    undefined, undefined, {}, URL, atob, options.console || console,
-    options.fetch || (() => { throw new Error('Real fetch is forbidden in this fixture.'); }));
+    options.window, undefined, {}, URL, atob, options.console || console,
+    options.fetch || (() => { throw new Error('Real fetch is forbidden in this fixture.'); }),
+    options.localStorage, options.setInterval || setInterval, options.clearInterval || clearInterval);
   return mod.exports;
 }
 
@@ -672,4 +674,90 @@ test('driver login failure diagnostics exclude request credentials and preserve 
     assert.ok(tree.some(node => node.type === 'p' && node.props.children === message));
     assert.equal(tree.find(node => node.type === 'button' && node.props.type === 'submit').props.disabled, false);
   }
+});
+
+function hubHarness({ owner = 'fixture-B', cachedOwner = 'fixture-A', reply, session = null } = {}) {
+  const values = new Map([
+    ['tad_driver_token', 'fixture-only'],
+    ['tad_driver_user', JSON.stringify({ role: 'DRIVER', entityId: owner })],
+    ['TAD_DRIVER_HUB_CACHE', JSON.stringify({ driverId: cachedOwner, balance: 100 })],
+    ['fixture-offline-queue', 'untouched'],
+  ]);
+  const state = [];
+  const refs = [];
+  const effects = [];
+  let stateIndex = 0;
+  let refIndex = 0;
+  const storage = { getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value) };
+  const api = { get: async () => reply() };
+  const hook = loadTs('apps/driver/hooks/useDriverHub.ts', {
+    window: {}, localStorage: storage, setInterval: () => 1, clearInterval: () => {},
+    imports: {
+      '@tad/services': { __esModule: true, default: api, getErrorMessage: () => 'fixture error' },
+      '@tad/ui': { useAuth: () => ({ session }) },
+      '../lib/error-response': { getErrorResponse: error => error?.response },
+      react: {
+        useState(initial) {
+          const index = stateIndex++;
+          if (!(index in state)) state[index] = initial;
+          return [state[index], value => { state[index] = value; }];
+        },
+        useRef(initial) {
+          const index = refIndex++;
+          if (!(index in refs)) refs[index] = { current: initial };
+          return refs[index];
+        },
+        useCallback: callback => callback,
+        useEffect: effect => effects.push(effect),
+      },
+    },
+  }).useDriverHub;
+  const render = () => { stateIndex = 0; refIndex = 0; return hook(); };
+  return { render, values, mount: () => effects.shift()() };
+}
+
+test('driver hub recovers only its own snapshot on recoverable connection errors', async () => {
+  const reply = () => { throw { code: 'ERR_NETWORK' }; };
+  for (const cachedOwner of ['fixture-A', 'fixture-B']) {
+    const h = hubHarness({ cachedOwner, reply });
+    const first = h.render();
+    const cleanup = h.mount();
+    await first.refresh();
+    const result = h.render();
+    assert.equal(result.data?.driverId ?? null, cachedOwner === 'fixture-B' ? 'fixture-B' : null);
+    assert.equal(result.isLocalMode, cachedOwner === 'fixture-B');
+    assert.equal(h.values.get('fixture-offline-queue'), 'untouched');
+    cleanup();
+  }
+});
+
+test('driver hub does not restore cached data after explicit API rejection', async () => {
+  for (const status of [401, 402, 403, 404]) {
+    const h = hubHarness({ cachedOwner: 'fixture-B', reply: () => { throw { response: { status } }; } });
+    const first = h.render();
+    const cleanup = h.mount();
+    await first.refresh();
+    const result = h.render();
+    assert.equal(result.data, null);
+    assert.equal(result.isLocalMode, false);
+    cleanup();
+  }
+});
+
+test('driver hub discards a late snapshot after the local identity changes', async () => {
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const h = hubHarness({ cachedOwner: 'fixture-B', reply: () => pending });
+  const first = h.render();
+  const cleanup = h.mount();
+  const request = first.refresh();
+  h.values.set('tad_driver_user', JSON.stringify({ role: 'DRIVER', entityId: 'fixture-C' }));
+  assert.equal(h.render().data, null);
+  release({ data: { driverId: 'fixture-B', balance: 999 } });
+  await request;
+  assert.equal(h.render().data, null);
+  assert.equal(JSON.parse(h.values.get('TAD_DRIVER_HUB_CACHE')).balance, 100);
+  assert.equal(h.values.get('fixture-offline-queue'), 'untouched');
+  cleanup();
 });

@@ -562,6 +562,87 @@ async function advertiserInteractionSampleWithoutConsentReset(page) {
   }
 }
 
+// Observe desktop activation in fresh, throttled contexts without coverage
+// instrumentation or user input. Keep these separate from mobile medians.
+async function desktopActivationSamples(browser, base, bundle) {
+  const samples = [];
+  for (const reducedMotion of ['no-preference', 'reduce']) {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 1000 },
+      deviceScaleFactor: 1, reducedMotion, serviceWorkers: 'block' });
+    try {
+      const evidence = evidenceCollector();
+      await guardContext(context, base, evidence);
+      await context.addInitScript(installLabObservers);
+      await context.addInitScript(() => {
+        window.__tadFirstMotionReadyMs = null;
+        const observer = new MutationObserver(() => {
+          if (document.querySelector('#motion-story[data-motion-ready="true"]')) {
+            window.__tadFirstMotionReadyMs = performance.now();
+            observer.disconnect();
+          }
+        });
+        observer.observe(document, { subtree: true, childList: true, attributes: true,
+          attributeFilter: ['data-motion-ready'] });
+      });
+      const page = await context.newPage();
+      recordErrors(page, evidence);
+      const session = await context.newCDPSession(page);
+      await session.send('Network.enable');
+      await session.send('Network.emulateNetworkConditions', { offline: false, latency: 150,
+        downloadThroughput: 200 * 1024, uploadThroughput: 75 * 1024, connectionType: 'cellular4g' });
+      await session.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+      const response = await page.goto(base.href, { waitUntil: 'networkidle', timeout: 60_000 });
+      assert.equal(response.status(), 200);
+      assert.equal(new URL(page.url()).pathname, '/');
+      assertPortalLinks(PORTAL, await page.locator('header a[href]').evaluateAll(nodes =>
+        nodes.map(node => node.getAttribute('href'))));
+      const scriptPaths = await page.locator('script[src]').evaluateAll(nodes =>
+        nodes.map(node => new URL(node.src).pathname));
+      if (reducedMotion === 'no-preference') {
+        await page.locator('#motion-story[data-motion-ready="true"]').waitFor({ state: 'attached' });
+        await page.waitForLoadState('networkidle');
+      }
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const sample = await page.evaluate(() => {
+        const lab = window.__landingLab;
+        const story = document.querySelector('#motion-story');
+        const rect = story.getBoundingClientRect();
+        const resources = performance.getEntriesByType('resource');
+        const scripts = resources.filter(entry => entry.initiatorType === 'script');
+        return {
+          viewport: { width: innerWidth, height: innerHeight },
+          scrollTop: scrollY, observationEndMs: performance.now(),
+          motionReadyMs: window.__tadFirstMotionReadyMs,
+          stageCount: story.querySelectorAll('[data-tad-stage]').length,
+          staticChapterCount: story.querySelectorAll('article').length,
+          storyTop: rect.top, storyHeight: rect.height,
+          lcpMs: lab.lcp.length ? lab.lcp.at(-1) : null,
+          layoutShifts: lab.supported.includes('layout-shift') ? lab.shifts : null,
+          scriptResourceCount: scripts.length,
+          scriptTransferredBytes: scripts.reduce((sum, entry) => sum + entry.transferSize, 0),
+          transferredBytes: resources.reduce((sum, entry) => sum + entry.transferSize, 0),
+        };
+      });
+      assert.ok(runtimeIdentity({ rootHtmlSha256: bundle.rootHtmlSha256,
+        responseBody: await response.body(), routeExclusiveJs: bundle.routeExclusiveJs.files,
+        scriptPaths }).matches, 'Desktop activation requires the measured build.');
+      assert.equal(sample.scrollTop, 0, 'Desktop activation sample must not scroll.');
+      assert.equal(sample.staticChapterCount, 3);
+      assert.equal(sample.stageCount, reducedMotion === 'reduce' ? 0 : 3);
+      assert.equal(Number.isFinite(sample.motionReadyMs), reducedMotion === 'no-preference');
+      sample.cls = sample.layoutShifts === null ? null : computeCls(sample.layoutShifts);
+      // Keep numeric shift entries to distinguish observed timing from causation.
+      samples.push({ reducedMotion, ...sample });
+      await assertNoSideEffects(context, evidence);
+    } finally {
+      await context.close();
+    }
+  }
+  return { status: 'LOCAL COLD DESKTOP ACTIVATION DIAGNOSTIC', cpuSlowdown: 4,
+    network: { latencyMs: 150, downloadBytesPerSecond: 200 * 1024, uploadBytesPerSecond: 75 * 1024 },
+    samples, limitation: 'One fresh sample per motion preference; no input, no coverage instrumentation. Ready time is observed DOM mutation delivery, not first animation paint. CLS includes all initial layout shifts, not causal attribution; no field or statistical claim.' };
+}
+
 async function browserSamples(base, bundle) {
   const count = Number(process.env.LANDING_MEASURE_SAMPLES || 3);
   assert.ok(Number.isInteger(count) && count >= 1 && count <= 5, 'Sample count must be 1..5.');
@@ -570,6 +651,7 @@ async function browserSamples(base, bundle) {
   const developmentAllowed = process.env.LANDING_ALLOW_DEV_HMR === 'true';
   let userAgent;
   let coverage = { status: 'NOT RUN', reason: 'Development mode does not provide comparable build coverage.' };
+  let desktopActivation = { status: 'NOT RUN', reason: 'Only the production-equivalent advertiser lab measures cinematic activation.' };
   try {
     for (let index = 0; index < count; index += 1) {
       const context = await browser.newContext({ viewport: { width: 390, height: 844 },
@@ -643,6 +725,9 @@ async function browserSamples(base, bundle) {
       await assertNoSideEffects(context, evidence);
       await context.close();
     }
+    if (!developmentAllowed && PORTAL === 'advertiser') {
+      desktopActivation = await desktopActivationSamples(browser, base, bundle);
+    }
     if (!developmentAllowed) coverage = await landingCoverage(browser, base, bundle);
   } finally {
     await browser.close();
@@ -652,7 +737,7 @@ async function browserSamples(base, bundle) {
     developmentHmrAllowed: developmentAllowed,
     allSamplesMatchMeasuredBuild: samples.every(sample => sample.runtimeMatchesBuild),
     network: { latencyMs: 150, downloadBytesPerSecond: 200 * 1024, uploadBytesPerSecond: 75 * 1024 },
-    cpuSlowdown: 4, freshContexts: true, reducedMotion: true, samples, coverage,
+    cpuSlowdown: 4, freshContexts: true, reducedMotion: true, samples, coverage, desktopActivation,
     median: { lcpMs: median('lcpMs'), cls: median('cls'), fcpMs: median('fcpMs') },
     limitations: ['Not Lighthouse; no Lighthouse scores are claimed.', 'Not real Android hardware or field p75.',
       'No field or lab INP claim: selected synthetic keyboard interactions are diagnostic only.',

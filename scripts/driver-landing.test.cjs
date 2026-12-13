@@ -563,6 +563,8 @@ test('driver passenger scene reuses the local cabin image without hero priority'
   const image = nodes(scene).find(node => node.type === Image);
   assert.match(image.props.src.src, /tad-driver-passenger-cabin-v1/);
   assert.equal(image.props.loading, 'lazy');
+  assert.equal(image.props.unoptimized, true, 'Serve the already optimized WebP as a stable local source.');
+  assert.equal(image.props.sizes, undefined);
   assert.notEqual(image.props.priority, true);
   assert.match(image.props.alt, /asiento trasero.*reposacabezas del copiloto/);
   assert.match(JSON.stringify(scene), /Imagen ilustrativa/);

@@ -459,7 +459,7 @@ export default function DriverLandingPage() {
               <Image
                 src={passengerCabin}
                 alt="Vista desde el asiento trasero hacia la pantalla del reposacabezas del copiloto"
-                sizes="(max-width: 580px) calc(100vw - 36px), (max-width: 800px) calc(100vw - 64px), 700px"
+                unoptimized
                 loading="lazy"
               />
               <figcaption className={styles.passengerCaption}>

@@ -211,9 +211,11 @@ async function assertPassengerScene(page, base, label) {
   assert.equal(data.loading, 'lazy');
   const request = new URL(data.src, base);
   assert.equal(request.origin, base.origin);
-  const media = new URL(request.pathname === '/_next/image' ? request.searchParams.get('url') : request.href, base);
-  assert.equal(media.origin, base.origin);
-  assert.ok(media.pathname.startsWith('/_next/static/media/tad-driver-passenger-cabin-v1.') && media.pathname.endsWith('.webp'));
+  // This small pre-optimized WebP has one immutable source at every viewport.
+  assert.ok(request.pathname.startsWith('/_next/static/media/tad-driver-passenger-cabin-v1.') && request.pathname.endsWith('.webp'));
+  assert.equal(request.search, '');
+  assert.equal(await image.getAttribute('srcset'), null);
+  assert.equal(await image.getAttribute('sizes'), null);
   const caption = scene.locator('figcaption');
   assert.match(await caption.innerText(), /Imagen ilustrativa/);
   await assertOpaque(caption, label + ': passenger caption');

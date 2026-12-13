@@ -271,7 +271,15 @@ export default function LandingPage() {
           <a href="#experiencia">Simula tu campaña</a>
           <a href="#preguntas">Preguntas</a>
         </nav>
-        <details className="landing-mobile-menu">
+        <details
+          className="landing-mobile-menu"
+          onKeyDown={(event) => {
+            if (event.key !== "Escape" || !event.currentTarget.open) return;
+            event.preventDefault();
+            event.currentTarget.open = false;
+            event.currentTarget.querySelector("summary")?.focus();
+          }}
+        >
           <summary>Secciones</summary>
           <nav aria-label="Secciones de anunciantes en móvil">
             <a

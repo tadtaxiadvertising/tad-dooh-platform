@@ -260,9 +260,11 @@ async function assertPassengerScene(page, base, label) {
   await image.evaluate(async element => { await element.decode(); });
   const data = await image.evaluate(element => {
     const rect = element.getBoundingClientRect();
+    const style = getComputedStyle(element);
     return { src: element.currentSrc, naturalWidth: element.naturalWidth,
       naturalHeight: element.naturalHeight, width: rect.width, height: rect.height,
-      left: rect.left, right: rect.right, viewport: innerWidth, loading: element.getAttribute('loading') };
+      left: rect.left, right: rect.right, viewport: innerWidth, loading: element.getAttribute('loading'),
+      shadow: style.boxShadow, filter: style.filter, transform: style.transform };
   });
   assert.ok(data.naturalWidth > 0 && data.naturalHeight > 0, label + ': cabin decodes');
   assert.ok(data.width > 0 && data.height > 0 && data.left >= -1 && data.right <= data.viewport + 1,
@@ -270,6 +272,9 @@ async function assertPassengerScene(page, base, label) {
   assert.ok(Math.abs(data.width / data.height - data.naturalWidth / data.naturalHeight) < 0.03,
     label + ': cabin is not cropped');
   assert.equal(data.loading, 'lazy');
+  assert.notEqual(data.shadow, 'none', label + ': cabin has editorial depth');
+  assert.equal(data.filter, 'none', label + ': no photographic recoloring');
+  assert.equal(data.transform, 'none', label + ': cabin framing remains stable');
   const request = new URL(data.src, base);
   assert.equal(request.origin, base.origin);
   // This small pre-optimized WebP has one immutable source at every viewport.

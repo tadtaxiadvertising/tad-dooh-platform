@@ -5,7 +5,7 @@
   container-type: inline-size;
 }
 .cabin[data-city="stgo"] {
-  background: linear-gradient(155deg, #383128, #171c1e 65%, #090b0d);
+  background: linear-gradient(155deg, #33383b, #191d20 65%, #090b0d);
 }
 .window {
   position: absolute;
@@ -26,7 +26,7 @@
   content: "";
   position: absolute;
   inset: 45% 0 8%;
-  background: radial-gradient(ellipse, #ffe1a8aa 0 12%, transparent 30%) 0 0 / 44px 35px;
+  background: radial-gradient(ellipse, #ffd40080 0 12%, transparent 30%) 0 0 / 44px 35px;
   opacity: .55;
 }
 .seat {
@@ -63,7 +63,7 @@
   left: 12%;
   top: -32%;
   border-radius: 48% 48% 44% 42%;
-  background: linear-gradient(120deg, #131416, #37312d 76%, #211d1b);
+  background: linear-gradient(120deg, #131416, #343638 76%, #1c1e20);
 }
 /* Higher specificity than the legacy floating-tablet scene, independent of CSS load order. */
 .cabin[data-perspective="advertiser"] :global(.landing-screen) {
@@ -153,6 +153,8 @@
 /* V3 photograph and live creative share a reserved frame. */
 .cabin[data-perspective="advertiser"]:global(.landing-scene) {
   height: auto; min-height: 0; background: #101214;
+  border-color: #d1d1d1;
+  box-shadow: 0 16px 30px #17171724, 0 2px 5px #17171718;
 }
 .frame {
   position: relative; width: 100%; aspect-ratio: 3 / 2;

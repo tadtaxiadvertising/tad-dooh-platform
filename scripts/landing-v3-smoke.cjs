@@ -220,10 +220,14 @@ async function assertCabinPhoto(page, scenario) {
     const content = screen.querySelector('.landing-screen-content');
     const plate = frame.getBoundingClientRect();
     const ad = screen.getBoundingClientRect();
+    const shell = getComputedStyle(img.closest('.landing-scene'));
+    const photo = getComputedStyle(img);
     return {
       source: img.currentSrc,
       mobile: matchMedia('(max-width: 960px)').matches,
-      visible: getComputedStyle(img).visibility === 'visible',
+      visible: photo.visibility === 'visible',
+      shellShadow: shell.boxShadow, shellBorder: shell.borderTopColor,
+      photoFilter: photo.filter, photoTransform: photo.transform, photoFit: photo.objectFit,
       actual: [(ad.left-plate.left)/plate.width, (ad.top-plate.top)/plate.height,
         ad.width/plate.width, ad.height/plate.height],
       fits: content.scrollWidth <= content.clientWidth + 1 && content.scrollHeight <= content.clientHeight + 1,
@@ -236,6 +240,11 @@ async function assertCabinPhoto(page, scenario) {
   for (let i=0;i<4;i++) assert.ok(Math.abs(geometry.actual[i]-expected[i])<.005,
     scenario + ': photographic screen alignment: ' + JSON.stringify(geometry));
   assert.ok(geometry.fits, scenario + ': creative must fit the photographed display');
+  assert.notEqual(geometry.shellShadow, 'none', scenario + ': editorial depth');
+  assert.equal(geometry.shellBorder, 'rgb(209, 209, 209)', scenario + ': neutral frame border');
+  assert.equal(geometry.photoFilter, 'none', scenario + ': no photographic recoloring');
+  assert.equal(geometry.photoTransform, 'none', scenario + ': preserve photo geometry');
+  assert.equal(geometry.photoFit, 'contain', scenario + ': retain the full photograph');
 }
 
 async function assertExteriorPhoto(scope, label, mobile) {

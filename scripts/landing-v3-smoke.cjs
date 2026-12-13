@@ -2637,6 +2637,11 @@ async function main() {
             assert.equal(fits, true, 'Report metric guide must fit inside the cinematic scene');
           }
         }
+        for (const fraction of [0.07, 0.52, 0.92]) {
+          await motionOpacityAt(fraction, 'taxi');
+          assert.equal(await motionStory.locator('[data-story-reveal-edge]').evaluate(el =>
+            Number(getComputedStyle(el).opacity)), 0, 'No wipe edge in a settled scene');
+        }
         // Camera travel is bounded, reversible and settled with the report fade.
         const cameraSamples = [];
         for (const fraction of [0.07, 0.17, 0.36, 0.44, 0.66, 0.735, 0.83, 0.735, 0.44, 0.17]) {
@@ -2682,6 +2687,20 @@ async function main() {
             elements => elements.map(element => Number.parseFloat(getComputedStyle(element).opacity)));
           assert.equal(opacity.length, 3);
           assert.ok(opacity.every(value => Number.isFinite(value) && value >= 0 && value <= 1));
+          const edge = await motionStory.locator('[data-story-reveal-edge]').evaluate(element => {
+            const style = getComputedStyle(element);
+            const rect = element.getBoundingClientRect();
+            const stage = element.parentElement;
+            const taxiMask = stage.querySelector('[data-story-mask="taxi"]');
+            const mask = taxiMask.getBoundingClientRect();
+            return { opacity: Number(style.opacity), pointerEvents: style.pointerEvents,
+              decorative: !!element.closest('[aria-hidden="true"]'),
+              fraction: (rect.left + rect.width / 2 - mask.left) / mask.width,
+              width: rect.width, top: rect.top - mask.top, bottom: mask.bottom - rect.bottom };
+          });
+          assert.equal(edge.pointerEvents, 'none');
+          assert.ok(edge.decorative && edge.width <= 2.1 && edge.top >= 40 && edge.bottom >= 60);
+          assert.ok(Number.isFinite(edge.opacity) && edge.opacity >= 0 && edge.opacity <= 1);
           const handoff = await motionStory.locator('[data-report-handoff]').evaluate(element => {
             const style = getComputedStyle(element);
             const label = element.firstElementChild.getBoundingClientRect();
@@ -2722,7 +2741,14 @@ async function main() {
             const t = (fraction - 0.246) / (0.406 - 0.246);
             const expected = 100 * t * t * (3 - 2 * t);
             assert.ok(Math.abs(taxi.percent - expected) <= 4, 'Reversible spatial reveal at ' + fraction);
+            const reveal = taxi.percent / 100;
+            assert.ok(Math.abs(edge.fraction - (1 - reveal)) <= 0.01,
+              'Editorial edge tracks the actual mask boundary at ' + fraction);
+            assert.ok(Math.abs(edge.opacity - 4 * reveal * (1 - reveal)) <= 0.02,
+              'Editorial edge fades at the ends of the wipe');
+            if (fraction === 0.326) assert.ok(edge.opacity >= 0.98, 'Edge is visible at crossover');
           } else {
+            assert.ok(edge.opacity <= 0.01, 'No editorial edge over the report handoff');
             const ease = (start, end) => {
               const t = Math.max(0, Math.min(1, (fraction - start) / (end - start)));
               return t * t * (3 - 2 * t);

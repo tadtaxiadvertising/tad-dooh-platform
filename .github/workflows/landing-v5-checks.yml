@@ -89,6 +89,8 @@ jobs:
           git -c core.quotePath=true status --porcelain=v1 --untracked-files=all
       - name: Install isolated Chromium runtime
         run: pnpm --filter driver exec playwright install --with-deps chromium
+      - name: Driver service worker offline and reconnect contract (loopback only)
+        run: node scripts/driver-sw-reconnect-smoke.cjs
       - name: Observe status before portal builds
         run: |
           printf '\nTAD_LANDING_BUILD_STATUS before-builds\n'

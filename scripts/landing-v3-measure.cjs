@@ -17,6 +17,8 @@ const { execFileSync } = require('node:child_process');
 const { localBaseUrl, loadChromium, outsideDirectory, gitSha, guardContext,
   evidenceCollector, recordErrors, assertNoSideEffects, rejectCookies } = require('./landing-v3-smoke.cjs');
 
+const { DRIVER_HERO_WIDTHS, summarizeDriverHero } = require('./driver-hero-evidence.cjs');
+
 const ROOT = path.resolve(__dirname, '..');
 function measurementPortal(value = 'advertiser') {
   assert.ok(['advertiser', 'driver'].includes(value), 'LANDING_MEASURE_PORTAL must be advertiser or driver.');
@@ -744,6 +746,58 @@ async function earlyCinematicNavigation(browser, base, bundle) {
   }
 }
 
+// Separate cold-context diagnostic; do not mix with the standard mobile medians.
+async function driverHeroResponsiveSamples(browser, base, bundle) {
+  const samples = [];
+  for (const width of DRIVER_HERO_WIDTHS) {
+    const context = await browser.newContext({ viewport: { width, height: 844 },
+      deviceScaleFactor: 2, reducedMotion: 'reduce', serviceWorkers: 'block' });
+    try {
+      const evidence = evidenceCollector();
+      await guardContext(context, base, evidence);
+      const page = await context.newPage();
+      recordErrors(page, evidence);
+      const session = await context.newCDPSession(page);
+      await session.send('Network.enable');
+      await session.send('Network.emulateNetworkConditions', { offline: false, latency: 150,
+        downloadThroughput: 200 * 1024, uploadThroughput: 75 * 1024, connectionType: 'cellular4g' });
+      await session.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+      const response = await page.goto(base.href, { waitUntil: 'networkidle', timeout: 60_000 });
+      assert.equal(response.status(), 200);
+      assert.equal(new URL(page.url()).pathname, '/');
+      assertPortalLinks('driver', await page.locator('header a[href]').evaluateAll(elements =>
+        elements.map(element => element.getAttribute('href'))));
+      const scriptPaths = await page.locator('script[src]').evaluateAll(elements =>
+        elements.map(element => new URL(element.src).pathname));
+      const identity = runtimeIdentity({ rootHtmlSha256: bundle.rootHtmlSha256,
+        responseBody: await response.body(), routeExclusiveJs: bundle.routeExclusiveJs.files, scriptPaths });
+      assert.ok(identity.matches, 'Responsive diagnostic must match the measured Driver build.');
+      const image = page.locator('section[aria-labelledby="hero-title"] figure img');
+      await image.evaluate(element => element.decode());
+      const observed = await image.evaluate(element => ({
+        origin: location.origin, currentSrc: element.currentSrc, renderedWidth: element.getBoundingClientRect().width,
+        dpr: devicePixelRatio, complete: element.complete, naturalWidth: element.naturalWidth,
+        resources: performance.getEntriesByType('resource').map(entry => ({
+          name: entry.name, startTime: entry.startTime, responseEnd: entry.responseEnd,
+          transferSize: entry.transferSize, encodedBodySize: entry.encodedBodySize,
+        })),
+      }));
+      assert.equal(observed.dpr, 2);
+      const hero = summarizeDriverHero(observed);
+      assert.ok(hero, 'Responsive diagnostic must observe the decoded local Next hero image.');
+      await assertNoSideEffects(context, evidence);
+      samples.push({ viewport: { width, height: 844 }, runtimeMatchesBuild: identity.matches, ...hero });
+    } finally {
+      await context.close();
+    }
+  }
+  return { status: 'OBSERVED', samples, freshContexts: true, deviceScaleFactor: 2,
+    cpuSlowdown: 4, network: { latencyMs: 150, downloadBytesPerSecond: 204800, uploadBytesPerSecond: 76800 },
+    limitations: ['One observation per width; not mobile median or field metrics.',
+      'Current build only; compare with independently measured baseline using identical conditions.',
+      'Missing or ambiguous selected resource timing is null. Observed widths may include preload or replacement requests.'] };
+}
+
 async function browserSamples(base, bundle) {
   const count = Number(process.env.LANDING_MEASURE_SAMPLES || 3);
   assert.ok(Number.isInteger(count) && count >= 1 && count <= 5, 'Sample count must be 1..5.');
@@ -751,6 +805,7 @@ async function browserSamples(base, bundle) {
   const samples = [];
   const developmentAllowed = process.env.LANDING_ALLOW_DEV_HMR === 'true';
   let userAgent;
+  let driverHeroResponsive = { status: 'NOT RUN', reason: 'Only the production-equivalent Driver lab measures responsive hero variants.' };
   let coverage = { status: 'NOT RUN', reason: 'Development mode does not provide comparable build coverage.' };
   let desktopActivation = { status: 'NOT RUN', reason: 'Only the production-equivalent advertiser lab measures cinematic activation.' };
   let earlyNavigation = { status: 'NOT RUN', reason: 'Only the production-equivalent advertiser lab measures early cinematic navigation.' };
@@ -831,6 +886,7 @@ async function browserSamples(base, bundle) {
       desktopActivation = await desktopActivationSamples(browser, base, bundle);
       earlyNavigation = await earlyCinematicNavigation(browser, base, bundle);
     }
+    if (!developmentAllowed && PORTAL === 'driver') driverHeroResponsive = await driverHeroResponsiveSamples(browser, base, bundle);
     if (!developmentAllowed) coverage = await landingCoverage(browser, base, bundle);
   } finally {
     await browser.close();
@@ -840,7 +896,7 @@ async function browserSamples(base, bundle) {
     developmentHmrAllowed: developmentAllowed,
     allSamplesMatchMeasuredBuild: samples.every(sample => sample.runtimeMatchesBuild),
     network: { latencyMs: 150, downloadBytesPerSecond: 200 * 1024, uploadBytesPerSecond: 75 * 1024 },
-    cpuSlowdown: 4, freshContexts: true, reducedMotion: true, samples, coverage, desktopActivation, earlyNavigation,
+    cpuSlowdown: 4, freshContexts: true, reducedMotion: true, samples, coverage, desktopActivation, earlyNavigation, driverHeroResponsive,
     median: { lcpMs: median('lcpMs'), cls: median('cls'), fcpMs: median('fcpMs') },
     limitations: ['Not Lighthouse; no Lighthouse scores are claimed.', 'Not real Android hardware or field p75.',
       'No field or lab INP claim: selected synthetic keyboard interactions are diagnostic only.',

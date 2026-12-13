@@ -470,8 +470,8 @@ export default function DriverLandingPage() {
                   los asientos traseros, durante los viajes.
                 </p>
                 <small>
-                  Imagen ilustrativa. La instalación y las campañas dependen
-                  de la disponibilidad y las condiciones del programa.
+                  Imagen ilustrativa. La instalación y las campañas dependen de
+                  la disponibilidad y las condiciones del programa.
                 </small>
               </figcaption>
             </figure>

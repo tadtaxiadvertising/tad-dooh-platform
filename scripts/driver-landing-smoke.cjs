@@ -104,15 +104,32 @@ async function guardContext(context, base, effects) {
   });
 }
 
-function recordErrors(page, errors, failedRequests) {
+function recordErrors(page, errors, failedRequests, contextLabel) {
+  // Record only local image paths and numeric variant widths, never raw URLs
+  // or arbitrary query values. Preserve every failure in the final assertion.
+  const requests = new WeakMap();
+  const describe = request => {
+    const url = new URL(request.url());
+    const detail = { path: url.pathname, resourceType: request.resourceType(),
+      context: contextLabel, viewport: page.viewportSize() };
+    if (url.pathname === '/_next/image') {
+      const asset = url.searchParams.get('url') || '';
+      const width = url.searchParams.get('w') || '';
+      if (/^\/_next\/static\/media\/[\w.-]+$/.test(asset)) detail.asset = asset;
+      if (/^\d{1,5}$/.test(width)) detail.variantWidth = Number(width);
+    }
+    return detail;
+  };
+  page.on('request', request => requests.set(request, describe(request)));
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   page.on('requestfailed', request => failedRequests.push({
-    path: new URL(request.url()).pathname, error: request.failure()?.errorText,
+    ...(requests.get(request) || describe(request)),
+    failedViewport: page.viewportSize(), error: request.failure()?.errorText,
   }));
   page.on('response', response => {
     if (response.status() >= 400) failedRequests.push({
-      path: new URL(response.url()).pathname, status: response.status(),
+      ...(requests.get(response.request()) || describe(response.request())), status: response.status(),
     });
   });
 }
@@ -358,7 +375,7 @@ async function main() {
     await installAmountFeedbackProbe(context, amountSelector);
     const page = await context.newPage();
     page.setDefaultTimeout(15_000);
-    recordErrors(page, errors, failedRequests);
+    recordErrors(page, errors, failedRequests, 'main-responsive');
 
     await check('Guest driver root responds 200 without login redirect', async () => {
       const response = await page.goto(base.href, { waitUntil: 'networkidle', timeout: 60_000 });
@@ -1194,7 +1211,7 @@ async function main() {
       await guardContext(normal, base, { remote, api, workers });
       await installAmountFeedbackProbe(normal, amountSelector);
       const normalPage = await normal.newPage();
-      recordErrors(normalPage, errors, failedRequests);
+      recordErrors(normalPage, errors, failedRequests, 'normal-motion');
       try {
         const response = await normalPage.goto(base.href, { waitUntil: 'networkidle', timeout: 60_000 });
         assert.equal(response.status(), 200);
@@ -1251,7 +1268,7 @@ async function main() {
       await guardContext(touch, base, { remote, api, workers });
       const mobile = await touch.newPage();
       mobile.setDefaultTimeout(15_000);
-      recordErrors(mobile, errors, failedRequests);
+      recordErrors(mobile, errors, failedRequests, 'touch');
       try {
         const response = await mobile.goto(base.href, { waitUntil: 'networkidle', timeout: 60_000 });
         assert.equal(response.status(), 200);
@@ -1378,7 +1395,7 @@ async function main() {
         viewport: { width: 390, height: 844 } });
       await guardContext(noJs, base, { remote, api, workers });
       const staticPage = await noJs.newPage();
-      recordErrors(staticPage, errors, failedRequests);
+      recordErrors(staticPage, errors, failedRequests, 'no-js');
       try {
         const response = await staticPage.goto(base.href, { waitUntil: 'load', timeout: 60_000 });
         assert.equal(response.status(), 200);

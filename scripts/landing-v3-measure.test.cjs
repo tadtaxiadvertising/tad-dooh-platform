@@ -297,3 +297,28 @@ test('interaction timing retains only bounded numeric diagnostics and distinguis
   assert.equal(unsupported.lab.finish(100, 130).status, 'UNSUPPORTED');
   assert.equal(unsupported.lab.finish(100, 130).durationMs, null);
 });
+
+test('passenger cabin diagnostic records distance and exact local resource without leaking URLs', () => {
+  class Observer {
+    static supportedEntryTypes = [];
+  }
+  const sandbox = { window: {}, URL, location: new URL('http://127.0.0.1:3003/'), PerformanceObserver: Observer };
+  vm.runInNewContext('(' + installLabObservers.toString() + ')()', sandbox);
+  const lab = sandbox.window.__landingLab;
+  const url = 'http://127.0.0.1:3003/_next/static/media/tad-driver-passenger-cabin-v1.abc123.webp';
+  const image = { currentSrc: url, src: url, complete: true, naturalWidth: 1200,
+    getAttribute: () => 'lazy', getBoundingClientRect: () => ({ top: 2000, height: 240 }) };
+  const timing = { name: url, startTime: 1000, responseEnd: 1944,
+    transferSize: 84998, encodedBodySize: 84698 };
+  const result = lab.passengerCabinEvidence([timing], image, 844, 0);
+  assert.equal(result.distanceBelowViewport, 1156);
+  assert.equal(result.matchingResourceCount, 1);
+  assert.equal(result.timing.transferredBytes, 84998);
+  assert.equal(result.decoded, true);
+  assert.doesNotMatch(JSON.stringify(result), /http|\.webp/);
+  assert.equal(lab.passengerCabinEvidence([], image, 844, 0).timing, null);
+  assert.equal(lab.passengerCabinEvidence([timing, timing], image, 844, 0).timing, null);
+  assert.equal(lab.passengerCabinEvidence([], null, 844, 0), null);
+  assert.equal(lab.passengerCabinEvidence([], { ...image, currentSrc: 'https://remote.invalid/cabin.webp' }, 844, 0), null);
+  assert.equal(lab.passengerCabinEvidence([], { ...image, currentSrc: url.replace('tad-driver-passenger-cabin-v1', 'other') }, 844, 0), null);
+});

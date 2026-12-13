@@ -269,6 +269,26 @@ function installLabObservers() {
         postResourceRenderDelayMs: render - end,
       };
     },
+    passengerCabinEvidence(resources, image, viewportHeight, scrollTop) {
+      if (!image) return null;
+      const url = image.currentSrc || image.src;
+      const path = localPath(url);
+      // Only the approved local hashed asset is eligible. Never report arbitrary URLs.
+      if (!path || !/^\/_next\/static\/media\/tad-driver-passenger-cabin-v1\.[\w-]+\.webp$/.test(path)) return null;
+      const rect = image.getBoundingClientRect();
+      const matches = resources.filter(entry => entry.name === url);
+      return {
+        loading: image.getAttribute('loading') === 'lazy' ? 'lazy' : 'other',
+        viewportHeight, scrollTop, imageTop: rect.top, imageHeight: rect.height,
+        distanceBelowViewport: Math.max(0, rect.top - viewportHeight),
+        complete: image.complete, decoded: image.naturalWidth > 0,
+        matchingResourceCount: matches.length,
+        timing: matches.length === 1 ? {
+          startMs: matches[0].startTime, endMs: matches[0].responseEnd,
+          transferredBytes: matches[0].transferSize, encodedBytes: matches[0].encodedBodySize,
+        } : null,
+      };
+    },
     resourceEvidence(resources) {
       const byType = new Map();
       for (const entry of resources) {
@@ -434,6 +454,8 @@ async function browserSamples(base, bundle) {
           lcpCandidate: lab.lcpCandidate,
           lcpImageTiming: lab.lcpImageTiming(navigation, resources),
           resourceEvidence: lab.resourceEvidence(resources),
+          passengerCabinEvidence: lab.passengerCabinEvidence(resources,
+            document.querySelector('[data-driver-passenger-scene] img'), innerHeight, scrollY),
           layoutShifts: lab.supported.includes('layout-shift') ? lab.shifts : null,
           fcpMs: fcp?.startTime ?? null,
           domContentLoadedMs: navigation.domContentLoadedEventEnd,
@@ -487,6 +509,7 @@ async function browserSamples(base, bundle) {
       'Cookie prompt is part of the fresh visitor page.', 'Local transport compression/config may differ from deployment.',
       'Static HTML identity verifies the root response, not the bytes of every served chunk.',
       'LCP and CLS reflect the initial viewport through network idle, not the entire visit.',
+      'Driver passenger cabin geometry is sampled after network idle, not at request start. Missing or ambiguous resource timing is null, not evidence of zero transfer.',
       'LCP image timing is diagnostic, not CPU/decode attribution; null when local resource matching or chronological ordering is unavailable.'] };
 }
 

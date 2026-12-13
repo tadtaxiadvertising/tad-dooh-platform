@@ -68,11 +68,13 @@ const normalizeHubData = (input: unknown): DriverHubData => {
 const HUB_CACHE_KEY = "TAD_DRIVER_HUB_CACHE";
 
 // Local identity is only a cache partition hint, never API authorization.
-type CacheIdentity = { role?: unknown; entityId?: unknown };
-
-function driverIdOf(identity: CacheIdentity | null): string | null {
+function driverIdOf(identity: unknown): string | null {
   if (
-    identity?.role !== "DRIVER" ||
+    typeof identity !== "object" ||
+    identity === null ||
+    !("role" in identity) ||
+    identity.role !== "DRIVER" ||
+    !("entityId" in identity) ||
     typeof identity.entityId !== "string" ||
     !identity.entityId.trim()
   ) {
@@ -93,7 +95,7 @@ function readLocalDriverId(): string | null {
 }
 
 function resolveCacheOwner(
-  sessionIdentity: CacheIdentity | null,
+  sessionIdentity: unknown,
   hasSession: boolean,
 ): string | null {
   const local = readLocalDriverId();

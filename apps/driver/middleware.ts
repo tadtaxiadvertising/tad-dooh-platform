@@ -40,9 +40,11 @@ function extractAccessToken(request: NextRequest): string | null {
   return readAccessTokenCookie(request.cookies.getAll());
 }
 
+type SessionDecision = "verified" | "rejected" | "unavailable";
+
 /** Ask the configured password-session issuer, never trust decoded identity. */
-async function verifyLegacyEntry(token: string): Promise<boolean> {
-  if (!token || token.length > 8192) return false;
+async function verifyLegacySession(token: string): Promise<SessionDecision> {
+  if (!token || token.length > 8192) return "rejected";
   const configured =
     process.env.INTERNAL_BACKEND_URL ||
     process.env.BACKEND_INTERNAL_URL ||
@@ -56,7 +58,7 @@ async function verifyLegacyEntry(token: string): Promise<boolean> {
       url.username ||
       url.password
     ) {
-      return false;
+      return "unavailable";
     }
     const basePath = url.pathname
       .replace(/\/api\/v1\/?$/, "")
@@ -72,21 +74,40 @@ async function verifyLegacyEntry(token: string): Promise<boolean> {
       cache: "no-store",
       signal: AbortSignal.timeout(4000),
     });
-    if (!response.ok) return false;
+    if (!response.ok) {
+      return [400, 401, 403, 422].includes(response.status)
+        ? "rejected"
+        : "unavailable";
+    }
     const data: unknown = await response.json();
-    if (!data || typeof data !== "object") return false;
-    return (
+    if (!data || typeof data !== "object") return "unavailable";
+    const valid =
       "role" in data &&
       data.role === EXPECTED_ROLE &&
       "driverId" in data &&
       typeof data.driverId === "string" &&
       !!data.driverId.trim() &&
       "status" in data &&
-      (data.status === "OPERATIVO" || data.status === "PENDIENTE_PAGO")
-    );
+      (data.status === "OPERATIVO" || data.status === "PENDIENTE_PAGO");
+    return valid ? "verified" : "rejected";
   } catch {
-    return false;
+    return "unavailable";
   }
+}
+
+/** No session deletion or login redirect on an infrastructure failure. */
+function unavailableResponse() {
+  return new NextResponse(
+    "No se pudo verificar la sesión. Reintenta cuando vuelva la conexión.",
+    {
+      status: 503,
+      headers: {
+        "Cache-Control": "no-store",
+        "Content-Type": "text/plain; charset=utf-8",
+        "Retry-After": "30",
+      },
+    },
+  );
 }
 
 export async function middleware(request: NextRequest) {
@@ -94,6 +115,9 @@ export async function middleware(request: NextRequest) {
   if (isPublicLegalPath(pathname)) return NextResponse.next();
   const sessionToken = extractAccessToken(request);
   const quickRole = sessionToken ? decodeTokenRole(sessionToken) : "GUEST";
+  const canonical = request.cookies
+    .getAll()
+    .some((cookie) => /^sb-.+-auth-token(?:\.\d+)?$/.test(cookie.name));
 
   const isEntry =
     pathname === "/" || pathname === LOGIN_PATH || pathname === "/login";
@@ -103,11 +127,8 @@ export async function middleware(request: NextRequest) {
 
   // Decoded claims are only a routing hint, never an entry authorization.
   if (isEntry && sessionToken) {
-    const canonical = request.cookies
-      .getAll()
-      .some((cookie) => /^sb-.+-auth-token(?:\.\d+)?$/.test(cookie.name));
     if (!canonical) {
-      if (await verifyLegacyEntry(sessionToken)) {
+      if ((await verifyLegacySession(sessionToken)) === "verified") {
         return NextResponse.redirect(new URL(DASHBOARD_PATH, request.url));
       }
       return NextResponse.next();
@@ -137,57 +158,68 @@ export async function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
-  // 6. Protected routes — authoritative check with @supabase/ssr.
-  //    getUser() validates the signature and refreshes the tokens (the
-  //    refreshed cookies are written into `response`). If the network is
-  //    unavailable (offline-first driver, R1) or the canonical cookie is
-  //    missing, fall back to the local decode — cloud-free session survives.
-  let response = NextResponse.next({ request: { headers: request.headers } });
-  let role = isEntry ? "GUEST" : quickRole;
+  // A new server navigation requires an issuer-verified session. Offline
+  // recovery belongs to the existing local shell, not decoded JWT claims.
+  if (!sessionToken) {
+    return NextResponse.redirect(new URL(LOGIN_PATH, request.url));
+  }
 
-  if (sessionToken) {
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-    if (supabaseUrl && supabaseAnonKey) {
-      try {
-        const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
-          cookies: {
-            getAll() {
-              return request.cookies.getAll();
-            },
-            setAll(cookiesToSet) {
-              cookiesToSet.forEach(({ name, value }) =>
-                request.cookies.set(name, value),
-              );
-              response = NextResponse.next({
-                request: { headers: request.headers },
-              });
-              cookiesToSet.forEach(({ name, value, options }) =>
-                response.cookies.set(name, value, {
-                  ...options,
-                  maxAge: value ? AUTH_COOKIE_MAX_AGE : 0,
-                  sameSite: "lax",
-                  secure:
-                    process.env.NODE_ENV === "production" ||
-                    request.nextUrl.protocol === "https:",
-                }),
-              );
-            },
+  if (!canonical) {
+    if (quickRole !== EXPECTED_ROLE) {
+      return NextResponse.redirect(new URL(LOGIN_PATH, request.url));
+    }
+    const decision = await verifyLegacySession(sessionToken);
+    if (decision === "verified") return NextResponse.next();
+    if (decision === "unavailable") return unavailableResponse();
+    return NextResponse.redirect(new URL(LOGIN_PATH, request.url));
+  }
+
+  let response = NextResponse.next({ request: { headers: request.headers } });
+  let decision: SessionDecision = "unavailable";
+
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (supabaseUrl && supabaseAnonKey) {
+    try {
+      const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
+        cookies: {
+          getAll() {
+            return request.cookies.getAll();
           },
-        });
-        const { data, error } = await supabase.auth.getUser();
-        if (!error && data?.user) {
-          role = data.user.app_metadata?.role || data.user.role || "GUEST";
-        }
-      } catch {
-        // Preserve the existing private navigation fallback for now.
-        role = isEntry ? "GUEST" : quickRole;
+          setAll(cookiesToSet) {
+            cookiesToSet.forEach(({ name, value }) =>
+              request.cookies.set(name, value),
+            );
+            response = NextResponse.next({
+              request: { headers: request.headers },
+            });
+            cookiesToSet.forEach(({ name, value, options }) =>
+              response.cookies.set(name, value, {
+                ...options,
+                maxAge: value ? AUTH_COOKIE_MAX_AGE : 0,
+                sameSite: "lax",
+                secure:
+                  process.env.NODE_ENV === "production" ||
+                  request.nextUrl.protocol === "https:",
+              }),
+            );
+          },
+        },
+      });
+      const { data, error } = await supabase.auth.getUser();
+      if (!error) {
+        const role = data?.user?.app_metadata?.role || data?.user?.role;
+        decision = role === EXPECTED_ROLE ? "verified" : "rejected";
+      } else if ([400, 401, 403, 422].includes(error.status ?? 0)) {
+        decision = "rejected";
       }
+    } catch {
+      decision = "unavailable";
     }
   }
 
   if (isEntry) {
-    if (role !== EXPECTED_ROLE) return response;
+    if (decision !== "verified") return response;
     const target = new URL(DASHBOARD_PATH, request.url);
     const redirect = NextResponse.redirect(target);
     for (const cookie of response.cookies.getAll()) {
@@ -196,8 +228,14 @@ export async function middleware(request: NextRequest) {
     return redirect;
   }
 
-  if (role !== EXPECTED_ROLE) {
-    return NextResponse.redirect(new URL(LOGIN_PATH, request.url));
+  if (decision === "unavailable") return unavailableResponse();
+  if (decision === "rejected") {
+    const target = new URL(LOGIN_PATH, request.url);
+    const redirect = NextResponse.redirect(target);
+    for (const cookie of response.cookies.getAll()) {
+      redirect.cookies.set(cookie);
+    }
+    return redirect;
   }
 
   return response;

@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { computeCls, medianFinite, runtimeIdentity, measurementPortal, resolveBuildDirectory,
-  assertPortalLinks, assertBaselinePortal, workingTreeObservation, installLabObservers, compareLabReports, installInteractionObserver } = require('./landing-v3-measure.cjs');
+  assertPortalLinks, assertBaselinePortal, workingTreeObservation, installLabObservers, compareLabReports, installInteractionObserver, summarizeCoverage } = require('./landing-v3-measure.cjs');
 const vm = require('node:vm');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -347,4 +347,21 @@ test('passenger cabin diagnostic records distance and exact local resource witho
   assert.equal(lab.passengerCabinEvidence([], null, 844, 0), null);
   assert.equal(lab.passengerCabinEvidence([], { ...image, currentSrc: 'https://remote.invalid/cabin.webp' }, 844, 0), null);
   assert.equal(lab.passengerCabinEvidence([], { ...image, currentSrc: url.replace('tad-driver-passenger-cabin-v1', 'other') }, 844, 0), null);
+});
+
+test('coverage merges overlapping ranges and never reports source or query strings', () => {
+  const base = new URL('http://127.0.0.1:3003/');
+  const entries = [
+    { url: base.href + '_next/static/chunks/example.js?private-query=1', text: 'private-source-text',
+      ranges: [{ start: 0, end: 5 }, { start: 3, end: 8 }, { start: 10, end: 12 },
+        { start: -1, end: 4 }, { start: 12, end: 100 }, { start: 1.5, end: 4 }] },
+    { url: 'https://remote.invalid/_next/static/chunks/remote.js', text: 'remote', ranges: [{ start: 0, end: 6 }] },
+    { url: base.href + '_next/static/css/example.css', text: 'css-text', ranges: [] },
+    { url: '', text: 'anonymous', ranges: [] },
+  ];
+  const js = summarizeCoverage(entries, base, 'js');
+  assert.deepEqual(js, { entries: 1, sourceCodeUnits: 19, coveredCodeUnits: 10,
+    files: [{ path: '/_next/static/chunks/example.js', sourceCodeUnits: 19, coveredCodeUnits: 10 }] });
+  assert.equal(summarizeCoverage(entries, base, 'css').coveredCodeUnits, 0);
+  assert.doesNotMatch(JSON.stringify(js), /private-query|private-source|remote/);
 });

@@ -189,3 +189,13 @@ test("advertiser closing and simulator disclose the actual signup state without 
   assert.match(closing, /href=\{finalDestination\}[\s\S]*?aria-describedby="advertiser-final-hint"[\s\S]*?cta\(finalEvent, "final"\)/);
   assert.match(content, /Revisa tu configuración antes de solicitar una campaña\./);
 });
+
+test("Driver mobile example can be revisited without restarting or changing participation gates", () => {
+  const lab = read("apps/driver/components/landing/DriverEarningsLab.tsx");
+  const css = read("apps/driver/components/landing/driver-earnings-lab.module.css");
+  assert.match(lab, /href=\{signupEnabled \? "\/register" : "#como-participar"\}\s*aria-describedby="driver-lab-next-hint"/);
+  assert.match(lab, /<p id="driver-lab-next-hint" className=\{styles.nextHint\}>[\s\S]*?Registro público no disponible/);
+  assert.match(lab, /<a className=\{styles.adjustLink\} href="#driver-lab-ads">\s*Ajustar mi ejemplo\s*<\/a>/);
+  assert.match(css, /\.adjustLink \{ display: none; \}/);
+  assert.match(css, /@media \(max-width: 850px\) \{\s*\.adjustLink \{[\s\S]*?min-height: 44px;/);
+});

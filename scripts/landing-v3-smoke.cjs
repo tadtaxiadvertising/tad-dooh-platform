@@ -3180,7 +3180,7 @@ async function main() {
 
     await check('Focused animated CTA remains measurable during responsive and reduced-motion transitions', async () => {
       const samples = [];
-      for (const trigger of ['reduced-motion', 'compact-viewport']) {
+      for (const trigger of ['reduced-motion', 'compact-viewport', 'short-desktop']) {
         const transition = await browser.newContext({ viewport: { width: 1440, height: 1000 },
           reducedMotion: 'no-preference', serviceWorkers: 'block' });
         const transitionEvidence = evidenceCollector();
@@ -3227,8 +3227,10 @@ async function main() {
           assert.equal(before.ctaInViewport, true);
           if (trigger === 'reduced-motion') {
             await transitionPage.emulateMedia({ reducedMotion: 'reduce' });
-          } else {
+          } else if (trigger === 'compact-viewport') {
             await transitionPage.setViewportSize({ width: 390, height: 844 });
+          } else {
+            await transitionPage.setViewportSize({ width: 1440, height: 690 });
           }
           await story.locator('[data-tad-stage]').first().waitFor({ state: 'detached' });
           await transitionPage.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -3239,7 +3241,21 @@ async function main() {
           assert.equal(after.ctaFocused, true, trigger + ': equivalent editorial CTA retains focus');
           assert.equal(after.ctaInViewport, true, trigger + ': focused CTA must be on screen');
           assert.equal(await story.locator('article:visible').count(), 3);
-          samples.push({ trigger, before, after, focusPreserved: after.ctaFocused,
+          let restored = null;
+          if (trigger === 'short-desktop') {
+            // Restoring eligibility must not replace the editorial sequence
+            // once the visitor is already focused inside it.
+            await transitionPage.setViewportSize({ width: 1440, height: 1000 });
+            await transitionPage.locator('#motion-story[data-motion-deferred="true"]').waitFor({ state: 'attached' });
+            restored = await snapshot();
+            assert.equal(restored.ready, false);
+            assert.equal(restored.stageCount, 0);
+            assert.equal(restored.visibleCtaCount, 1);
+            assert.equal(restored.ctaFocused, true, 'Restored height must preserve the editorial CTA focus.');
+            assert.equal(restored.ctaInViewport, true, 'Restored height must keep the focused CTA visible.');
+            assert.equal(await story.locator('article:visible').count(), 3);
+          }
+          samples.push({ trigger, before, after, restored, focusPreserved: after.ctaFocused,
             scrollDeltaPx: after.scrollTop - before.scrollTop });
           // Use the transferred focus directly before any helper can refocus.
           await transitionPage.keyboard.press('Enter');
@@ -3249,7 +3265,7 @@ async function main() {
         } finally { await transition.close(); }
       }
       const report = { status: 'LOCAL FOCUSED CINEMATIC EXIT REGRESSION PASSED', samples,
-        limitation: 'Focus, CTA visibility and keyboard destination are regression gates. Scroll/geometry remain diagnostic; one fresh sample per trigger.' };
+        limitation: 'Focus, CTA visibility and keyboard destination are regression gates. Scroll/geometry remain diagnostic; one fresh sample per trigger, with a height restoration roundtrip.' };
       process.stdout.write('CINEMATIC_EXIT_PROFILE ' + JSON.stringify(report) + '\n');
       if (screenshots) fs.writeFileSync(path.join(screenshots, 'advertiser-cinematic-exit-profile.json'),
         JSON.stringify(report, null, 2) + '\n');

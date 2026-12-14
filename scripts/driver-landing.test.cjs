@@ -432,6 +432,11 @@ test('driver hero renders the local approved PNG through next/image with intrins
     node.type === 'ul' &&
     node.props['aria-label'] === 'Explora las tres oportunidades para conductores'),
     'Three opportunities remain directly interactive and visible after the taxi.');
+  const lead = nodes(intro).find(node => node.type === 'p' &&
+    typeof node.props.children === 'string' && node.props.children.includes('publicidad digital'));
+  assert.ok(lead, 'The acquisition intro must explain the physical service before the image.');
+  assert.match(lead.props.children, /pantalla para tus pasajeros/);
+  assert.match(lead.props.children, /campañas elegibles, ventas publicitarias aprobadas y conductores referidos activados/);
   const title = nodes(intro).find(node => node.type === 'h1');
   assert.equal(title.props.children[0], 'Tus viajes pueden generar');
   assert.equal(nodes(title).find(node => node.type === 'span').props.children, 'ingresos adicionales.');

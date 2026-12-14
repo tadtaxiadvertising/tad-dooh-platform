@@ -1527,6 +1527,36 @@ async function main() {
             'Unsupported scroll timelines retain a static caption.');
           process.stdout.write('DRIVER_PASSENGER_CAPTION_SCROLL unsupported: static fallback\n');
         }
+        // A user may change the OS motion preference with this page already open.
+        const motionState = async () => normalPage.evaluate(async () => {
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const captionStyle = getComputedStyle(document.querySelector('[data-driver-passenger-scene] figcaption'));
+          const accentStyle = getComputedStyle(document.querySelector('[data-driver-benefit-chapter]'), '::before');
+          return { reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+            caption: captionStyle.animationName, translate: captionStyle.translate,
+            opacity: captionStyle.opacity, visibility: captionStyle.visibility,
+            accent: accentStyle.animationName, transform: accentStyle.transform };
+        });
+        const beforePreference = await motionState();
+        assert.equal(beforePreference.reduced, false);
+        let reducedPreference;
+        try {
+          await normalPage.emulateMedia({ reducedMotion: 'reduce' });
+          reducedPreference = await motionState();
+          assert.deepEqual(reducedPreference, { reduced: true, caption: 'none',
+            translate: 'none', opacity: '1', visibility: 'visible', accent: 'none',
+            transform: 'none' }, 'Live preference change must remove both decorative scroll animations.');
+        } finally {
+          await normalPage.emulateMedia({ reducedMotion: 'no-preference' });
+        }
+        const restoredPreference = await motionState();
+        assert.equal(restoredPreference.reduced, false);
+        assert.equal(restoredPreference.caption, beforePreference.caption);
+        assert.equal(restoredPreference.accent, beforePreference.accent);
+        assert.equal(restoredPreference.opacity, '1');
+        assert.equal(restoredPreference.visibility, 'visible');
+        process.stdout.write('DRIVER_LIVE_MOTION_PREFERENCE ' +
+          JSON.stringify({ before: beforePreference, reduced: reducedPreference, restored: restoredPreference }) + '\n');
         await normalPage.setViewportSize({ width: 1440, height: 1000 });
         await assertAmountFeedback(normalPage, { outputSelector: amountSelector,
           inputSelector: '#driver-lab-ads', nextValue: 9, nextAmount: 5500 });

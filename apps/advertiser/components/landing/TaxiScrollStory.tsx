@@ -59,6 +59,7 @@ function TaxiScrollStory({ city, brandName, onQrClick }: StoryProps) {
       animatedFocused.current =
         event.target instanceof Node &&
         !!sectionRef.current?.contains(event.target) &&
+        event.target !== sectionRef.current &&
         event.target !== editorialCta.current;
     };
     const onFocusOut = (event: FocusEvent) => {
@@ -125,6 +126,7 @@ function TaxiScrollStory({ city, brandName, onQrClick }: StoryProps) {
   return (
     <section
       id="motion-story"
+      tabIndex={-1}
       ref={sectionRef}
       className={styles.section}
       data-motion-ready={Stage ? "true" : undefined}

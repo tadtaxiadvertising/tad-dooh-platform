@@ -99,7 +99,8 @@
 .section:not([data-motion-ready="true"]) .staticCard p { color:#65655f; margin:0; }
 
 /* Stabilization: fixed nav must not occlude sticky content or anchor targets. */
-.section { scroll-margin-top: 90px; }
+/* Match the other desktop fragment targets and clear the 94px header. */
+.section { scroll-margin-top: 110px; }
 .sticky { top: 90px; height: calc(100svh - 90px); min-height: 0; }
 /* Screen-reader chapters are always available when the animated stage is shown.
    Do not hide this content using display:none, opacity:0 or aria-hidden. */

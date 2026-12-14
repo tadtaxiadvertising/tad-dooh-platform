@@ -173,7 +173,8 @@ test("white editorial text tones meet WCAG AA contrast", () => {
   assert.match(css, /h1 > span\) \{ color: #171717; \}/);
   assert.match(storyCss, /\.staticCard > span \{ color: #525252; \}/);
   assert.match(storyCss, /\.sticky \{ top: 90px; height: calc\(100svh - 90px\); min-height: 0; \}/);
-  assert.match(storyCss, /\.section \{ scroll-margin-top: 90px; \}/);
+  assert.match(storyCss, /\.section \{ scroll-margin-top: 110px; \}/);
+  assert.match(storyCss, /@media \(max-width: 900px\) \{\s*\.section \{ scroll-margin-top: 78px; \}\s*\}/);
 });
 
 test("exterior photography keeps local lazy assets and original art fallback", () => {

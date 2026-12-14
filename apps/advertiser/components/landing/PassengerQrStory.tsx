@@ -195,6 +195,7 @@ export default function PassengerQrStory({
       className={styles.section}
       id="interaccion-qr"
       aria-labelledby="qr-story-title"
+      tabIndex={-1}
     >
       <div className={styles.intro}>
         <div>

@@ -832,6 +832,10 @@ test('simulator introduction offers the same gated campaign handoff as the resul
     harness.control('campaign-production').onChange({ target: { checked: true } });
     harness.render();
     const intro = harness.control('campaign-intro-next');
+    assert.equal(intro['aria-describedby'], 'campaign-intro-hint');
+    assert.equal(harness.control('campaign-intro-hint').children, signupEnabled
+      ? 'Revisa tu configuración y confirma la producción opcional en el registro.'
+      : 'Acceso para anunciantes registrados. La simulación no crea ni guarda una campaña en tu cuenta.');
     assert.equal(intro.href, harness.control('campaign-next').href);
     const url = new URL(intro.href, 'https://fixture.invalid');
     assert.equal(url.pathname, signupEnabled ? '/advertiser/onboarding' : '/advertiser/login');

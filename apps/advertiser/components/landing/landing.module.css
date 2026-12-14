@@ -918,7 +918,8 @@
   .landing :global(.landing-hero-copy > .landing-lead) { margin-bottom: 14px; }
 }
 
-/* Native fragment navigation focuses the named budget region for keyboard users. */
+/* Native fragment navigation focuses named light editorial regions for keyboard users. */
+.landing :global(#interaccion-qr:focus-visible),
 .landing :global(#experiencia:focus-visible) {
   outline: 3px solid #171717;
   outline-offset: -3px;

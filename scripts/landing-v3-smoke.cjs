@@ -397,6 +397,16 @@ async function assertCinematicNext(page, label) {
     const rect = heading.getBoundingClientRect();
     return top >= Math.max(0, headerBottom) - 2 && rect.top >= 0 && rect.top < innerHeight;
   });
+  const qrRegion = page.locator('#interaccion-qr');
+  await page.waitForFunction(() => document.activeElement === document.getElementById('interaccion-qr'));
+  assert.equal(await qrRegion.getAttribute('tabindex'), '-1', label);
+  const focusStyle = await qrRegion.evaluate(element => {
+    const style = getComputedStyle(element);
+    return { visible: element.matches(':focus-visible'), color: style.outlineColor,
+      width: style.outlineWidth, style: style.outlineStyle };
+  });
+  assert.deepEqual(focusStyle, { visible: true, color: 'rgb(23, 23, 23)',
+    width: '3px', style: 'solid' }, label + ': native QR region receives visible focus');
   assert.equal(await page.locator('#hero-brand-name').inputValue(), before, label + ': brand preserved');
   assert.equal(await page.locator('#budget-total').innerText(), price, label + ': budget unchanged');
   const direct = page.locator('#interaccion-qr a[href="#experiencia"]');
@@ -1418,6 +1428,9 @@ async function main() {
             document.documentElement.style.scrollBehavior = 'auto';
           });
           await assertCinematicNext(page, 'Static narrative ' + width);
+          await page.keyboard.press('Tab');
+          assert.equal(await page.locator('#interaccion-qr').getByRole('button', { name: 'Restaurante', exact: true })
+            .evaluate(element => document.activeElement === element), true, 'Next Tab reaches the first QR control at ' + width);
           await assertNoHorizontalOverflow(page, 'Narrative next ' + width);
         }
       } finally {
@@ -3352,6 +3365,9 @@ async function main() {
           document.documentElement.style.scrollBehavior = 'auto';
         });
         await assertCinematicNext(staticPage, 'No-JS narrative');
+        await staticPage.keyboard.press('Tab');
+        assert.equal(await staticPage.locator('#interaccion-qr').getByRole('button', { name: 'Restaurante', exact: true })
+          .evaluate(element => document.activeElement === element), true, 'No-JS next Tab reaches the first QR control');
         await assertNoSideEffects(noJs, noJsEvidence);
       } finally { await noJs.close(); }
     });

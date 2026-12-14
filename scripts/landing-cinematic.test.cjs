@@ -191,6 +191,9 @@ test("Advertiser QR story uses a local image and reversible example previews wit
   assert.match(story, /Simular escaneo del QR/);
   assert.match(story, /Reiniciar demostración/);
   assert.match(css, /\.scanButton:focus-visible/);
+  assert.match(story, /id="qr-demo-destination"\s+tabIndex=\{-1\}/);
+  assert.match(css, /\.visual \.destination:focus-visible \{ outline: 3px solid #171717; outline-offset: -4px; \}/);
+  assert.match(css, /\.visual\[data-scanned="true"\] \.destination \{ box-shadow: inset 0 0 0 2px #15803d; \}/);
   assert.match(story, /aria-live="polite"/);
   assert.match(story, /loading="lazy"/);
   assert.match(story, /src="\/qr-passenger-journey\.svg"/);

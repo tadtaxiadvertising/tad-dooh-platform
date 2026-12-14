@@ -549,6 +549,7 @@ export default function LandingPage() {
                 id="campaign-intro-next"
                 className="landing-button landing-button-light"
                 href={finalDestination}
+                aria-describedby="campaign-intro-hint"
                 onClick={() => cta(finalEvent, "simulator_intro")}
               >
                 {links.signupEnabled
@@ -556,10 +557,10 @@ export default function LandingPage() {
                   : "Entrar a mi portal"}{" "}
                 <ArrowUpRight size={18} aria-hidden="true" />
               </a>
-              <p className="landing-disclaimer">
+              <p id="campaign-intro-hint" className="landing-disclaimer">
                 {links.signupEnabled
                   ? "Revisa tu configuración y confirma la producción opcional en el registro."
-                  : "El portal sigue disponible para anunciantes registrados."}
+                  : "Acceso para anunciantes registrados. La simulación no crea ni guarda una campaña en tu cuenta."}
               </p>
             </div>
             <div className="landing-preview">

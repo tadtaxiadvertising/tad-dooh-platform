@@ -975,6 +975,9 @@ async function assertAdvertiserLinks(page) {
   const intro = page.locator('#campaign-intro-next');
   assert.equal(await intro.count(), 1);
   assert.equal(new URL(await intro.getAttribute('href'), page.url()).pathname, '/advertiser/login');
+  assert.equal(await intro.getAttribute('aria-describedby'), 'campaign-intro-hint');
+  assert.equal(await page.locator('#campaign-intro-hint').innerText(),
+    'Acceso para anunciantes registrados. La simulación no crea ni guarda una campaña en tu cuenta.');
 }
 
 async function main() {

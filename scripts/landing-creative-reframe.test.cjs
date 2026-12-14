@@ -172,7 +172,9 @@ test("advertiser simulator concise copy preserves all material commercial bounda
   }
   assert.match(simulator, /Configura tu presupuesto\./);
   assert.match(simulator, /Revisa tu configuración y confirma la producción opcional en el registro\./);
-  assert.match(simulator, /El portal sigue disponible para anunciantes registrados\./);
+  assert.match(simulator, /Acceso para anunciantes registrados\. La simulación no crea ni guarda una campaña en tu cuenta\./);
+  assert.match(simulator, /id="campaign-intro-next"[\s\S]*?aria-describedby="campaign-intro-hint"[\s\S]*?cta\(finalEvent, "simulator_intro"\)/);
+  assert.match(simulator, /<p id="campaign-intro-hint" className="landing-disclaimer">\s*\{links.signupEnabled\s*\?\s*"Revisa tu configuración y confirma la producción opcional en el registro\."\s*:\s*"Acceso para anunciantes registrados\. La simulación no crea ni guarda una campaña en tu cuenta\."\}/);
   assert.match(simulator, /id="campaign-intro-next"[\s\S]*?href=\{finalDestination\}[\s\S]*?cta\(finalEvent, "simulator_intro"\)/);
   assert.match(simulator, /id="campaign-next"[\s\S]*?href=\{finalDestination\}[\s\S]*?cta\(finalEvent, "simulator_result"\)/);
   assert.doesNotMatch(simulator, /La simulación no reserva pantallas\./);

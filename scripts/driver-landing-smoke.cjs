@@ -202,17 +202,26 @@ async function assertDriverNarrowHeroViewport(page, label) {
   process.stdout.write('DRIVER_NARROW_HERO ' + detail + '\n');
 }
 
-// Diagnostic only: a short viewport is not a failed 844px viewport.
-// No timing thresholds or requirement to hide content to fit the fold.
+// Compare the same width at normal and compact heights. Keep content readable;
+// the smallest screens may still need scrolling to reach the complete photo.
 async function observeDriverCompactHeights(page, label, screenshots) {
   const original = page.viewportSize();
   try {
     for (const viewport of [{ width: 320, height: 568 }, { width: 360, height: 640 },
       { width: 390, height: 667 }]) {
+      await page.setViewportSize({ width: viewport.width, height: 844 });
+      const normal = await observeDriverHeroViewport(page);
       await page.setViewportSize(viewport);
       const scenario = label + ' ' + viewport.width + 'x' + viewport.height;
       const geometry = await observeDriverHeroViewport(page);
-      process.stdout.write('DRIVER_COMPACT_HERO ' + scenario + ': ' + JSON.stringify(geometry) + '\n');
+      const imageEarlierPx = normal.imageTop - geometry.imageTop;
+      assert.ok(imageEarlierPx >= 12, scenario + ': reclaim vertical whitespace without requiring a full photo above fold.');
+      assert.ok(Math.abs(normal.imageHeight - geometry.imageHeight) <= 1, scenario + ': preserve photo scale.');
+      assert.ok(geometry.ctaTop >= 0 && geometry.ctaBottom <= geometry.viewportHeight &&
+        geometry.ctaBottom <= normal.ctaBottom, scenario + ': primary action stays visible and no later.');
+      assert.deepEqual(geometry.targets, normal.targets, scenario + ': preserve touch target dimensions.');
+      assert.ok(geometry.targets.every(height => height >= 44), scenario + ': touch targets remain accessible.');
+      process.stdout.write('DRIVER_COMPACT_HERO ' + scenario + ': ' + JSON.stringify({ ...geometry, imageEarlierPx }) + '\n');
       await assertNoHorizontalOverflow(page, scenario);
       if (screenshots) await page.screenshot({ path: path.join(screenshots,
         'driver-landing-compact-' + viewport.width + 'x' + viewport.height + '-' + label + '.png') });

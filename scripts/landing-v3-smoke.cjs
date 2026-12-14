@@ -424,6 +424,36 @@ async function assertQrUnderlay(page, label) {
   return info;
 }
 
+async function assertCinematicEntry(page, label) {
+  const entry = page.locator('#hero-story');
+  const story = page.locator('#motion-story');
+  const before = await page.locator('#hero-brand-name').inputValue();
+  const price = await page.locator('#budget-total').innerText();
+  assert.equal(await entry.getAttribute('href'), '#motion-story', label);
+  await entry.press('Enter');
+  await page.waitForFunction(() => location.hash === '#motion-story' &&
+    document.activeElement === document.getElementById('motion-story'));
+  assert.equal(await story.getAttribute('tabindex'), '-1', label);
+  const focus = await story.evaluate(element => {
+    const style = getComputedStyle(element);
+    return { visible: element.matches(':focus-visible'), color: style.outlineColor,
+      width: style.outlineWidth, style: style.outlineStyle };
+  });
+  assert.deepEqual(focus, { visible: true, color: 'rgb(23, 23, 23)',
+    width: '3px', style: 'solid' }, label + ': native narrative region receives visible focus');
+  await page.waitForFunction(() => {
+    const top = document.getElementById('motion-story').getBoundingClientRect().top;
+    const header = document.querySelector('.landing-header').getBoundingClientRect().bottom;
+    return top >= Math.max(0, header) - 2 && top < innerHeight;
+  });
+  await page.keyboard.press('Tab');
+  const next = story.getByRole('link', { name: 'Ver la interacción QR', exact: true });
+  assert.equal(await next.evaluate(element => document.activeElement === element), true,
+    label + ': next Tab reaches the narrative action');
+  assert.equal(await page.locator('#hero-brand-name').inputValue(), before, label);
+  assert.equal(await page.locator('#budget-total').innerText(), price, label);
+}
+
 async function assertCinematicNext(page, label) {
   const story = page.locator('#motion-story');
   const next = story.getByRole('link', { name: 'Ver la interacción QR', exact: true });
@@ -1474,6 +1504,7 @@ async function main() {
             history.replaceState(history.state, '', location.pathname + location.search);
             document.documentElement.style.scrollBehavior = 'auto';
           });
+          await assertCinematicEntry(page, 'Static narrative entry ' + width);
           await assertCinematicNext(page, 'Static narrative ' + width);
           await page.keyboard.press('Tab');
           assert.equal(await page.locator('#interaccion-qr').getByRole('button', { name: 'Restaurante', exact: true })
@@ -3279,6 +3310,8 @@ async function main() {
           })) };
         });
         const cinematicEvents = () => normalPage.evaluate(() => window.__cinematicCtaEvents.filter(event => event.name === 'cta_clicked'));
+        await assertCinematicEntry(normalPage, 'Animated desktop narrative entry');
+        assert.equal(await motionStory.getAttribute('data-motion-ready'), 'true');
         await assertCinematicNext(normalPage, 'Animated desktop narrative before consent');
         assert.equal((await cinematicEvents()).length, 0);
         await normalPage.getByRole('button', { name: 'Configuración de cookies', exact: true }).click();
@@ -3484,6 +3517,7 @@ async function main() {
         await staticPage.evaluate(() => {
           document.documentElement.style.scrollBehavior = 'auto';
         });
+        await assertCinematicEntry(staticPage, 'No-JS narrative entry');
         await assertCinematicNext(staticPage, 'No-JS narrative');
         await staticPage.keyboard.press('Tab');
         assert.equal(await staticPage.locator('#interaccion-qr').getByRole('button', { name: 'Restaurante', exact: true })

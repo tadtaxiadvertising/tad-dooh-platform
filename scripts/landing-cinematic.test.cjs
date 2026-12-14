@@ -359,6 +359,14 @@ test("cinematic engine is imported only by eligible clients and editorial SSR re
   assert.match(stage, /<LazyMotion features=\{domAnimation\} strict>/);
 });
 
+test("native narrative entry focuses its named region without treating it as the animated CTA", () => {
+  const shell = read("apps/advertiser/components/landing/TaxiScrollStory.tsx");
+  const css = read("apps/advertiser/components/landing/landing.module.css");
+  assert.match(shell, /id="motion-story"\s+tabIndex=\{-1\}/);
+  assert.match(shell, /event.target !== sectionRef.current &&\s*event.target !== editorialCta.current/);
+  assert.match(css, /#motion-story:focus-visible\)[\s\S]*?#experiencia:focus-visible\)\s*\{\s*outline: 3px solid #171717;/);
+});
+
 test("static fallback does not override the common editorial reading scale", () => {
   const css = read("apps/advertiser/components/landing/taxi-scroll-story.module.css");
   const fallback = css.match(/\.section:not\(\[data-motion-ready="true"\]\) \.staticCard p \{([^}]+)\}/);

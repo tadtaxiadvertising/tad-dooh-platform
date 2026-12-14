@@ -927,6 +927,7 @@
 }
 
 /* Native fragment navigation focuses named light editorial regions for keyboard users. */
+.landing :global(#motion-story:focus-visible),
 .landing :global(#interaccion-qr:focus-visible),
 .landing :global(#experiencia:focus-visible) {
   outline: 3px solid #171717;

@@ -133,7 +133,7 @@ test("hero previews illustrate meaningful selections without changing commercial
     assert.match(scene, new RegExp(objective + ":"));
   }
   assert.match(content, /headline: \["Anuncia tu negocio", "en pantallas dentro de taxis\."\]/);
-  assert.match(content, /lead: "Con un código QR en tu anuncio,/);
+  assert.match(content, /lead: "Si tu anuncio incluye un código QR, los pasajeros pueden escanearlo y explorar tu promoción en su celular\."/);
   assert.equal(content.includes('lead: "Anuncia tu negocio en pantallas dentro de taxis.'), false);
   assert.match(advertiserCss, /landing-stage-objective select:focus-visible/);
   assert.match(driver, /selected\.journey\.map/);

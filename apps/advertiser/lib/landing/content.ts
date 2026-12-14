@@ -11,7 +11,7 @@ export const ROLE_CONTENT = {
   advertiser: {
     eyebrow: "TU NEGOCIO, EN EL RECORRIDO",
     headline: ["Anuncia tu negocio", "en pantallas dentro de taxis."],
-    lead: "Con un código QR en tu anuncio, los pasajeros interesados pueden descubrir tu promoción desde sus celulares. Simula tu inversión sin crear una cuenta.",
+    lead: "Si tu anuncio incluye un código QR, los pasajeros pueden escanearlo y explorar tu promoción en su celular.",
     heroCta: "Explorar mi campaña",
     title: "Que tu marca salga a la calle.",
     description:

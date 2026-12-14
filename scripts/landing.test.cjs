@@ -47,6 +47,17 @@ test('advertiser public landing has only one audience and the onboarding engine'
   assert.doesNotMatch(metadata, /conductor|flota|taxista/i);
 });
 
+test('advertiser hero explains optional QR interaction and retains the no-account disclosure', () => {
+  const { ROLE_CONTENT } = loadTs('apps/advertiser/lib/landing/content.ts');
+  assert.equal(ROLE_CONTENT.advertiser.lead,
+    'Si tu anuncio incluye un código QR, los pasajeros pueden escanearlo y explorar tu promoción en su celular.');
+  const landing = fs.readFileSync(path.resolve(__dirname, '..',
+    'apps/advertiser/components/landing/LandingPage.tsx'), 'utf8');
+  assert.match(landing, /<p className="landing-lead">\{content\.lead\}<\/p>/);
+  const proof = landing.split('className="landing-hero-proof"')[1].split('</div>')[0];
+  assert.match(proof, /Explora sin crear una cuenta\. Datos ilustrativos y tarifas\s+sujetas a validación\./);
+});
+
 test('public advertiser onboarding requires production opt-in and retains exact flag', () => {
   const page = fs.readFileSync(path.resolve(__dirname, '..',
     'apps/advertiser/pages/advertiser/onboarding.tsx'), 'utf8');

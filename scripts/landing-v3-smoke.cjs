@@ -209,20 +209,33 @@ async function assertMobileHeroViewport(page, scenario, photoReady = false) {
   process.stdout.write('MOBILE_HERO_VIEWPORT ' + detail + '\n');
 }
 
-// Diagnose short screens separately: do not impose the 844px photo-coverage gate
-// on a smaller viewport or trade away readable copy to satisfy an artificial fold.
+// Compare the same width at 844px before measuring compact spacing. Keep
+// photo coverage diagnostic rather than shrinking readable copy to force a fold.
 async function observeAdvertiserCompactHeights(page, mode, screenshots, photoReady = false) {
   const original = page.viewportSize();
   try {
     for (const { width, height } of [{ width: 320, height: 568 }, { width: 360, height: 640 },
       { width: 390, height: 667 }]) {
+      await page.setViewportSize({ width, height: 844 });
+      const baselineLabel = 'Advertiser ' + mode + ' ' + width + 'x844 baseline';
+      if (photoReady) await assertCabinPhoto(page, baselineLabel);
+      const baseline = await observeMobileHeroViewport(page);
       await page.setViewportSize({ width, height });
       const label = 'Advertiser ' + mode + ' ' + width + 'x' + height;
       if (photoReady) await assertCabinPhoto(page, label);
       else assert.equal(await page.locator('[data-photo-ready]').count(), 0, label);
       const geometry = await observeMobileHeroViewport(page);
-      const detail = label + ': ' + JSON.stringify(geometry);
+      const sceneEarlierPx = baseline.scene.top - geometry.scene.top;
+      const screenEarlierPx = baseline.screen.top - geometry.screen.top;
+      const detail = label + ': ' + JSON.stringify({ ...geometry, sceneEarlierPx, screenEarlierPx });
       process.stdout.write('ADVERTISER_COMPACT_HERO ' + detail + '\n');
+      assert.ok(sceneEarlierPx >= 20 && screenEarlierPx >= 20, 'Recover compact hero whitespace: ' + detail);
+      assert.ok(Math.abs(geometry.scene.height - baseline.scene.height) <= 1, 'Keep scene dimensions: ' + detail);
+      assert.ok(Math.abs(geometry.screen.height - baseline.screen.height) <= 1, 'Keep screen dimensions: ' + detail);
+      assert.equal(geometry.headingFont, baseline.headingFont, detail);
+      assert.equal(geometry.leadFont, baseline.leadFont, detail);
+      assert.deepEqual(geometry.targets, baseline.targets, detail);
+      assert.ok(geometry.cta.bottom <= baseline.cta.bottom, 'CTA must not move later: ' + detail);
       assert.equal(geometry.viewportHeight, height, detail);
       assert.equal(geometry.targets.length, 5, detail);
       assert.ok(geometry.targets.every(target => target >= 44), 'Compact touch targets: ' + detail);

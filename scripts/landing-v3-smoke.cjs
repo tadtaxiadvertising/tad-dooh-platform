@@ -432,7 +432,14 @@ async function assertCinematicEntry(page, label) {
   assert.equal(await entry.getAttribute('href'), '#motion-story', label);
   await entry.press('Enter');
   await page.waitForFunction(() => location.hash === '#motion-story' &&
-    document.activeElement === document.getElementById('motion-story'));
+    document.activeElement === document.getElementById('motion-story')).catch(async error => {
+    const state = await story.evaluate(element => ({
+      hashMatches: location.hash === '#motion-story',
+      targetFocused: document.activeElement === element,
+      focusTag: document.activeElement?.tagName,
+    }));
+    throw new Error(label + ': native narrative focus failed: ' + JSON.stringify(state), { cause: error });
+  });
   assert.equal(await story.getAttribute('tabindex'), '-1', label);
   const focus = await story.evaluate(element => {
     const style = getComputedStyle(element);
@@ -445,6 +452,14 @@ async function assertCinematicEntry(page, label) {
     const top = document.getElementById('motion-story').getBoundingClientRect().top;
     const header = document.querySelector('.landing-header').getBoundingClientRect().bottom;
     return top >= Math.max(0, header) - 2 && top < innerHeight;
+  }).catch(async error => {
+    const geometry = await story.evaluate(element => ({
+      top: element.getBoundingClientRect().top,
+      headerBottom: document.querySelector('.landing-header').getBoundingClientRect().bottom,
+      scrollMargin: getComputedStyle(element).scrollMarginTop,
+      viewportHeight: innerHeight,
+    }));
+    throw new Error(label + ': narrative header clearance failed: ' + JSON.stringify(geometry), { cause: error });
   });
   await page.keyboard.press('Tab');
   const next = story.getByRole('link', { name: 'Ver la interacción QR', exact: true });

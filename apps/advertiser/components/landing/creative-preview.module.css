@@ -37,6 +37,9 @@
   .section :global(#creative-preview-title) { scroll-margin-top: 88px; }
 }
 
+/* The native fragment target shares the light editor's dark focus indicator. */
+.section :global(#creative-preview-title:focus-visible) { outline:3px solid #171717; outline-offset:3px; }
+
 /* Keep keyboard focus visible on the light editor and targets usable on mobile. */
 .editor :is(button,input,a):focus-visible { outline:3px solid #171717; outline-offset:3px; }
 .selected button { min-height:44px; min-width:64px; flex-shrink:0; }

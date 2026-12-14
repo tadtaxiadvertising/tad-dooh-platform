@@ -424,6 +424,36 @@ async function assertQrUnderlay(page, label) {
   return info;
 }
 
+async function assertCreativeEntry(page, label) {
+  const entry = page.locator('#interaccion-qr a[href="#creative-preview-title"]');
+  const heading = page.locator('#creative-preview-title');
+  const before = await page.locator('#hero-brand-name').inputValue();
+  const price = await page.locator('#budget-total').innerText();
+  await entry.press('Enter');
+  await page.waitForURL(url => url.hash === '#creative-preview-title');
+  await page.waitForFunction(() => document.activeElement === document.getElementById('creative-preview-title'));
+  assert.equal(await heading.getAttribute('tabindex'), '-1', label);
+  const state = await heading.evaluate(element => {
+    const style = getComputedStyle(element);
+    return { visible: element.matches(':focus-visible'), color: style.outlineColor,
+      width: style.outlineWidth, style: style.outlineStyle,
+      top: element.getBoundingClientRect().top,
+      bottom: element.getBoundingClientRect().bottom,
+      headerBottom: document.querySelector('.landing-header').getBoundingClientRect().bottom,
+      scrollMargin: style.scrollMarginTop, viewportHeight: innerHeight };
+  });
+  const { visible, color, width, style, ...geometry } = state;
+  assert.deepEqual({ visible, color, width, style },
+    { visible: true, color: 'rgb(23, 23, 23)', width: '3px', style: 'solid' }, label);
+  // Record native fragment placement separately: do not infer clearance from the CSS margin.
+  process.stdout.write('CREATIVE_ENTRY_GEOMETRY ' + label + ': ' + JSON.stringify(geometry) + '\n');
+  await page.keyboard.press('Tab');
+  assert.equal(await page.locator('#creative-preview-file').evaluate(el => document.activeElement === el), true,
+    label + ': next Tab reaches the local file selector');
+  assert.equal(await page.locator('#hero-brand-name').inputValue(), before, label);
+  assert.equal(await page.locator('#budget-total').innerText(), price, label);
+}
+
 async function assertCinematicEntry(page, label) {
   const entry = page.locator('#hero-story');
   const story = page.locator('#motion-story');
@@ -1715,6 +1745,18 @@ async function main() {
         }
         await assertNoSideEffects(journey, journeyEvidence);
       } finally { await journey.close(); }
+    });
+
+    await check('QR creative entry keeps a dark native heading focus and reaches the local file selector', async () => {
+      const original = page.viewportSize();
+      try {
+        for (const width of [390, 1440]) {
+          await page.setViewportSize({ width, height: width >= 1440 ? 1000 : 844 });
+          await assertCreativeEntry(page, 'Creative entry reduced-motion ' + width);
+        }
+      } finally {
+        if (original) await page.setViewportSize(original);
+      }
     });
 
     await check('Creative Studio keeps keyboard focus and previews a local image', async () => {
@@ -3537,6 +3579,7 @@ async function main() {
         await staticPage.keyboard.press('Tab');
         assert.equal(await staticPage.locator('#interaccion-qr').getByRole('button', { name: 'Restaurante', exact: true })
           .evaluate(element => document.activeElement === element), true, 'No-JS next Tab reaches the first QR control');
+        await assertCreativeEntry(staticPage, 'Creative entry no-JS');
         await assertNoSideEffects(noJs, noJsEvidence);
       } finally { await noJs.close(); }
     });

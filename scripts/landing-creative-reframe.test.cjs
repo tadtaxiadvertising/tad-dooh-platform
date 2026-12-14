@@ -183,7 +183,7 @@ test("advertiser closing and simulator disclose the actual signup state without 
   const landing = read("apps/advertiser/components/landing/LandingPage.tsx");
   const content = read("apps/advertiser/lib/landing/content.ts");
   assert.match(landing, /const finalDestination = links.signupEnabled\s*\? signupDestination\s*:\s*advertiserDestination/);
-  assert.match(landing, /const nextHint = links.signupEnabled[\s\S]*?Registro público no disponible\. Acceso para anunciantes registrados\./);
+  assert.match(landing, /const nextHint = links.signupEnabled\s*\?\s*"Podrás revisar tu configuración antes de solicitar la campaña\."\s*:\s*"Registro público no disponible\. La simulación no crea ni guarda una campaña en tu cuenta\.";/);
   assert.match(landing, /id="campaign-next"[\s\S]*?aria-describedby="campaign-next-hint"/);
   assert.match(landing, /<p id="campaign-next-hint">\{nextHint\}<\/p>/);
   const closing = landing.split('aria-labelledby="final-title"')[1].split("</section>")[0];

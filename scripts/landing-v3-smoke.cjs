@@ -1593,6 +1593,7 @@ async function main() {
           total: document.querySelector('#budget-total').textContent,
           destination: document.querySelector('#campaign-next').getAttribute('href'),
           disclosure: document.querySelector('#budget-total-notice').textContent,
+          hint: document.querySelector('#campaign-next-hint').textContent,
           promotion: document.querySelector('#interaccion-qr [data-promotion]').getAttribute('data-promotion'),
           scanned: document.querySelector('#interaccion-qr [data-scanned]').getAttribute('data-scanned'),
         }));
@@ -1607,6 +1608,8 @@ async function main() {
         assert.equal(before.promotion, 'comercio');
         assert.equal(before.scanned, 'true');
         assert.equal(before.destination, '/advertiser/login');
+        assert.match(before.hint, /La simulación no crea ni guarda una campaña en tu cuenta/);
+        assert.equal(await visitor.locator('#campaign-next').getAttribute('aria-describedby'), 'campaign-next-hint');
         const toBudget = qr.getByRole('link', { name: 'Simula tu campaña', exact: true });
         for (let visit = 0; visit < 2; visit += 1) {
           await toBudget.press('Enter');
@@ -2483,7 +2486,8 @@ async function main() {
       const next = panel.locator('#campaign-next');
       assert.equal(await next.getAttribute('href'), '/advertiser/login');
       assert.equal(await next.getAttribute('aria-describedby'), 'campaign-next-hint');
-      assert.match(await panel.locator('#campaign-next-hint').innerText(), /Registro público no disponible/);
+      assert.match(await panel.locator('#campaign-next-hint').innerText(),
+        /Registro público no disponible\. La simulación no crea ni guarda una campaña en tu cuenta\./);
       const closing = page.locator('section[aria-labelledby="final-title"]');
       assert.equal(await closing.locator('h2').innerText(), '¿Ya tienes cuenta de anunciante?');
       const finalAction = closing.locator('a.landing-button-primary');

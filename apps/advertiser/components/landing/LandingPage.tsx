@@ -173,7 +173,7 @@ export default function LandingPage() {
     : "Ingresar al portal";
   const nextHint = links.signupEnabled
     ? "Podrás revisar tu configuración antes de solicitar la campaña."
-    : "Registro público no disponible. Acceso para anunciantes registrados.";
+    : "Registro público no disponible. La simulación no crea ni guarda una campaña en tu cuenta.";
   function recordSimulatorEngagement() {
     if (simulatorEngaged.current || !hasCookieConsent("analytics")) return;
     simulatorEngaged.current = trackAnalyticsEvent("simulator_engaged", {

@@ -156,16 +156,14 @@ async function assertAdvertiserHeaderFlow(page, scenario) {
 }
 
 // Assess the first viewport at normal zoom, not a full-page screenshot.
-async function assertMobileHeroViewport(page, scenario, photoReady = false) {
-  const width = page.viewportSize().width;
-  if (![320, 360, 390, 430].includes(width)) return;
+async function observeMobileHeroViewport(page) {
   await page.evaluate(async () => {
     await document.fonts.ready;
     const copy = document.querySelector('.landing-hero-copy');
     await Promise.allSettled(copy.getAnimations({ subtree: true }).map(animation => animation.finished));
     window.scrollTo({ top: 0, behavior: 'instant' });
   });
-  const geometry = await page.evaluate(() => {
+  return page.evaluate(() => {
     const rect = selector => {
       const box = document.querySelector(selector).getBoundingClientRect();
       return { top: box.top, bottom: box.bottom, height: box.height };
@@ -176,12 +174,18 @@ async function assertMobileHeroViewport(page, scenario, photoReady = false) {
     const screen = rect('.landing-hero-stage .landing-screen');
     return { viewportHeight: innerHeight, header: rect('.landing-header'),
       cta: rect('.landing-hero-actions .landing-button'), sceneVisible: visibleHeight(scene),
-      screenVisible: visibleHeight(screen), screenHeight: screen.height,
+      scene, screen, screenVisible: visibleHeight(screen), screenHeight: screen.height,
       screenVisibleRatio: screen.height > 0 ? visibleHeight(screen) / screen.height : 0,
       targets: controls.map(node => node.getBoundingClientRect().height),
       headingFont: parseFloat(getComputedStyle(document.querySelector('#hero-title')).fontSize),
       leadFont: parseFloat(getComputedStyle(document.querySelector('.landing-hero-copy > .landing-lead')).fontSize) };
   });
+}
+
+async function assertMobileHeroViewport(page, scenario, photoReady = false) {
+  const width = page.viewportSize().width;
+  if (![320, 360, 390, 430].includes(width)) return;
+  const geometry = await observeMobileHeroViewport(page);
   const detail = scenario + ': ' + JSON.stringify(geometry);
   assert.equal(geometry.targets.length, 5, detail);
   assert.ok(geometry.targets.every(height => height >= 44), 'Mobile touch targets: ' + detail);
@@ -203,6 +207,36 @@ async function assertMobileHeroViewport(page, scenario, photoReady = false) {
     }
   }
   process.stdout.write('MOBILE_HERO_VIEWPORT ' + detail + '\n');
+}
+
+// Diagnose short screens separately: do not impose the 844px photo-coverage gate
+// on a smaller viewport or trade away readable copy to satisfy an artificial fold.
+async function observeAdvertiserCompactHeights(page, mode, screenshots, photoReady = false) {
+  const original = page.viewportSize();
+  try {
+    for (const { width, height } of [{ width: 320, height: 568 }, { width: 360, height: 640 },
+      { width: 390, height: 667 }]) {
+      await page.setViewportSize({ width, height });
+      const label = 'Advertiser ' + mode + ' ' + width + 'x' + height;
+      if (photoReady) await assertCabinPhoto(page, label);
+      else assert.equal(await page.locator('[data-photo-ready]').count(), 0, label);
+      const geometry = await observeMobileHeroViewport(page);
+      const detail = label + ': ' + JSON.stringify(geometry);
+      process.stdout.write('ADVERTISER_COMPACT_HERO ' + detail + '\n');
+      assert.equal(geometry.viewportHeight, height, detail);
+      assert.equal(geometry.targets.length, 5, detail);
+      assert.ok(geometry.targets.every(target => target >= 44), 'Compact touch targets: ' + detail);
+      assert.ok(geometry.cta.top >= 0 && geometry.cta.bottom <= height, 'Compact primary CTA: ' + detail);
+      assert.ok(geometry.headingFont >= 34 && geometry.leadFont >= 16, 'Compact readability: ' + detail);
+      assert.ok(geometry.scene.height > 0 && geometry.screen.height > 0, 'Product scene retains geometry: ' + detail);
+      await assertNoHorizontalOverflow(page, label);
+      if (screenshots) await page.screenshot({
+        path: path.join(screenshots, 'landing-v5-' + width + 'x' + height + '-advertiser-' + mode + '-first-viewport.png'),
+      });
+    }
+  } finally {
+    if (original) await page.setViewportSize(original);
+  }
 }
 
 // Keep the product before optional controls in source and visual flow.
@@ -2659,6 +2693,10 @@ async function main() {
       }
     });
 
+    await check('Observe compact-height Advertiser first viewport without changing layout', async () => {
+      await observeAdvertiserCompactHeights(page, 'reduced-motion', screenshots, true);
+    });
+
     await check('Advertiser CSS zoom200% stress preserves reflow and keyboard controls in portrait, landscape and desktop', async () => {
       await assertCssZoomReflow(page, {
         label: 'Advertiser',
@@ -3254,6 +3292,7 @@ async function main() {
           await assertNoHorizontalOverflow(normalPage, `Advertiser normal motion ${width}px`);
           if (screenshots) await normalPage.screenshot({ path: path.join(screenshots, `landing-v5-${width}-advertiser-first-viewport-normal.png`) });
         }
+        await observeAdvertiserCompactHeights(normalPage, 'normal-motion', screenshots, true);
         await assertNoSideEffects(normal, normalEvidence);
       } finally { await normal.close(); }
     });
@@ -3428,6 +3467,7 @@ async function main() {
           }
           scrollGeometry.push(await collectScrollGeometry(staticPage, 'no-js'));
         }
+        await observeAdvertiserCompactHeights(staticPage, 'no-js', screenshots);
         await staticPage.evaluate(() => {
           document.documentElement.style.scrollBehavior = 'auto';
         });

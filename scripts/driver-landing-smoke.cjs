@@ -1418,6 +1418,14 @@ async function main() {
         return animation.playState === 'running' && typeof duration === 'number' && duration > 1;
       }).length);
       assert.equal(moving, 0);
+      const caption = page.locator('[data-driver-passenger-scene] figcaption');
+      const captionStyle = await caption.evaluate(element => {
+        const style = getComputedStyle(element);
+        return { animation: style.animationName, translate: style.translate,
+          opacity: style.opacity, visibility: style.visibility };
+      });
+      assert.deepEqual(captionStyle, { animation: 'none', translate: 'none',
+        opacity: '1', visibility: 'visible' }, 'Reduced motion keeps the passenger caption static and readable.');
       assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).scrollBehavior), 'auto');
       assert.equal(await page.evaluate(() => window.__landingAmountAnimations.length), 0,
         'Reduced motion must suppress feedback throughout the earnings keyboard fixtures.');
@@ -1473,6 +1481,53 @@ async function main() {
           }
           await normalPage.setViewportSize({ width: 1440, height: 1000 });
         }
+        // Exercise the actual scroll-driven passenger caption, not only its keyframe declaration.
+        const captionSupported = await normalPage.evaluate(() => CSS.supports('animation-timeline: view()'));
+        const caption = normalPage.locator('[data-driver-passenger-scene] figcaption');
+        if (captionSupported) {
+          for (const width of [320, 1440]) {
+            await normalPage.setViewportSize({ width, height: 844 });
+            await normalPage.evaluate(() => document.fonts.ready);
+            const sampleAt = async position => {
+              await caption.evaluate((element, at) => {
+                // Subtract the individual translate property: measuring a transformed
+                // rectangle directly would shift the reverse-scroll sampling point.
+                const style = getComputedStyle(element);
+                const y = style.translate === 'none' ? 0 : parseFloat(style.translate.split(' ')[1] || '0');
+                const top = element.getBoundingClientRect().top + scrollY - y;
+                scrollTo({ top: at === 'entry' ? top - innerHeight - 2 : top, behavior: 'instant' });
+              }, position);
+              await normalPage.evaluate(() => new Promise(resolve =>
+                requestAnimationFrame(() => requestAnimationFrame(resolve))));
+              return caption.evaluate(element => {
+                const style = getComputedStyle(element);
+                return { animation: style.animationName,
+                  y: style.translate === 'none' ? 0 : parseFloat(style.translate.split(' ')[1] || '0'),
+                  opacity: style.opacity, visibility: style.visibility };
+              });
+            };
+            const early = await sampleAt('entry');
+            const late = await sampleAt('entered');
+            const reverse = await sampleAt('entry');
+            assert.match(early.animation, /(?:^|_)tadPassengerCaptionIn(?:__[-\w]+)?$/);
+            assert.equal(late.animation, early.animation);
+            assert.ok(Number.isFinite(early.y) && early.y >= 6 && early.y <= 8.5,
+              'Caption begins with a small displacement at ' + width);
+            assert.ok(Math.abs(late.y) <= 1, 'Caption settles as the scene enters at ' + width);
+            assert.ok(Math.abs(reverse.y - early.y) <= 1, 'Caption reverses without stale state at ' + width);
+            for (const state of [early, late, reverse]) {
+              assert.equal(state.opacity, '1', 'Passenger copy must not fade away.');
+              assert.equal(state.visibility, 'visible', 'Passenger copy must remain readable.');
+            }
+            process.stdout.write('DRIVER_PASSENGER_CAPTION_SCROLL ' + width + ': ' +
+              JSON.stringify({ early, late, reverse }) + '\n');
+          }
+        } else {
+          assert.equal(await caption.evaluate(element => getComputedStyle(element).animationName), 'none',
+            'Unsupported scroll timelines retain a static caption.');
+          process.stdout.write('DRIVER_PASSENGER_CAPTION_SCROLL unsupported: static fallback\n');
+        }
+        await normalPage.setViewportSize({ width: 1440, height: 1000 });
         await assertAmountFeedback(normalPage, { outputSelector: amountSelector,
           inputSelector: '#driver-lab-ads', nextValue: 9, nextAmount: 5500 });
       } finally { await normal.close(); }

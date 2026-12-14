@@ -1558,6 +1558,69 @@ async function main() {
       }
     });
 
+    await check('Personalized QR offer and campaign estimate survive a complete keyboard roundtrip', async () => {
+      // Isolate non-default selections from the default-price and consent fixtures.
+      const journey = await browser.newContext({ viewport: { width: 390, height: 844 },
+        reducedMotion: 'reduce', serviceWorkers: 'block' });
+      const journeyEvidence = evidenceCollector();
+      try {
+        await guardContext(journey, base, journeyEvidence);
+        const visitor = await journey.newPage();
+        recordErrors(visitor, journeyEvidence);
+        const response = await visitor.goto(base.href, { waitUntil: 'networkidle', timeout: 60_000 });
+        assert.equal(response.status(), 200);
+        await rejectCookies(visitor);
+        const qr = visitor.locator('#interaccion-qr');
+        const brand = visitor.locator('#hero-brand-name');
+        const city = visitor.locator('#campaign-city');
+        const objective = visitor.locator('#campaign-objective');
+        const cityChoice = await city.evaluate(element =>
+          [...element.options].find(option => option.value !== element.value)?.value);
+        assert.ok(cityChoice, 'An alternative city must be available.');
+        await brand.fill('Café TAD');
+        await city.selectOption(cityChoice);
+        await objective.selectOption('local');
+        await pressRange(visitor.locator('#campaign-screens'), 'ArrowRight', 4);
+        await pressRange(visitor.locator('#campaign-months'), 'ArrowRight', 3);
+        await visitor.locator('#campaign-production').check();
+        const budget = visitor.locator('#budget-total');
+        assert.equal(amount(await budget.innerText()), 32500);
+        const snapshot = () => visitor.evaluate(() => ({
+          brand: document.querySelector('#hero-brand-name').value,
+          values: ['campaign-city', 'campaign-objective', 'campaign-screens', 'campaign-months']
+            .map(id => document.getElementById(id).value),
+          production: document.querySelector('#campaign-production').checked,
+          total: document.querySelector('#budget-total').textContent,
+          destination: document.querySelector('#campaign-next').getAttribute('href'),
+          disclosure: document.querySelector('#budget-total-notice').textContent,
+          promotion: document.querySelector('#interaccion-qr [data-promotion]').getAttribute('data-promotion'),
+          scanned: document.querySelector('#interaccion-qr [data-scanned]').getAttribute('data-scanned'),
+        }));
+        await assertCinematicNext(visitor, 'Personalized narrative');
+        await qr.getByRole('button', { name: 'Comercio', exact: true }).press('Enter');
+        await qr.getByRole('button', { name: 'Simular escaneo del QR', exact: true }).press('Enter');
+        assert.match(await qr.locator('#qr-demo-destination').innerText(), /Explora el catálogo/);
+        const before = await snapshot();
+        assert.deepEqual(before.values, [cityChoice, 'local', '4', '3']);
+        assert.equal(before.brand, 'Café TAD');
+        assert.equal(before.production, true);
+        assert.equal(before.promotion, 'comercio');
+        assert.equal(before.scanned, 'true');
+        assert.equal(before.destination, '/advertiser/login');
+        const toBudget = qr.getByRole('link', { name: 'Simula tu campaña', exact: true });
+        for (let visit = 0; visit < 2; visit += 1) {
+          await toBudget.press('Enter');
+          await visitor.waitForFunction(() => location.hash === '#experiencia' &&
+            document.activeElement === document.getElementById('experiencia'));
+          assert.deepEqual(await snapshot(), before, 'Budget navigation preserves all personalized selections and QR state.');
+          assert.equal(amount(await budget.innerText()), 32500);
+          await assertCinematicNext(visitor, 'Return to personalized QR');
+          assert.deepEqual(await snapshot(), before, 'Returning to QR must not reset the offer or estimate.');
+        }
+        await assertNoSideEffects(journey, journeyEvidence);
+      } finally { await journey.close(); }
+    });
+
     await check('Creative Studio keeps keyboard focus and previews a local image', async () => {
       const input = page.locator('#creative-preview-file');
       const studio = page.locator('section[aria-labelledby="creative-preview-title"]');

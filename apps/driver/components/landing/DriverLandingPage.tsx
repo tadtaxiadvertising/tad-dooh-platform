@@ -348,9 +348,9 @@ export default function DriverLandingPage() {
                 <span>ingresos adicionales.</span>
               </h1>
               <p className={styles.heroDescription}>
-                Incorpora publicidad digital a tus recorridos habituales con
-                TAD. Explora las compensaciones por campañas elegibles, ventas
-                publicitarias aprobadas y conductores referidos activados.
+                TAD muestra publicidad digital en una pantalla para tus pasajeros.
+                Explora compensaciones por campañas elegibles, ventas publicitarias
+                aprobadas y conductores referidos activados.
               </p>
               <div className={styles.actions}>
                 <a

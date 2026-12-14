@@ -1498,6 +1498,18 @@ async function main() {
             const rect = document.querySelector('#qr-demo-destination').getBoundingClientRect();
             return rect.top >= 88 && rect.bottom <= innerHeight;
           });
+          await page.waitForFunction(() => document.activeElement === document.getElementById('qr-demo-destination'));
+          const offerFocus = await destination.evaluate(element => {
+            const style = getComputedStyle(element);
+            return { focused: element.matches(':focus-visible'), color: style.outlineColor,
+              width: style.outlineWidth, style: style.outlineStyle, offset: style.outlineOffset,
+              background: style.backgroundColor, confirmation: style.boxShadow };
+          });
+          const { confirmation, ...indicator } = offerFocus;
+          assert.deepEqual(indicator, { focused: true, color: 'rgb(23, 23, 23)',
+            width: '3px', style: 'solid', offset: '-4px', background: 'rgb(245, 245, 245)' },
+          'QR offer receives visible dark native focus at ' + width + 'px');
+          assert.match(confirmation, /rgb\(21, 128, 61\).*2px inset/, 'Preserve green scan confirmation');
           assert.match(await destination.innerText(), /Explora el catálogo/);
           assert.equal(await visual.getAttribute('data-scanned'), 'true');
           await reset.press('Enter');

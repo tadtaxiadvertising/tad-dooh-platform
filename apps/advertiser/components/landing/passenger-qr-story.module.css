@@ -312,7 +312,7 @@
 /* Stacked scenes need an explicit way to reach the result, not forced scroll. */
 .offerJump { display: none; }
 .destination { scroll-margin-top: 110px; }
-.destination:focus-visible { outline: 3px solid #ffd400; outline-offset: -4px; }
+.visual .destination:focus-visible { outline: 3px solid #171717; outline-offset: -4px; }
 @media (max-width: 1020px) {
   .offerJump {
     display: inline-flex; align-items: center; justify-content: center;

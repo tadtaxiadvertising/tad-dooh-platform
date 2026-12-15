@@ -4,6 +4,7 @@
 // Generate the baseline from the current schema and run SQL inside a fresh local container.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { execFile } = require("node:child_process");
@@ -76,8 +77,13 @@ async function mustReject(statement, condition) {
 }
 
 async function verify() {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "tad-billing-"));
+  const socket = path.join(directory, "sock");
+  fs.mkdirSync(socket);
+  let clients = [];
   try {
     await docker(["run", "--rm", "--detach", "--network", "none", "--name", name,
+      "--mount", "type=bind,source=" + socket + ",target=/var/run/postgresql",
       "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "-e", "POSTGRES_DB=" + db,
       "postgres:16"], 180000);
     await ready();
@@ -206,8 +212,65 @@ async function verify() {
     await assertAtomicCounts(2);
     await assertPeriod("2027-03-28 04:00:00.123");
     console.log("TAD_BILLING_ATOMIC_TRANSACTION_FIXTURE_PASS");
+    // Real generated Prisma client; explicit private Unix socket, no ambient DB.
+    const url = new URL("postgresql://postgres@localhost/" + db);
+    url.searchParams.set("host", socket);
+    url.searchParams.set("connection_limit", "2");
+    url.searchParams.set("sslmode", "disable");
+    process.env.DATABASE_URL = url.href;
+    const { PrismaClient } = require("@prisma/client");
+    require("ts-node").register({
+      project: path.join(api, "tsconfig.json"),
+      transpileOnly: false,
+      compilerOptions: { rootDir: api, strict: true },
+    });
+    const { billSubscriptionPrismaFixture } = require("./billing-atomic-prisma-fixture.ts");
+    const first = new PrismaClient({ datasources: { db: { url: url.href } } });
+    const second = new PrismaClient({ datasources: { db: { url: url.href } } });
+    clients = [first, second];
+    const prismaSub = "prisma-atomic-subscription-fixture";
+    await sql("INSERT INTO public.advertiser_subscriptions " +
+      "(id, advertiser_id, number_of_screens, monthly_rate, tax_rate, status, next_billing_date, updated_at) VALUES " +
+      "('" + prismaSub + "','" + a + "',3,2500,0.18,'ACTIVE','" + firstPeriod + "',now())");
+    const firstDate = new Date(firstPeriod.replace(" ", "T") + "Z");
+    const secondDate = new Date(secondPeriod.replace(" ", "T") + "Z");
+    const invoke = (client, n, cycle = firstDate, cutoff = cycle, owner = a) =>
+      billSubscriptionPrismaFixture(client, {
+        subscriptionId: prismaSub, advertiserId: owner, period: cycle,
+        cutoff, invoiceId: id(n),
+      });
+    async function checkPrismaState(count, expectedDate) {
+      assert.equal(await sql("SELECT count(*) FROM public.invoices WHERE subscription_id='" + prismaSub + "'"), String(count));
+      assert.equal(await sql("SELECT count(*) FROM public.billing_delivery_fixture d JOIN public.invoices i ON i.id=d.invoice_id WHERE i.subscription_id='" + prismaSub + "'"), String(count));
+      const subscription = await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } });
+      assert.equal(subscription.nextBillingDate.toISOString(), expectedDate.toISOString());
+    }
+    await assert.rejects(invoke(first, 40, firstDate, firstDate, b), /SUBSCRIPTION_UNAVAILABLE/);
+    await assert.rejects(invoke(first, 40, secondDate, secondDate), /PERIOD_NOT_ELIGIBLE/);
+    await checkPrismaState(0, firstDate);
+    const concurrent = await Promise.all([invoke(first, 41), invoke(second, 42)]);
+    assert.equal(concurrent[0].invoiceId, concurrent[1].invoiceId);
+    assert.equal(concurrent.filter(result => result.replayed).length, 1);
+    await checkPrismaState(1, secondDate);
+    const originalId = concurrent[0].invoiceId;
+    assert.equal((await first.invoice.findUniqueOrThrow({ where: { id: originalId } })).totalAmount, 8850);
+    await first.advertiserSubscription.update({ where: { id: prismaSub }, data: { monthlyRate: 3000 } });
+    assert.deepEqual(await invoke(second, 43, firstDate, secondDate), { invoiceId: originalId, replayed: true });
+    await checkPrismaState(1, secondDate);
+    await sql("ALTER TABLE public.billing_delivery_fixture ADD CONSTRAINT synthetic_prisma_delivery_failure CHECK (invoice_id <> '" + id(44) + "'::uuid)");
+    await assert.rejects(invoke(first, 44, secondDate), error =>
+      error?.code === "P2010" && error?.meta?.code === "23514");
+    await checkPrismaState(1, secondDate);
+    assert.equal(await first.invoice.findUnique({ where: { id: id(44) } }), null);
+    await sql("ALTER TABLE public.billing_delivery_fixture DROP CONSTRAINT synthetic_prisma_delivery_failure");
+    assert.deepEqual(await invoke(second, 44, secondDate), { invoiceId: id(44), replayed: false });
+    await checkPrismaState(2, new Date("2027-03-28T04:00:00.123Z"));
+    assert.equal((await first.invoice.findUniqueOrThrow({ where: { id: id(44) } })).totalAmount, 10620);
+    assert.deepEqual(await invoke(first, 45, firstDate, secondDate), { invoiceId: originalId, replayed: true });
+    console.log("TAD_BILLING_ATOMIC_PRISMA_FIXTURE_PASS");
 
   } finally {
+    const disconnected = await Promise.allSettled(clients.map(client => client.$disconnect()));
     try {
       await docker(["stop", "--time", "10", name]);
     } catch (error) {
@@ -215,6 +278,12 @@ async function verify() {
         await docker(["rm", "-f", name]);
         throw error;
       }
+    } finally {
+      fs.rmdirSync(socket);
+      fs.rmdirSync(directory);
+    }
+    for (const result of disconnected) {
+      if (result.status === "rejected") throw result.reason;
     }
   }
   console.log("TAD_BILLING_IDENTITY_EXPAND_PASS");

@@ -709,6 +709,72 @@ async function verify() {
     assert.equal((await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString(), rolePeriod);
     console.log("TAD_BILLING_ROLE_BOUNDARY_FIXTURE_PASS");
 
+    // Shared backend login is a distinct trust boundary from individual
+    // operator logins. Every call uses an explicit actor, never pool state.
+    await sql(fs.readFileSync(path.join(api,
+      "../../docs/architecture/fixtures/billing-reconciliation-shared-backend-727.sql"), "utf8"));
+    const backend = "tad_reconcile_backend_fixture";
+    const backendInvoice = id(67);
+    const backendCycle = (await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate;
+    assert.deepEqual(await invoke(first, 67, backendCycle), {
+      invoiceId: backendInvoice, replayed: false,
+    });
+    const backendToken = id(84);
+    const backendEvidence = "fixture-backend-evidence-67";
+    assert.equal(await sql(claim(backendInvoice, backendToken, t0)), "t");
+    assert.equal(await sql(startSend(backendInvoice, backendToken, t1)), "t");
+    assert.equal(await sql(recover(backendInvoice, t5)), "t");
+    await sqlAs(ingest, registerEvidence(backendInvoice, 1, backendToken, backendEvidence));
+    const viaBackend = (actor, owner = a) =>
+      "SELECT billing_private_fixture.reconcile_from_backend('" + actor + "','" +
+      backendInvoice + "','" + owner + "',1,'" + backendEvidence + "')";
+    for (const role of [opA, opB, ingest]) {
+      await roleDenied(role, viaBackend(operator));
+    }
+    await roleDenied(backend, "SET ROLE tad_reconcile_owner_fixture");
+    await roleDenied(backend, "SET SESSION AUTHORIZATION " + opA);
+    await roleDenied(backend, "SELECT * FROM public.invoices");
+    await roleDenied(backend, "SELECT * FROM public.billing_operator_scope_fixture");
+    await roleDenied(backend, "SELECT * FROM public.billing_verified_evidence_fixture");
+    await roleDenied(backend, "SELECT * FROM public.billing_reconciliation_fixture");
+    await roleDenied(backend, scope);
+    await roleDenied(backend, revokeScope);
+    await roleDenied(backend, "UPDATE public.billing_delivery_fixture SET status='SENT'");
+    await roleDenied(backend, registerEvidence(backendInvoice, 1, backendToken, "fixture-backend-forged"));
+    await roleDenied(backend, verifiedConfirm(backendInvoice, 1, backendEvidence));
+    await roleDenied(backend, confirm(backendInvoice, 1, backendEvidence));
+    await roleDenied(backend, reconcileRole());
+    await roleDenied(backend, viaBackend(operator)); // Previously revoked.
+    await roleDenied(backend, viaBackend(id(72))); // B cannot assert scope A.
+    await assert.rejects(sqlAs(backend, viaBackend(id(72), b)), error =>
+      /P0002: Invoice unavailable/.test(error.stderr || ""));
+    assert.equal(await state(backendInvoice), "UNCERTAIN:1");
+    assert.equal(await auditCount(backendInvoice), "0");
+    await sql(scope); // Trusted fixture-only grant, never granted by backend.
+    const backendCount = await sql("SELECT count(*) FROM public.invoices");
+    const backendPeriod = (await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString();
+
+    // A, B, A on the same connection, including a rejected B request.
+    // The inner exception block rolls back only B's attempted operation.
+    const sameConnection = "BEGIN; SELECT session_user; " + viaBackend(operator) +
+      "; DO $test$ BEGIN BEGIN " + viaBackend(id(72)).replace(/^SELECT /, "PERFORM ") +
+      "; RAISE EXCEPTION 'expected rejection'; EXCEPTION WHEN insufficient_privilege THEN NULL; END; END $test$; " +
+      viaBackend(operator) + "; SELECT session_user; COMMIT;";
+    assert.equal(await sqlAs(backend, sameConnection),
+      backend + "\nCONFIRMED\nREPLAYED\n" + backend);
+    assert.equal(await state(backendInvoice), "SENT:1");
+    assert.equal(await auditCount(backendInvoice), "1");
+    assert.equal(await sql("SELECT operator_id::text FROM public.billing_reconciliation_fixture WHERE invoice_id='" + backendInvoice + "'"), operator);
+    await sql(revokeScope);
+    await roleDenied(backend, viaBackend(operator));
+    assert.equal(await deliverBillingFixture(first, request(67), ports), "NOT_CLAIMED");
+    assert.equal(sends, 4);
+    assert.equal(await sql("SELECT count(*) FROM public.invoices"), backendCount);
+    assert.equal((await first.invoice.findUniqueOrThrow({ where: { id: backendInvoice } })).totalAmount, 10620);
+    assert.equal((await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString(), backendPeriod);
+    console.log("TAD_BILLING_SHARED_BACKEND_BOUNDARY_FIXTURE_PASS");
+
+
 
 
 

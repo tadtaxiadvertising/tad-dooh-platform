@@ -919,10 +919,10 @@ async function verify() {
     await roleDenied(backend, viaBackend(operator));
 
     // A revocation invalidates pending approvals even if no grant is active.
-    const cancelled = await sqlAs(managerRole, proposeGrant());
+    const cancelledGrantRequest = await sqlAs(managerRole, proposeGrant());
     assert.equal(await sqlAs(checker, revokeGrant()), "UNCHANGED");
-    assert.equal(await grantState(cancelled), "CANCELLED");
-    await roleDenied(checker, approveGrant(cancelled));
+    assert.equal(await grantState(cancelledGrantRequest), "CANCELLED");
+    await roleDenied(checker, approveGrant(cancelledGrantRequest));
     const beneficiary = await sqlAs(managerRole, proposeGrant(checkerId));
     await roleDenied(checker, approveGrant(beneficiary));
     assert.equal(await sqlAs(managerRole, revokeGrant(checkerId)), "UNCHANGED");

@@ -499,6 +499,64 @@ async function verify() {
     assert.equal((await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString(), workerPeriod);
     console.log("TAD_BILLING_RECONCILIATION_FIXTURE_PASS");
 
+    // New send attempts persist correlation before external transport begins.
+    // Existing uncertain rows without an attempt identity cannot be retrofitted.
+    await sql(fs.readFileSync(path.join(api,
+      "../../docs/architecture/fixtures/billing-reconciliation-evidence-727.sql"), "utf8"));
+    const correlationInvoice = id(65);
+    const correlationCycle = new Date("2027-07-28T04:00:00.123Z");
+    assert.deepEqual(await invoke(first, 65, correlationCycle), {
+      invoiceId: correlationInvoice, replayed: false,
+    });
+    const correlationToken = id(81);
+    const evidenceToken = "fixture-verified-evidence-65";
+    const scope = "INSERT INTO public.billing_operator_scope_fixture VALUES ('" + operator + "','" + a + "')";
+    await sql(scope);
+    const verifiedConfirm = (invoice, attempt, evidence, owner = a, actor = operator) =>
+      "SELECT public.reconcile_verified_billing_fixture('" + invoice + "','" + owner + "'," +
+      attempt + ",'" + actor + "','" + evidence + "','2027-09-02 00:00:00')";
+    const registerEvidence = (invoice, attempt, token, reference, accepted = true) =>
+      "INSERT INTO public.billing_verified_evidence_fixture VALUES ('" + reference + "','" +
+      invoice + "'," + attempt + ",'" + token + "'," + accepted + ")";
+    const attempts = invoice => sql("SELECT count(*) FROM public.billing_send_attempt_fixture WHERE invoice_id='" + invoice + "'");
+    assert.equal(await attempts(id(63)), "0");
+    assert.equal(await sql(claim(correlationInvoice, id(80), t0)), "t");
+    assert.equal(await attempts(correlationInvoice), "0");
+    assert.equal(await sql(recover(correlationInvoice, t5)), "t");
+    assert.equal(await sql(claim(correlationInvoice, correlationToken, t5)), "t");
+    assert.equal(await sql(startSend(correlationInvoice, correlationToken, t6)), "t");
+    assert.equal(await attempts(correlationInvoice), "1");
+    assert.equal(await sql("SELECT correlation_id::text FROM public.billing_send_attempt_fixture WHERE invoice_id='" + correlationInvoice + "' AND attempt_count=2"), correlationToken);
+    assert.equal(await sql(recover(correlationInvoice, t10)), "t");
+    assert.equal(await state(correlationInvoice), "UNCERTAIN:2");
+    await mustReject(verifiedConfirm(correlationInvoice, 2, evidenceToken), "object_not_in_prerequisite_state");
+    await mustReject(registerEvidence(correlationInvoice, 1, correlationToken, "fixture-wrong-attempt"), "foreign_key_violation");
+    await mustReject(registerEvidence(correlationInvoice, 2, id(82), "fixture-wrong-token"), "foreign_key_violation");
+    await mustReject(registerEvidence(id(63), 1, correlationToken, "fixture-legacy-attempt"), "foreign_key_violation");
+    await mustReject(registerEvidence(correlationInvoice, 2, correlationToken, "fixture-negative", false), "check_violation");
+    await sql(registerEvidence(correlationInvoice, 2, correlationToken, evidenceToken));
+    await mustReject(verifiedConfirm(correlationInvoice, 2, evidenceToken, a, id(72)), "insufficient_privilege");
+    await mustReject(verifiedConfirm(correlationInvoice, 2, evidenceToken, b), "insufficient_privilege");
+    await mustReject(verifiedConfirm(correlationInvoice, 1, evidenceToken), "object_not_in_prerequisite_state");
+    await mustReject(verifiedConfirm(id(64), 2, evidenceToken), "object_not_in_prerequisite_state");
+    await mustReject("UPDATE public.billing_verified_evidence_fixture SET evidence_ref='fixture-tampered' WHERE evidence_ref='" + evidenceToken + "'", "object_not_in_prerequisite_state");
+    await mustReject("DELETE FROM public.billing_send_attempt_fixture WHERE invoice_id='" + correlationInvoice + "'", "object_not_in_prerequisite_state");
+    const finalCount = await sql("SELECT count(*) FROM public.invoices");
+    const finalPeriod = (await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString();
+    assert.equal(await sql(verifiedConfirm(correlationInvoice, 2, evidenceToken)), "CONFIRMED");
+    assert.equal(await sql(verifiedConfirm(correlationInvoice, 2, evidenceToken)), "REPLAYED");
+    assert.equal(await state(correlationInvoice), "SENT:2");
+    assert.equal(await auditCount(correlationInvoice), "1");
+    await sql("DELETE FROM public.billing_operator_scope_fixture WHERE operator_id='" + operator + "' AND advertiser_id='" + a + "'");
+    await mustReject(verifiedConfirm(correlationInvoice, 2, evidenceToken), "insufficient_privilege");
+    assert.equal(await deliverBillingFixture(first, request(65), ports), "NOT_CLAIMED");
+    assert.equal(sends, 4);
+    assert.equal(await sql("SELECT count(*) FROM public.invoices"), finalCount);
+    assert.equal((await first.invoice.findUniqueOrThrow({ where: { id: correlationInvoice } })).totalAmount, 10620);
+    assert.equal((await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString(), finalPeriod);
+    console.log("TAD_BILLING_VERIFIED_EVIDENCE_FIXTURE_PASS");
+
+
 
 
 

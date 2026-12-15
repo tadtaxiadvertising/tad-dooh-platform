@@ -57,7 +57,7 @@ function fixtureDDL(full) {
 }
 
 const id = n => "00000000-0000-4000-8000-" + String(n).padStart(12, "0");
-const a = id(1), b = id(2), sub = id(3), sub2 = id(4);
+const a = id(1), b = id(2), sub = id(3), sub2 = "legacy-text-subscription-fixture";
 const period = "2026-12-01 04:00:00.123";
 function invoice(n, owner = a, subscription = null, cycle = null, status = "PENDING", candidate = true) {
   const columns = candidate ? ", subscription_id, billing_period" : "";
@@ -88,6 +88,13 @@ async function verify() {
       timeout: 60000, maxBuffer: 4 * 1024 * 1024
     });
     await sql(fixtureDDL(diff.stdout));
+    // Fail explicitly if the actual generated baseline changes, rather than
+    // coercing or silently migrating subscription identities to another type.
+    assert.equal(await sql("SELECT format_type(atttypid, atttypmod) FROM pg_attribute " +
+      "WHERE attrelid='public.advertiser_subscriptions'::regclass AND attname='id' AND NOT attisdropped"), "text");
+    assert.equal(await sql("SELECT format_type(atttypid, atttypmod) FROM pg_attribute " +
+      "WHERE attrelid='public.advertiser_subscriptions'::regclass AND attname='next_billing_date' AND NOT attisdropped"),
+      "timestamp(3) without time zone");
     await sql("INSERT INTO public.advertisers (id, company_name, contact_name, email, updated_at) VALUES " +
       "('" + a + "','Fixture A','Contact A','a@example.invalid',now())," +
       "('" + b + "','Fixture B','Contact B','b@example.invalid',now());" +
@@ -98,6 +105,11 @@ async function verify() {
       invoice(11, a, null, null, "PROFORMA", false) + ";");
     const candidate = fs.readFileSync(path.join(api, "../../docs/architecture/fixtures/billing-identity-expand-727.sql"), "utf8");
     await sql(candidate);
+    assert.equal(await sql("SELECT format_type(atttypid, atttypmod) FROM pg_attribute " +
+      "WHERE attrelid='public.invoices'::regclass AND attname='subscription_id' AND NOT attisdropped"), "text");
+    assert.equal(await sql("SELECT format_type(atttypid, atttypmod) FROM pg_attribute " +
+      "WHERE attrelid='public.invoices'::regclass AND attname='billing_period' AND NOT attisdropped"),
+      "timestamp(3) without time zone");
     assert.equal(await sql("SELECT count(*) FROM public.invoices WHERE subscription_id IS NULL AND billing_period IS NULL AND total_amount=8850"), "2");
     await sql(invoice(12, a, null, null, "PROFORMA"));
     await sql(invoice(13, a, sub, period));

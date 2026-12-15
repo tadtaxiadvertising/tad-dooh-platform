@@ -1257,6 +1257,98 @@ async function verify() {
     assert.equal((await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString(), backendPeriod);
     console.log("TAD_BILLING_FINANCIAL_SESSION_LIFECYCLE_FIXTURE_PASS");
 
+    // Model the Auth authority separately from local financial sessions.
+    // Internal operator UUIDs intentionally differ from Supabase user UUIDs.
+    await sql(fs.readFileSync(path.join(api,
+      "../../docs/architecture/fixtures/billing-reconciliation-auth-binding-727.sql"), "utf8"));
+    const authBindingTable = "billing_private_fixture.auth_operator_binding_fixture";
+    const authAuthorityTable = "billing_private_fixture.auth_session_authority_fixture";
+    const authUserA = id(920), authUserB = id(921);
+    const authSessionGood = id(922), authSessionOther = id(923);
+    const authSessionExpired = id(924), authSessionNoLocal = id(925);
+    const authSessionLocalRevoked = id(926), authSessionNoAuthority = id(927);
+    const authBoundExpiry = await sql("SELECT (clock_timestamp()+interval '10 minutes')::text");
+    const seedAuthAuthority = (session, authUser, interval = "10 minutes") =>
+      "INSERT INTO " + authAuthorityTable + " VALUES ('" + session + "','" +
+      authUser + "',clock_timestamp()+interval '" + interval + "')";
+    const viaAuthBinding = (session, authUser = authUserA, owner = a) =>
+      "SELECT billing_private_fixture.reconcile_from_auth_session('" + authUser + "','" +
+      session + "','" + backendInvoice + "','" + owner + "',1,'" + backendEvidence + "')";
+    await sql("INSERT INTO " + authBindingTable + " VALUES ('" + authUserA + "','" +
+      operator + "','" + actorGeneration + "'),('" + authUserB + "','" +
+      id(72) + "','" + otherActorGeneration + "')");
+    for (const session of [authSessionGood, authSessionOther, authSessionExpired,
+      authSessionLocalRevoked, authSessionNoAuthority]) {
+      assert.equal(await sqlAs(sessionEnroller, enrollSession(session, operator,
+        actorGeneration, authBoundExpiry)), "ENROLLED");
+    }
+    await sql(seedAuthAuthority(authSessionGood, authUserA));
+    await sql(seedAuthAuthority(authSessionOther, authUserB));
+    await sql(seedAuthAuthority(authSessionExpired, authUserA, "-1 minute"));
+    await sql(seedAuthAuthority(authSessionNoLocal, authUserA));
+    await sql(seedAuthAuthority(authSessionLocalRevoked, authUserA));
+    assert.equal(await sqlAs(sessionRevoker, revokeSession(authSessionLocalRevoked)), "REVOKED");
+    const authBoundGrantRequest = await sqlAs(managerRole, proposeGrant());
+    assert.equal(await sqlAs(checker, approveGrant(authBoundGrantRequest)), "APPROVED");
+    assert.equal(await scopeAuditCount(), "15");
+
+    // All local financial sessions above belong to operator A. A source
+    // session for B, an expired/missing source, or missing local grant cannot pass.
+    for (const session of [authSessionOther, authSessionExpired, authSessionNoLocal,
+      authSessionLocalRevoked, authSessionNoAuthority]) {
+      await roleDenied(backend, viaAuthBinding(session));
+    }
+    await roleDenied(backend, viaAuthBinding(authSessionGood, authUserB));
+    await roleDenied(backend, viaAuthBinding(authSessionGood, operator));
+    await roleDenied(backend, viaAuthBinding(authSessionGood, authUserA, b));
+    await roleDenied(backend, viaFinancialSession(authSessionGood)); // Old entrypoint.
+    for (const role of [opA, opB, managerRole, checker, ingest, sessionEnroller, sessionRevoker]) {
+      await roleDenied(role, viaAuthBinding(authSessionGood));
+    }
+    for (const role of [backend, sessionEnroller, sessionRevoker, managerRole, checker, opA, ingest]) {
+      await roleDenied(role, "SELECT * FROM " + authBindingTable);
+      await roleDenied(role, "UPDATE " + authBindingTable + " SET identity_generation=gen_random_uuid()");
+      await roleDenied(role, "SELECT * FROM " + authAuthorityTable);
+      await roleDenied(role, seedAuthAuthority(id(928), authUserA));
+      await roleDenied(role, "DELETE FROM " + authAuthorityTable);
+    }
+
+    // A stale identity binding must fail even with a current local grant.
+    await sql("UPDATE " + authBindingTable + " SET identity_generation='" +
+      priorActiveGeneration + "' WHERE auth_user_id='" + authUserA + "'");
+    await roleDenied(backend, viaAuthBinding(authSessionGood));
+    await sql("UPDATE " + authBindingTable + " SET identity_generation='" +
+      actorGeneration + "' WHERE auth_user_id='" + authUserA + "'");
+    assert.equal(await sqlAs(backend, viaAuthBinding(authSessionGood)), "REPLAYED");
+
+    // Model source sign-out while the local financial record is still active.
+    // The source-row lock is held until the financial transaction ends.
+    const removeAuthSource = "DELETE FROM " + authAuthorityTable +
+      " WHERE session_id='" + authSessionGood + "'";
+    const authSignoutWins = await holdThenRace("postgres", removeAuthSource,
+      backend, viaAuthBinding(authSessionGood));
+    assert.equal(authSignoutWins.waiter.ok, false);
+    assert.match(authSignoutWins.waiter.error.stderr || "", /42501: Auth session not authorized/);
+    assert.equal(await sql("SELECT count(*) FROM " + financialSessionTable +
+      " WHERE session_id='" + authSessionGood + "' AND revoked_at IS NULL"), "1");
+    await roleDenied(backend, viaAuthBinding(authSessionGood));
+    // Even a duplicate enrollment cannot recreate a missing source session.
+    assert.equal(await sqlAs(sessionEnroller, enrollSession(authSessionGood, operator,
+      actorGeneration, authBoundExpiry)), "EXISTING");
+    await roleDenied(backend, viaAuthBinding(authSessionGood));
+    assert.equal(await sqlAs(managerRole, revokeGrant()), "REVOKED");
+    assert.equal(await scopeCount(), "0");
+    assert.equal(await scopeAuditCount(), "16");
+    assert.equal(await auditCount(backendInvoice), "1");
+    assert.equal(await state(backendInvoice), "SENT:1");
+    assert.equal(await deliverBillingFixture(first, request(67), ports), "NOT_CLAIMED");
+    assert.equal(sends, 4);
+    assert.equal(await sql("SELECT count(*) FROM public.invoices"), backendCount);
+    assert.equal((await first.invoice.findUniqueOrThrow({ where: { id: backendInvoice } })).totalAmount, 10620);
+    assert.equal((await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString(), backendPeriod);
+    console.log("TAD_BILLING_AUTH_SESSION_BINDING_FIXTURE_PASS");
+
+
 
 
 

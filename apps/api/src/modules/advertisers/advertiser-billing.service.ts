@@ -17,6 +17,10 @@ type BillingAdvertiser = Prisma.AdvertiserGetPayload<{
   select: typeof billingAdvertiserSelect;
 }>;
 
+type BillingTerms = Readonly<
+  Pick<AdvertiserSubscription, "numberOfScreens" | "monthlyRate" | "taxRate">
+>;
+
 @Injectable()
 export class AdvertiserBillingService {
   private readonly logger = new Logger(AdvertiserBillingService.name);
@@ -101,9 +105,14 @@ export class AdvertiserBillingService {
   ) {
     const advertiser = sub.advertiser;
 
-    // 1. Calculate amounts
-    const subtotal = sub.numberOfScreens * sub.monthlyRate;
-    const taxAmount = subtotal * sub.taxRate; // 18% ITBIS
+    // Capture economic terms once, before any asynchronous operation.
+    const terms: BillingTerms = Object.freeze({
+      numberOfScreens: sub.numberOfScreens,
+      monthlyRate: sub.monthlyRate,
+      taxRate: sub.taxRate,
+    });
+    const subtotal = terms.numberOfScreens * terms.monthlyRate;
+    const taxAmount = subtotal * terms.taxRate;
     const totalAmount = subtotal + taxAmount;
 
     const issueDate = new Date();
@@ -132,11 +141,8 @@ export class AdvertiserBillingService {
     // 3. Generate PDF (Proof of Play + Invoice combined)
     const pdf = await this.generateSubscriptionInvoicePDF({
       invoice,
-      subscription: sub,
+      terms,
       advertiser,
-      subtotal,
-      taxAmount,
-      totalAmount,
     });
 
     // 4. Subida del PDF a Supabase Storage + guardar URL pública en Invoice.
@@ -184,13 +190,11 @@ export class AdvertiserBillingService {
     // 5. Send email with PDF attachment
     await this.emailService.sendEmail({
       to: advertiser.email,
-      subject: `Factura Suscripción TAD DOOH - ${invoiceNumber} - RD$ ${totalAmount.toLocaleString()}`,
+      subject: `Factura Suscripción TAD DOOH - ${invoiceNumber} - RD$ ${invoice.totalAmount.toLocaleString()}`,
       html: this.buildSubscriptionEmailHtml(
         advertiser,
         invoice,
-        subtotal,
-        taxAmount,
-        totalAmount,
+        terms,
       ),
       attachments: [
         {
@@ -224,20 +228,15 @@ export class AdvertiserBillingService {
    */
   private async generateSubscriptionInvoicePDF(data: {
     invoice: Invoice;
-    subscription: AdvertiserSubscription;
+    terms: BillingTerms;
     advertiser: BillingAdvertiser & { rnc?: string };
-    subtotal: number;
-    taxAmount: number;
-    totalAmount: number;
   }): Promise<Buffer> {
-    const {
-      invoice,
-      subscription,
-      advertiser,
-      subtotal,
-      taxAmount,
-      totalAmount,
-    } = data;
+    const { invoice, terms, advertiser } = data;
+    const { subtotal, taxAmount, totalAmount } = invoice;
+    const taxRateLabel = terms.taxRate.toLocaleString("en-US", {
+      style: "percent",
+      maximumFractionDigits: 10,
+    });
 
     const docDefinition = {
       defaultStyle: { font: "Helvetica" },
@@ -279,7 +278,7 @@ export class AdvertiserBillingService {
               ],
               [
                 { text: "Suscripción", bold: true },
-                `${subscription.numberOfScreens} pantalla(s) @ RD$ ${subscription.monthlyRate.toLocaleString()}/mes`,
+                `${terms.numberOfScreens} pantalla(s) @ RD$ ${terms.monthlyRate.toLocaleString()}/mes`,
               ],
             ],
             layout: "lightHorizontalLines",
@@ -299,8 +298,8 @@ export class AdvertiserBillingService {
               ],
               [
                 "Suscripción Mensual TAD DOOH (Pantallas Digitales)",
-                subscription.numberOfScreens.toString(),
-                `RD$ ${subscription.monthlyRate.toLocaleString()}`,
+                terms.numberOfScreens.toString(),
+                `RD$ ${terms.monthlyRate.toLocaleString()}`,
                 `RD$ ${subtotal.toLocaleString()}`,
               ],
               [
@@ -316,7 +315,7 @@ export class AdvertiserBillingService {
               ],
               [
                 {
-                  text: `ITBIS (${(subscription.taxRate * 100).toFixed(0)}%)`,
+                  text: `ITBIS (${taxRateLabel})`,
                   colSpan: 3,
                   alignment: "right",
                   bold: true,
@@ -396,10 +395,13 @@ export class AdvertiserBillingService {
   private buildSubscriptionEmailHtml(
     advertiser: BillingAdvertiser,
     invoice: Invoice,
-    subtotal: number,
-    taxAmount: number,
-    totalAmount: number,
+    terms: BillingTerms,
   ): string {
+    const { subtotal, taxAmount, totalAmount } = invoice;
+    const taxRateLabel = terms.taxRate.toLocaleString("en-US", {
+      style: "percent",
+      maximumFractionDigits: 10,
+    });
     return `
       <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
         <div style="background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%); padding: 30px; border-radius: 12px 12px 0 0;">
@@ -424,7 +426,7 @@ export class AdvertiserBillingService {
               <td style="padding: 10px; border: 1px solid #ddd; text-align: right;"><strong>RD$ ${subtotal.toLocaleString()}</strong></td>
             </tr>
             <tr>
-              <td style="padding: 10px; border: 1px solid #ddd;">ITBIS (18%)</td>
+              <td style="padding: 10px; border: 1px solid #ddd;">ITBIS (${taxRateLabel})</td>
               <td style="padding: 10px; border: 1px solid #ddd; text-align: right;">RD$ ${taxAmount.toLocaleString()}</td>
             </tr>
             <tr style="background: #FFF9C4;">

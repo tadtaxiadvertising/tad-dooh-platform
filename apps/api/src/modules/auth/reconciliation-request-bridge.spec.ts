@@ -1,4 +1,5 @@
 import type { IdentityDecision } from "./reconciliation-admin-identity";
+import type { ReconciliationAdminIdentityAdapter } from "./reconciliation-admin-identity.adapter";
 import {
   RECONCILE_FIXTURE_SQL,
   ReconciliationRequestBridge,
@@ -22,7 +23,10 @@ const body = {
 };
 
 describe("disabled reconciliation request bridge (#727)", () => {
-  const verify = jest.fn<Promise<IdentityDecision>, [typeof request]>();
+  const verify = jest.fn<
+    Promise<IdentityDecision>,
+    Parameters<ReconciliationAdminIdentityAdapter["verify"]>
+  >();
   const query = jest.fn<
     Promise<{ rows: unknown }>,
     [typeof RECONCILE_FIXTURE_SQL, ReconciliationParameters]

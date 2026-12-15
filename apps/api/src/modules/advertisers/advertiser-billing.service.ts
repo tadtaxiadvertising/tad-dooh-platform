@@ -191,11 +191,7 @@ export class AdvertiserBillingService {
     await this.emailService.sendEmail({
       to: advertiser.email,
       subject: `Factura Suscripción TAD DOOH - ${invoiceNumber} - RD$ ${invoice.totalAmount.toLocaleString()}`,
-      html: this.buildSubscriptionEmailHtml(
-        advertiser,
-        invoice,
-        terms,
-      ),
+      html: this.buildSubscriptionEmailHtml(advertiser, invoice, terms),
       attachments: [
         {
           filename: `Factura_${invoiceNumber}.pdf`,

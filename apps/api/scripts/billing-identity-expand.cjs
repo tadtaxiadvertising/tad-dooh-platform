@@ -608,7 +608,24 @@ async function verify() {
     await sqlAs(ingest, evidenceInsert);
     await roleDenied(ingest, "DELETE FROM public.billing_verified_evidence_fixture WHERE evidence_ref='" + roleEvidence + "'");
     await roleDenied(opB, reconcileRole());
-    await assert.rejects(sqlAs(opB, reconcileRole(b)), error => /P0002/.test(error.stderr || ""));
+    // A caller scoped to B must not learn whether A's evidence exists.
+    // Compare SQLSTATE and generic message for foreign and missing invoices.
+    const reconcileProbe = (invoice, evidence) =>
+      "SELECT public.reconcile_as_operator_fixture('" + invoice + "','" +
+      b + "',1,'" + evidence + "')";
+    const unavailable = (statement) =>
+      assert.rejects(sqlAs(opB, statement), error =>
+        /P0002: Invoice unavailable/.test(error.stderr || ""));
+    const missingEvidence = "fixture-missing-evidence-66";
+    const missingInvoice = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+    assert.equal(await sql("SELECT count(*) FROM public.invoices WHERE id='" + missingInvoice + "'"), "0");
+    await unavailable(reconcileProbe(roleInvoice, roleEvidence));
+    await unavailable(reconcileProbe(roleInvoice, missingEvidence));
+    await unavailable(reconcileProbe(missingInvoice, roleEvidence));
+    await unavailable(reconcileProbe(missingInvoice, missingEvidence));
+    assert.equal(await state(roleInvoice), "UNCERTAIN:1");
+    assert.equal(await auditCount(roleInvoice), "0");
+    console.log("TAD_BILLING_TENANT_EVIDENCE_NONDISCLOSURE_FIXTURE_PASS");
     const roleCount = await sql("SELECT count(*) FROM public.invoices");
     const rolePeriod = (await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString();
     assert.equal(await sqlAs(opA, reconcileRole()), "CONFIRMED");

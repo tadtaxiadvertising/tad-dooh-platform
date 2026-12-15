@@ -60,6 +60,14 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'Reconciliation not authorized';
   END IF;
+  -- Check and lock invoice ownership before consulting any evidence.
+  -- A scoped caller must not distinguish valid evidence for another tenant
+  -- from missing evidence or a nonexistent invoice.
+  PERFORM 1 FROM public.invoices
+    WHERE id = p_invoice AND advertiser_id = p_advertiser FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION USING ERRCODE = 'P0002', MESSAGE = 'Invoice unavailable';
+  END IF;
   PERFORM 1 FROM public.billing_verified_evidence_fixture e
     JOIN public.billing_send_attempt_fixture s
       ON (e.invoice_id, e.attempt_count, e.correlation_id) =

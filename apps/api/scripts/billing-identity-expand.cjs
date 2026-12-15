@@ -1028,6 +1028,68 @@ async function verify() {
     console.log("TAD_BILLING_MAKER_SCOPE_GENERATION_FIXTURE_PASS");
     console.log("TAD_BILLING_BENEFICIARY_GENERATION_FIXTURE_PASS");
 
+    // Effective grants must not survive identity removal/reprovision.
+    // This isolated extension deliberately does not backfill legacy scope rows.
+    await sql(fs.readFileSync(path.join(api,
+      "../../docs/architecture/fixtures/billing-reconciliation-active-scope-generation-727.sql"), "utf8"));
+    const activeScopeRow = "public.billing_operator_scope_fixture WHERE operator_id='" +
+      operator + "' AND advertiser_id='" + a + "'";
+    const activeScopeGeneration = () => sql("SELECT identity_generation FROM " + activeScopeRow);
+    assert.equal(await sql("SELECT count(*) FROM public.billing_operator_scope_fixture WHERE operator_id='" +
+      id(72) + "' AND advertiser_id='" + b + "' AND identity_generation IS NULL"), "1");
+    await roleDenied(backend, viaBackend(id(72), b)); // Legacy unbound scope.
+    const activeGrantRequest = await sqlAs(managerRole, proposeGrant());
+    assert.equal(await sqlAs(checker, approveGrant(activeGrantRequest)), "APPROVED");
+    const priorActiveGeneration = await activeScopeGeneration();
+    assert.equal(priorActiveGeneration, await sql("SELECT identity_generation FROM " + beneficiaryRegistry));
+    assert.equal(await sqlAs(backend, viaBackend(operator)), "REPLAYED");
+    assert.equal(await scopeAuditCount(), "7");
+
+    // Revoke identity concurrently with a backend replay. Prove the wait
+    // graph before commit; authorization must be rechecked after the wait.
+    const identityRemovalWins = await holdThenRace("postgres", "DELETE FROM " +
+      beneficiaryRegistry, backend, viaBackend(operator));
+    assert.equal(identityRemovalWins.waiter.ok, false);
+    assert.match(identityRemovalWins.waiter.error.stderr || "", /42501: Reconciliation not authorized/);
+    assert.equal(await scopeCount(), "1"); // Retained, but ineffective.
+    await roleDenied(backend, viaBackend(operator));
+    await sql("INSERT INTO public.billing_operator_login_fixture (login_role, operator_id) VALUES ('" +
+      opA + "','" + operator + "')");
+    const currentActiveGeneration = await sql("SELECT identity_generation FROM " + beneficiaryRegistry);
+    assert.notEqual(currentActiveGeneration, priorActiveGeneration);
+    assert.equal(await activeScopeGeneration(), priorActiveGeneration);
+    await roleDenied(backend, viaBackend(operator));
+    await roleDenied(opA, "SELECT public.reconcile_as_operator_fixture('" + backendInvoice +
+      "','" + a + "',1,'" + backendEvidence + "')");
+    for (const role of [managerRole, checker, backend, opA, ingest]) {
+      await roleDenied(role, "UPDATE public.billing_operator_scope_fixture SET identity_generation=gen_random_uuid()");
+    }
+    assert.equal(await scopeAuditCount(), "7");
+    assert.equal(await auditCount(backendInvoice), "1");
+    assert.equal(await state(backendInvoice), "SENT:1");
+
+    // An old row is inert, not automatically converted to a fresh grant.
+    // Explicit audited revocation and a new dual-control request are required.
+    assert.equal(await sqlAs(managerRole, revokeGrant()), "REVOKED");
+    assert.equal(await scopeCount(), "0");
+    const freshActiveRequest = await sqlAs(managerRole, proposeGrant());
+    assert.equal(await sqlAs(checker, approveGrant(freshActiveRequest)), "APPROVED");
+    assert.equal(await activeScopeGeneration(), currentActiveGeneration);
+    assert.equal(await sqlAs(backend, viaBackend(operator)), "REPLAYED");
+    assert.equal(await sqlAs(managerRole, revokeGrant()), "REVOKED");
+    assert.equal(await scopeCount(), "0");
+    assert.equal(await scopeAuditCount(), "10");
+    await roleDenied(backend, viaBackend(operator));
+    assert.equal(await auditCount(backendInvoice), "1");
+    assert.equal(await state(backendInvoice), "SENT:1");
+    assert.equal(await deliverBillingFixture(first, request(67), ports), "NOT_CLAIMED");
+    assert.equal(sends, 4);
+    assert.equal(await sql("SELECT count(*) FROM public.invoices"), backendCount);
+    assert.equal((await first.invoice.findUniqueOrThrow({ where: { id: backendInvoice } })).totalAmount, 10620);
+    assert.equal((await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString(), backendPeriod);
+    console.log("TAD_BILLING_ACTIVE_SCOPE_GENERATION_FIXTURE_PASS");
+
+
 
 
 

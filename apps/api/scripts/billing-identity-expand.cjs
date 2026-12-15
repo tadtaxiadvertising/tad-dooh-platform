@@ -135,6 +135,78 @@ async function verify() {
     assert.equal(await sql("SELECT count(*) FROM public.invoices WHERE subscription_id IS NULL AND billing_period IS NULL"), "3");
     assert.equal(await sql("SELECT count(*) FROM public.invoices"), "8");
     assert.equal(await sql("SELECT count(*) FROM public.invoices WHERE total_amount <> 8850"), "0");
+    // Independent fixture for the financial unit of work: lock + invoice +
+    // next period + durable delivery intent. Never execute against live DB.
+    await sql(fs.readFileSync(path.join(api,
+      "../../docs/architecture/fixtures/billing-atomic-transaction-727.sql"), "utf8"));
+    const atomic = "atomic-subscription-fixture";
+    const cancelled = "cancelled-subscription-fixture";
+    const firstPeriod = "2027-01-31 04:00:00.123";
+    const secondPeriod = "2027-02-28 04:00:00.123";
+    await sql("INSERT INTO public.advertiser_subscriptions " +
+      "(id, advertiser_id, number_of_screens, monthly_rate, tax_rate, status, next_billing_date, updated_at) VALUES " +
+      "('" + atomic + "','" + a + "',3,2500,0.18,'ACTIVE','" + firstPeriod + "',now())," +
+      "('" + cancelled + "','" + a + "',3,2500,0.18,'CANCELLED','" + firstPeriod + "',now())");
+    function bill(n, cycle = firstPeriod, cutoff = firstPeriod, owner = a, subscription = atomic) {
+      return "SELECT public.bill_subscription_fixture('" + subscription + "','" +
+        owner + "','" + cycle + "','" + cutoff + "','" + id(n) + "')";
+    }
+    async function assertPeriod(expected) {
+      assert.equal(await sql("SELECT next_billing_date::text FROM public.advertiser_subscriptions WHERE id='" +
+        atomic + "'"), expected);
+    }
+    async function assertAtomicCounts(expected) {
+      assert.equal(await sql("SELECT count(*) FROM public.invoices WHERE subscription_id='" + atomic + "'"),
+        String(expected));
+      assert.equal(await sql("SELECT count(*) FROM public.billing_delivery_fixture"), String(expected));
+    }
+    await mustReject(bill(30, secondPeriod), "invalid_parameter_value");
+    await mustReject(bill(30, firstPeriod, "2027-01-30 04:00:00.123"), "invalid_parameter_value");
+    await mustReject(bill(30, firstPeriod, firstPeriod, b), "no_data_found");
+    await mustReject(bill(30, firstPeriod, firstPeriod, a, cancelled), "invalid_parameter_value");
+    await mustReject(bill(30, firstPeriod, firstPeriod, a, "missing-subscription"), "no_data_found");
+    await assertAtomicCounts(0);
+    await assertPeriod(firstPeriod);
+
+    // Two independent sessions with identical requested period; both return
+    // the same durable invoice, regardless of which session wins the row lock.
+    const issued = await Promise.all([
+      sql("BEGIN; " + bill(31) + "; SELECT pg_sleep(0.5); COMMIT;"),
+      sql("BEGIN; " + bill(32) + "; COMMIT;"),
+    ]);
+    assert.equal(issued[0], issued[1]);
+    assert.ok([id(31), id(32)].includes(issued[0]));
+    await assertAtomicCounts(1);
+    await assertPeriod(secondPeriod);
+    assert.equal(await sql("SELECT total_amount::text FROM public.invoices WHERE id='" + issued[0] + "'"), "8850");
+    assert.equal(await sql("SELECT status || ':' || number_of_screens || ':' || monthly_rate || ':' || tax_rate " +
+      "FROM public.billing_delivery_fixture WHERE invoice_id='" + issued[0] + "'"), "PENDING:3:2500:0.18");
+    // A later retry must not reprice or move the following period.
+    await sql("UPDATE public.advertiser_subscriptions SET monthly_rate=3000 WHERE id='" + atomic + "'");
+    assert.equal(await sql(bill(33, firstPeriod, secondPeriod)), issued[0]);
+    await assertAtomicCounts(1);
+    await assertPeriod(secondPeriod);
+    assert.equal(await sql("SELECT total_amount::text FROM public.invoices WHERE id='" + issued[0] + "'"), "8850");
+    await mustReject(bill(33, "2026-12-31 04:00:00.123", secondPeriod), "invalid_parameter_value");
+
+    // Inject an actual constraint failure after invoice insert and period update.
+    await sql("ALTER TABLE public.billing_delivery_fixture ADD CONSTRAINT synthetic_delivery_failure " +
+      "CHECK (invoice_id <> '" + id(34) + "'::uuid)");
+    await mustReject(bill(34, secondPeriod, secondPeriod), "check_violation");
+    await assertAtomicCounts(1);
+    await assertPeriod(secondPeriod);
+    assert.equal(await sql("SELECT count(*) FROM public.invoices WHERE id='" + id(34) + "'"), "0");
+    await sql("ALTER TABLE public.billing_delivery_fixture DROP CONSTRAINT synthetic_delivery_failure");
+    assert.equal(await sql(bill(34, secondPeriod, secondPeriod)), id(34));
+    await assertAtomicCounts(2);
+    await assertPeriod("2027-03-28 04:00:00.123");
+    assert.equal(await sql("SELECT total_amount::text FROM public.invoices WHERE id='" + id(34) + "'"), "10620");
+    // Old-period replay still returns original invoice after the next cycle.
+    assert.equal(await sql(bill(35, firstPeriod, secondPeriod)), issued[0]);
+    await assertAtomicCounts(2);
+    await assertPeriod("2027-03-28 04:00:00.123");
+    console.log("TAD_BILLING_ATOMIC_TRANSACTION_FIXTURE_PASS");
+
   } finally {
     try {
       await docker(["stop", "--time", "10", name]);

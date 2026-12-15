@@ -774,6 +774,86 @@ async function verify() {
     assert.equal((await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString(), backendPeriod);
     console.log("TAD_BILLING_SHARED_BACKEND_BOUNDARY_FIXTURE_PASS");
 
+    // Scope administration is separate from reconciliation and ingestion.
+    // All identities are synthetic; only bootstrap provisions the manager.
+    await sql(fs.readFileSync(path.join(api,
+      "../../docs/architecture/fixtures/billing-reconciliation-scope-management-727.sql"), "utf8"));
+    const managerRole = "tad_scope_manager_fixture";
+    // Manager is also a known operator B under a separate login: self-grant
+    // must fail even when the target exists in the operator registry.
+    const managerId = id(72);
+    await sql("INSERT INTO billing_private_fixture.scope_manager_fixture VALUES ('" +
+      managerRole + "','" + managerId + "'); INSERT INTO billing_private_fixture.scope_manager_advertiser_fixture VALUES ('" +
+      managerId + "','" + a + "')");
+    const changeScope = (target = operator, owner = a, grant = true) =>
+      "SELECT billing_private_fixture.change_operator_scope('" + target + "','" +
+      owner + "'," + grant + ")";
+    const scopeAudit = "billing_private_fixture.scope_change_audit_fixture";
+    const scopeCount = () => sql("SELECT count(*) FROM public.billing_operator_scope_fixture WHERE operator_id='" +
+      operator + "' AND advertiser_id='" + a + "'");
+    const scopeAuditCount = () => sql("SELECT count(*) FROM " + scopeAudit);
+    for (const role of [opA, opB, ingest, backend]) {
+      await roleDenied(role, changeScope());
+    }
+    await roleDenied(managerRole, "SET ROLE tad_scope_management_owner_fixture");
+    await roleDenied(managerRole, scope);
+    await roleDenied(managerRole, revokeScope);
+    await roleDenied(managerRole, viaBackend(operator));
+    await roleDenied(managerRole, reconcileRole());
+    await roleDenied(managerRole, "SELECT * FROM public.invoices");
+    await roleDenied(managerRole, "SELECT * FROM " + scopeAudit);
+    await roleDenied(managerRole, "UPDATE billing_private_fixture.scope_manager_fixture SET manager_id='" + operator + "'");
+    await roleDenied(managerRole, "INSERT INTO billing_private_fixture.scope_manager_advertiser_fixture VALUES ('" + managerId + "','" + b + "')");
+    await roleDenied(managerRole, changeScope(managerId)); // Self-grant.
+    await roleDenied(managerRole, changeScope(operator, b)); // Outside manager scope.
+    await roleDenied(managerRole, changeScope(id(99))); // Unknown operator.
+    await roleDenied(managerRole, changeScope(operator, a, "NULL"));
+    assert.equal(await scopeCount(), "0");
+    assert.equal(await scopeAuditCount(), "0");
+
+    // Grant and audit must commit together; an audit failure must roll back.
+    await sqlAs(managerRole, "BEGIN; " + changeScope() + "; ROLLBACK;");
+    assert.equal(await scopeCount(), "0");
+    assert.equal(await scopeAuditCount(), "0");
+    await sql("ALTER TABLE " + scopeAudit +
+      " ADD CONSTRAINT synthetic_scope_audit_failure CHECK (NOT granted)");
+    await assert.rejects(sqlAs(managerRole, changeScope()), error =>
+      /23514/.test(error.stderr || ""));
+    assert.equal(await scopeCount(), "0");
+    assert.equal(await scopeAuditCount(), "0");
+    await sql("ALTER TABLE " + scopeAudit + " DROP CONSTRAINT synthetic_scope_audit_failure");
+
+    // Explicitly authorized grant permits the existing exact replay only.
+    assert.equal(await sqlAs(managerRole, changeScope()), "GRANTED");
+    assert.equal(await sqlAs(managerRole, changeScope()), "UNCHANGED");
+    assert.equal(await scopeCount(), "1");
+    assert.equal(await scopeAuditCount(), "1");
+    assert.equal(await sqlAs(backend, viaBackend(operator)), "REPLAYED");
+    await roleDenied(managerRole, "UPDATE " + scopeAudit + " SET granted=false");
+    await roleDenied(managerRole, "DELETE FROM " + scopeAudit);
+    await mustReject("UPDATE " + scopeAudit + " SET granted=false", "object_not_in_prerequisite_state");
+    await mustReject("DELETE FROM " + scopeAudit, "object_not_in_prerequisite_state");
+
+    // Revocation is atomic and immediately fences a subsequent replay.
+    assert.equal(await sqlAs(managerRole, changeScope(operator, a, false)), "REVOKED");
+    assert.equal(await sqlAs(managerRole, changeScope(operator, a, false)), "UNCHANGED");
+    assert.equal(await scopeCount(), "0");
+    assert.equal(await scopeAuditCount(), "2");
+    assert.equal(await sql("SELECT count(*) FROM " + scopeAudit +
+      " WHERE manager_id='" + managerId + "' AND operator_id='" + operator +
+      "' AND advertiser_id='" + a + "' AND occurred_at IS NOT NULL"), "2");
+    assert.equal(await sql("SELECT count(*) FROM " + scopeAudit + " WHERE granted"), "1");
+    await roleDenied(backend, viaBackend(operator));
+    assert.equal(await state(backendInvoice), "SENT:1");
+    assert.equal(await auditCount(backendInvoice), "1");
+    assert.equal(await deliverBillingFixture(first, request(67), ports), "NOT_CLAIMED");
+    assert.equal(sends, 4);
+    assert.equal(await sql("SELECT count(*) FROM public.invoices"), backendCount);
+    assert.equal((await first.invoice.findUniqueOrThrow({ where: { id: backendInvoice } })).totalAmount, 10620);
+    assert.equal((await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString(), backendPeriod);
+    console.log("TAD_BILLING_AUDITED_SCOPE_MANAGEMENT_FIXTURE_PASS");
+
+
 
 
 

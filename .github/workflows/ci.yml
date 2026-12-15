@@ -160,6 +160,12 @@ jobs:
           set -euo pipefail
           node apps/api/scripts/payment-evidence-prisma.cjs --isolated-docker
 
+      - name: Subscription billing identity candidate PostgreSQL contract
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          node apps/api/scripts/billing-identity-expand.cjs --isolated-docker
+
       - name: Fast verification runner regressions (offline fixtures)
         run: python3 -B -m unittest discover -s scripts -p test_run_fast_gates.py -v
 

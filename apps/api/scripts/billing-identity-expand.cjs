@@ -449,6 +449,57 @@ async function verify() {
     assert.equal((await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString(), workerPeriod);
     console.log("TAD_BILLING_DELIVERY_WORKER_FIXTURE_PASS");
 
+    // Independently verified evidence is simulated here; never infer delivery
+    // from a timeout, missing provider record, or the expired worker token.
+    await sql(fs.readFileSync(path.join(api,
+      "../../docs/architecture/fixtures/billing-delivery-reconciliation-727.sql"), "utf8"));
+    const operator = id(71);
+    const confirm = (invoice, attempt, evidence, owner = a, actor = operator) =>
+      "SELECT public.confirm_billing_delivery_fixture('" + invoice + "','" + owner + "'," +
+      attempt + ",'" + actor + "','" + evidence + "','2027-08-02 00:00:00')";
+    const auditCount = invoice => sql("SELECT count(*) FROM public.billing_reconciliation_fixture WHERE invoice_id='" + invoice + "'");
+    const reconciledCount = await sql("SELECT count(*) FROM public.invoices");
+    await mustReject(confirm(id(63), 1, "fixture-confirmation-63", b), "no_data_found");
+    await mustReject(confirm(id(63), 2, "fixture-confirmation-63"), "object_not_in_prerequisite_state");
+    await mustReject(confirm(id(63), 1, " "), "invalid_parameter_value");
+    await mustReject(confirm(id(61), 1, "fixture-already-sent"), "object_not_in_prerequisite_state");
+    assert.equal(await state(id(63)), "UNCERTAIN:1");
+    assert.equal(await auditCount(id(63)), "0");
+    // Same evidence and actor can be replayed; only one audit row is committed.
+    const confirmations = await Promise.all([
+      sql("BEGIN; " + confirm(id(63), 1, "fixture-confirmation-63") + "; SELECT pg_sleep(0.5); COMMIT;"),
+      sql(confirm(id(63), 1, "fixture-confirmation-63")),
+    ]);
+    assert.deepEqual(confirmations.slice().sort(), ["CONFIRMED", "REPLAYED"]);
+    assert.equal(await state(id(63)), "SENT:1");
+    assert.equal(await auditCount(id(63)), "1");
+    assert.equal(await sql("SELECT attempt_count || ':' || operator_id || ':' || evidence_ref FROM public.billing_reconciliation_fixture WHERE invoice_id='" + id(63) + "'"), "1:" + operator + ":fixture-confirmation-63");
+    await mustReject(confirm(id(63), 1, "fixture-conflict"), "object_not_in_prerequisite_state");
+    await mustReject(confirm(id(63), 1, "fixture-confirmation-63", a, id(72)), "object_not_in_prerequisite_state");
+    await mustReject(confirm(id(64), 2, "fixture-confirmation-63"), "unique_violation");
+    assert.equal(await state(id(64)), "UNCERTAIN:2");
+    assert.equal(await auditCount(id(64)), "0");
+    // Audit insert and status change must commit or roll back together.
+    await sql("ALTER TABLE public.billing_delivery_fixture ADD CONSTRAINT synthetic_reconciliation_failure CHECK (invoice_id <> '" + id(64) + "'::uuid OR status <> 'SENT')");
+    await mustReject(confirm(id(64), 2, "fixture-confirmation-64"), "check_violation");
+    assert.equal(await state(id(64)), "UNCERTAIN:2");
+    assert.equal(await auditCount(id(64)), "0");
+    await sql("ALTER TABLE public.billing_delivery_fixture DROP CONSTRAINT synthetic_reconciliation_failure");
+    assert.equal(await sql(confirm(id(64), 2, "fixture-confirmation-64")), "CONFIRMED");
+    assert.equal(await state(id(64)), "SENT:2");
+    assert.equal(await auditCount(id(64)), "1");
+    await mustReject("UPDATE public.billing_reconciliation_fixture SET evidence_ref='fixture-modified' WHERE invoice_id='" + id(63) + "'", "object_not_in_prerequisite_state");
+    await mustReject("DELETE FROM public.billing_reconciliation_fixture WHERE invoice_id='" + id(63) + "'", "object_not_in_prerequisite_state");
+    assert.equal(await deliverBillingFixture(first, request(63), ports), "NOT_CLAIMED");
+    assert.equal(await deliverBillingFixture(second, request(64), ports), "NOT_CLAIMED");
+    assert.equal(sends, 4);
+    assert.equal(await sql("SELECT count(*) FROM public.invoices"), reconciledCount);
+    assert.equal((await first.invoice.findUniqueOrThrow({ where: { id: id(63) } })).totalAmount, 10620);
+    assert.equal(await terms(id(63)), "3:3000:0.18");
+    assert.equal((await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString(), workerPeriod);
+    console.log("TAD_BILLING_RECONCILIATION_FIXTURE_PASS");
+
+
 
 
   } finally {

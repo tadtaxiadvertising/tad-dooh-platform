@@ -98,13 +98,21 @@ export class ReconciliationRequestBridge {
     body: unknown,
   ): Promise<ReconciliationDecision> {
     // Authentication is rechecked even for an exact replay.
+    // Auth failures are not interpreted as database SQLSTATE errors.
+    let identity: Awaited<
+      ReturnType<ReconciliationAdminIdentityAdapter["verify"]>
+    >;
     try {
-      const identity = await this.identity.verify(request);
-      if (identity.kind === "denied") return denied(identity.status);
-      if (!isUuid(identity.authUserId) || !isUuid(identity.sessionId))
-        return denied(401);
-      const input = validateInput(invoiceId, body);
-      if (!input) return denied(400);
+      identity = await this.identity.verify(request);
+    } catch {
+      return denied(503);
+    }
+    if (identity.kind === "denied") return denied(identity.status);
+    if (!isUuid(identity.authUserId) || !isUuid(identity.sessionId))
+      return denied(401);
+    const input = validateInput(invoiceId, body);
+    if (!input) return denied(400);
+    try {
       const result = await this.connection.query(RECONCILE_FIXTURE_SQL, [
         identity.authUserId,
         identity.sessionId,

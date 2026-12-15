@@ -853,6 +853,122 @@ async function verify() {
     assert.equal((await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString(), backendPeriod);
     console.log("TAD_BILLING_AUDITED_SCOPE_MANAGEMENT_FIXTURE_PASS");
 
+    // Dual control for new grants, replacing the manager's direct capability.
+    await sql(fs.readFileSync(path.join(api,
+      "../../docs/architecture/fixtures/billing-reconciliation-maker-checker-727.sql"), "utf8"));
+    const checker = "tad_scope_checker_fixture";
+    const checkerId = id(74);
+    await sql("INSERT INTO billing_private_fixture.scope_manager_fixture VALUES ('" +
+      checker + "','" + checkerId + "'); INSERT INTO billing_private_fixture.scope_manager_advertiser_fixture VALUES ('" +
+      checkerId + "','" + b + "'); INSERT INTO public.billing_operator_login_fixture VALUES ('" +
+      checker + "','" + checkerId + "')");
+    const proposeGrant = (target = operator, owner = a) =>
+      "SELECT billing_private_fixture.propose_scope_grant('" + target + "','" + owner + "')";
+    const approveGrant = requestId =>
+      "SELECT billing_private_fixture.approve_scope_grant('" + requestId + "')";
+    const revokeGrant = (target = operator, owner = a) =>
+      "SELECT billing_private_fixture.revoke_operator_scope('" + target + "','" + owner + "')";
+    const requestTable = "billing_private_fixture.scope_grant_request_fixture";
+    const grantState = requestId => sql("SELECT state FROM " + requestTable +
+      " WHERE request_id='" + requestId + "'");
+    for (const role of [managerRole, checker]) {
+      await roleDenied(role, changeScope()); // No direct grant bypass.
+      await roleDenied(role, "UPDATE " + requestTable + " SET state='APPROVED'");
+      await roleDenied(role, "SELECT billing_private_fixture.lock_scope_pair('" + operator + "','" + a + "')");
+    }
+    for (const role of [opA, opB, ingest, backend]) {
+      await roleDenied(role, proposeGrant());
+      await roleDenied(role, approveGrant(id(99)));
+      await roleDenied(role, revokeGrant());
+    }
+    await roleDenied(managerRole, proposeGrant(managerId));
+    await roleDenied(checker, proposeGrant(operator, a));
+    const pending = await sqlAs(managerRole, proposeGrant());
+    assert.match(pending, /^[0-9a-f-]{36}$/);
+    assert.equal(await grantState(pending), "PENDING");
+    assert.equal(await scopeCount(), "0");
+    assert.equal(await scopeAuditCount(), "2");
+    await roleDenied(managerRole, approveGrant(pending)); // Maker cannot approve.
+    await roleDenied(checker, approveGrant(pending)); // Outside scope.
+    await roleDenied(backend, viaBackend(operator));
+    await sql("INSERT INTO billing_private_fixture.scope_manager_advertiser_fixture VALUES ('" +
+      checkerId + "','" + a + "')");
+    const makerScope = "billing_private_fixture.scope_manager_advertiser_fixture WHERE manager_id='" +
+      managerId + "' AND advertiser_id='" + a + "'";
+    await sql("DELETE FROM " + makerScope);
+    await roleDenied(checker, approveGrant(pending)); // Maker scope revoked.
+    await sql("INSERT INTO billing_private_fixture.scope_manager_advertiser_fixture VALUES ('" +
+      managerId + "','" + a + "')");
+
+    // Failure of effective-grant audit must leave the request pending.
+    await sql("ALTER TABLE " + scopeAudit + " ADD CONSTRAINT synthetic_approval_audit_failure CHECK (NOT granted) NOT VALID");
+    await assert.rejects(sqlAs(checker, approveGrant(pending)), error => /23514/.test(error.stderr || ""));
+    assert.equal(await grantState(pending), "PENDING");
+    assert.equal(await scopeCount(), "0");
+    assert.equal(await scopeAuditCount(), "2");
+    await sql("ALTER TABLE " + scopeAudit + " DROP CONSTRAINT synthetic_approval_audit_failure");
+    assert.equal(await sqlAs(checker, approveGrant(pending)), "APPROVED");
+    assert.equal(await grantState(pending), "APPROVED");
+    assert.equal(await scopeCount(), "1");
+    assert.equal(await scopeAuditCount(), "3");
+    assert.equal(await sql("SELECT count(*) FROM " + requestTable + " WHERE request_id='" +
+      pending + "' AND maker_id='" + managerId + "' AND resolved_by='" + checkerId + "'"), "1");
+    await roleDenied(checker, approveGrant(pending));
+    assert.equal(await sqlAs(backend, viaBackend(operator)), "REPLAYED");
+    assert.equal(await sqlAs(managerRole, revokeGrant()), "REVOKED");
+    await roleDenied(backend, viaBackend(operator));
+
+    // A revocation invalidates pending approvals even if no grant is active.
+    const cancelledGrantRequest = await sqlAs(managerRole, proposeGrant());
+    assert.equal(await sqlAs(checker, revokeGrant()), "UNCHANGED");
+    assert.equal(await grantState(cancelledGrantRequest), "CANCELLED");
+    await roleDenied(checker, approveGrant(cancelledGrantRequest));
+    const beneficiary = await sqlAs(managerRole, proposeGrant(checkerId));
+    await roleDenied(checker, approveGrant(beneficiary));
+    assert.equal(await sqlAs(managerRole, revokeGrant(checkerId)), "UNCHANGED");
+    assert.equal(await grantState(beneficiary), "CANCELLED");
+
+    // Race: revoke holds the pair fence before a checker starts approval.
+    const raceRequest = await sqlAs(managerRole, proposeGrant());
+    const revokeWins = await holdThenRace(managerRole, revokeGrant(), checker, approveGrant(raceRequest));
+    assert.equal(revokeWins.holderOutput, "UNCHANGED");
+    assert.equal(revokeWins.waiter.ok, false);
+    assert.match(revokeWins.waiter.error.stderr || "", /42501/);
+    assert.equal(await grantState(raceRequest), "CANCELLED");
+    assert.equal(await scopeCount(), "0");
+    assert.equal(await scopeAuditCount(), "4");
+
+    // Expired requests cannot grant access; revoke clears the pending slot.
+    const expired = await sqlAs(managerRole, proposeGrant());
+    await sql("UPDATE " + requestTable +
+      " SET created_at=clock_timestamp()-interval '20 minutes', expires_at=clock_timestamp()-interval '5 minutes' WHERE request_id='" + expired + "'");
+    await roleDenied(checker, approveGrant(expired));
+    assert.equal(await scopeCount(), "0");
+    assert.equal(await sqlAs(managerRole, revokeGrant()), "UNCHANGED");
+    assert.equal(await grantState(expired), "CANCELLED");
+
+    // Reverse ordering: an authorized approval commits, then revocation
+    // removes its grant. The approved request cannot resurrect the grant.
+    const reverseRequest = await sqlAs(managerRole, proposeGrant());
+    const approvalWins = await holdThenRace(checker, approveGrant(reverseRequest), managerRole, revokeGrant());
+    assert.equal(approvalWins.holderOutput, "APPROVED");
+    assert.equal(approvalWins.waiter.ok, true);
+    assert.equal(approvalWins.waiter.value, "REVOKED");
+    assert.equal(await grantState(reverseRequest), "APPROVED");
+    assert.equal(await scopeCount(), "0");
+    assert.equal(await scopeAuditCount(), "6");
+    await roleDenied(checker, approveGrant(reverseRequest));
+    await roleDenied(backend, viaBackend(operator));
+    assert.equal(await auditCount(backendInvoice), "1");
+    assert.equal(await state(backendInvoice), "SENT:1");
+    assert.equal(await deliverBillingFixture(first, request(67), ports), "NOT_CLAIMED");
+    assert.equal(sends, 4);
+    assert.equal(await sql("SELECT count(*) FROM public.invoices"), backendCount);
+    assert.equal((await first.invoice.findUniqueOrThrow({ where: { id: backendInvoice } })).totalAmount, 10620);
+    assert.equal((await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString(), backendPeriod);
+    console.log("TAD_BILLING_MAKER_CHECKER_FIXTURE_PASS");
+
+
 
 
 

@@ -628,14 +628,80 @@ async function verify() {
     console.log("TAD_BILLING_TENANT_EVIDENCE_NONDISCLOSURE_FIXTURE_PASS");
     const roleCount = await sql("SELECT count(*) FROM public.invoices");
     const rolePeriod = (await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString();
-    assert.equal(await sqlAs(opA, reconcileRole()), "CONFIRMED");
-    assert.equal(await sqlAs(opA, reconcileRole()), "REPLAYED");
+    // The scope row is the revocation fence. Use separate authenticated
+    // sessions and observe the actual wait graph, not a fixed sleep or
+    // an assumed ordering of Promise.all. postgres is the fixture-only
+    // grant administrator, not a proposed production capability.
+    const revokeScope = "DELETE FROM public.billing_operator_scope_fixture WHERE operator_id='" +
+      operator + "' AND advertiser_id='" + a + "'";
+    const waitUntil = async (statement, message) => {
+      const deadline = Date.now() + 8000;
+      while (Date.now() < deadline) {
+        if (await sql(statement) === "t") return;
+        await delay(50);
+      }
+      throw new Error(message);
+    };
+    const settled = promise => promise.then(
+      value => ({ ok: true, value }),
+      error => ({ ok: false, error }));
+    async function holdThenRace(holderRole, heldStatement, waiterRole, waitingStatement) {
+      const holderLabel = "tad_727_scope_holder";
+      const waiterLabel = "tad_727_scope_waiter";
+      const holder = docker(["exec", "-i", name, "psql", "-X", "-qAt",
+        "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=verbose",
+        "-U", holderRole, "-d", db]);
+      const holderDone = settled(holder);
+      let waiterDone;
+      try {
+        const input = holder.child.stdin;
+        assert.ok(input);
+        input.write("SET application_name = '" + holderLabel +
+          "'; SET statement_timeout = '20s'; BEGIN ISOLATION LEVEL READ COMMITTED; " +
+          heldStatement + ";\n");
+        await waitUntil("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name='" +
+          holderLabel + "' AND state='idle in transaction')", "Scope holder did not acquire its transaction");
+        waiterDone = settled(sqlAs(waiterRole, "SET application_name = '" + waiterLabel +
+          "'; SET statement_timeout = '20s'; " + waitingStatement));
+        await waitUntil("SELECT EXISTS (SELECT 1 FROM pg_stat_activity w JOIN pg_stat_activity h " +
+          "ON h.pid = ANY(pg_blocking_pids(w.pid)) WHERE w.application_name='" + waiterLabel +
+          "' AND h.application_name='" + holderLabel + "')", "Scope contender did not block on holder");
+        input.end("COMMIT;\n");
+        const held = await holderDone;
+        const waited = await waiterDone;
+        if (!held.ok) throw held.error;
+        return { holderOutput: held.value.stdout.trim(), waiter: waited };
+      } finally {
+        const input = holder.child.stdin;
+        if (input && !input.writableEnded && !input.destroyed) input.end("ROLLBACK;\n");
+        await holderDone;
+        if (waiterDone) await waiterDone;
+      }
+    }
+
+    // Revocation wins: confirmation must wait, recheck scope and fail.
+    const revokedFirst = await holdThenRace("postgres", revokeScope, opA, reconcileRole());
+    assert.equal(revokedFirst.waiter.ok, false);
+    assert.match(revokedFirst.waiter.error.stderr || "", /42501: Reconciliation not authorized/);
+    assert.equal(await state(roleInvoice), "UNCERTAIN:1");
+    assert.equal(await auditCount(roleInvoice), "0");
+    await roleDenied(opA, reconcileRole());
+    await sql(scope); // Explicit fixture-only regrant for the reverse ordering.
+
+    // Confirmation wins: revocation must wait until the authorized write
+    // commits. The exact replay within that transaction remains idempotent.
+    const confirmedFirst = await holdThenRace(opA, reconcileRole() + "; " +
+      reconcileRole(), "postgres", revokeScope);
+    assert.equal(confirmedFirst.holderOutput, "CONFIRMED\nREPLAYED");
+    assert.equal(confirmedFirst.waiter.ok, true);
+    assert.equal(await sql("SELECT count(*) FROM public.billing_operator_scope_fixture WHERE operator_id='" +
+      operator + "' AND advertiser_id='" + a + "'"), "0");
     assert.equal(await state(roleInvoice), "SENT:1");
     assert.equal(await auditCount(roleInvoice), "1");
     assert.equal(await sql("SELECT operator_id::text FROM public.billing_reconciliation_fixture WHERE invoice_id='" + roleInvoice + "'"), operator);
     await roleDenied(opA, "DELETE FROM public.billing_reconciliation_fixture WHERE invoice_id='" + roleInvoice + "'");
-    await sql("DELETE FROM public.billing_operator_scope_fixture WHERE operator_id='" + operator + "' AND advertiser_id='" + a + "'");
     await roleDenied(opA, reconcileRole());
+    console.log("TAD_BILLING_SCOPE_REVOCATION_RACE_FIXTURE_PASS");
     assert.equal(await deliverBillingFixture(first, request(66), ports), "NOT_CLAIMED");
     assert.equal(sends, 4);
     assert.equal(await sql("SELECT count(*) FROM public.invoices"), roleCount);

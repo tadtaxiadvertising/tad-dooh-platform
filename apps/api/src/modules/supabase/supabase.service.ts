@@ -95,6 +95,12 @@ export class SupabaseService {
       upsert = false,
     } = params;
 
+    // Invoice PDFs must not use this public-URL helper. Until a private
+    // storage/download path exists (#726), billing retains its email fallback.
+    if (bucket === "invoices") {
+      throw new Error("INVOICE_PUBLIC_STORAGE_DISABLED");
+    }
+
     // 0. Auto-create del bucket si no existe (SRE — nunca continuar con bucket ausente)
     const { error: bucketError } = await this.supabase.storage
       .createBucket(bucket, { public: true })

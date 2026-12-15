@@ -556,6 +556,77 @@ async function verify() {
     assert.equal((await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString(), finalPeriod);
     console.log("TAD_BILLING_VERIFIED_EVIDENCE_FIXTURE_PASS");
 
+    // Use actual separate PostgreSQL sessions, not SET ROLE under postgres:
+    // session_user must identify the authenticated fixture login.
+    await sql(fs.readFileSync(path.join(api,
+      "../../docs/architecture/fixtures/billing-reconciliation-role-boundary-727.sql"), "utf8"));
+    async function sqlAs(role, statement) {
+      const result = await docker(["exec", name, "psql", "-X", "-qAt",
+        "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=verbose",
+        "-U", role, "-d", db, "-c", statement]);
+      return result.stdout.trim();
+    }
+    const opA = "tad_operator_a_fixture";
+    const opB = "tad_operator_b_fixture";
+    const ingest = "tad_evidence_ingest_fixture";
+    const roleDenied = (role, statement) =>
+      assert.rejects(sqlAs(role, statement), error => /42501/.test(error.stderr || ""));
+    await sql("INSERT INTO public.billing_operator_login_fixture VALUES ('" + opA + "','" + operator + "'),('" + opB + "','" + id(72) + "');" +
+      scope + "; INSERT INTO public.billing_operator_scope_fixture VALUES ('" + id(72) + "','" + b + "')");
+    assert.equal(await sqlAs(opA, "SELECT session_user"), opA);
+    assert.equal(await sqlAs(opB, "SELECT session_user"), opB);
+    const roleInvoice = id(66);
+    const roleCycle = new Date("2027-08-28T04:00:00.123Z");
+    assert.deepEqual(await invoke(first, 66, roleCycle), {
+      invoiceId: roleInvoice, replayed: false,
+    });
+    const roleToken = id(83);
+    const roleEvidence = "fixture-role-evidence-66";
+    assert.equal(await sql(claim(roleInvoice, roleToken, t0)), "t");
+    assert.equal(await sql(startSend(roleInvoice, roleToken, t1)), "t");
+    assert.equal(await sql(recover(roleInvoice, t5)), "t");
+    assert.equal(await state(roleInvoice), "UNCERTAIN:1");
+    const reconcileRole = (owner = a) =>
+      "SELECT public.reconcile_as_operator_fixture('" + roleInvoice + "','" +
+      owner + "',1,'" + roleEvidence + "')";
+    const evidenceInsert = registerEvidence(roleInvoice, 1, roleToken, roleEvidence);
+    await roleDenied(opA, evidenceInsert);
+    await roleDenied(opA, scope);
+    await roleDenied(opA, "UPDATE public.billing_operator_login_fixture SET operator_id='" + id(72) + "'");
+    await roleDenied(opA, "SELECT * FROM public.billing_verified_evidence_fixture");
+    await roleDenied(opA, "UPDATE public.billing_delivery_fixture SET status='SENT' WHERE invoice_id='" + roleInvoice + "'");
+    await roleDenied(opA, confirm(roleInvoice, 1, roleEvidence));
+    await roleDenied(opA, verifiedConfirm(roleInvoice, 1, roleEvidence));
+    await roleDenied(opA, "SET ROLE tad_reconcile_owner_fixture");
+    await roleDenied(opA, "SET SESSION AUTHORIZATION " + opB);
+    await roleDenied(ingest, reconcileRole());
+    await roleDenied(ingest, "UPDATE public.billing_delivery_fixture SET status='SENT'");
+    await roleDenied(ingest, "INSERT INTO public.billing_operator_login_fixture VALUES ('" + ingest + "','" + id(73) + "')");
+    await assert.rejects(sqlAs(opA, reconcileRole()), error => /55000/.test(error.stderr || ""));
+    assert.equal(await auditCount(roleInvoice), "0");
+    assert.equal(await state(roleInvoice), "UNCERTAIN:1");
+    await sqlAs(ingest, evidenceInsert);
+    await roleDenied(ingest, "DELETE FROM public.billing_verified_evidence_fixture WHERE evidence_ref='" + roleEvidence + "'");
+    await roleDenied(opB, reconcileRole());
+    await assert.rejects(sqlAs(opB, reconcileRole(b)), error => /P0002/.test(error.stderr || ""));
+    const roleCount = await sql("SELECT count(*) FROM public.invoices");
+    const rolePeriod = (await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString();
+    assert.equal(await sqlAs(opA, reconcileRole()), "CONFIRMED");
+    assert.equal(await sqlAs(opA, reconcileRole()), "REPLAYED");
+    assert.equal(await state(roleInvoice), "SENT:1");
+    assert.equal(await auditCount(roleInvoice), "1");
+    assert.equal(await sql("SELECT operator_id::text FROM public.billing_reconciliation_fixture WHERE invoice_id='" + roleInvoice + "'"), operator);
+    await roleDenied(opA, "DELETE FROM public.billing_reconciliation_fixture WHERE invoice_id='" + roleInvoice + "'");
+    await sql("DELETE FROM public.billing_operator_scope_fixture WHERE operator_id='" + operator + "' AND advertiser_id='" + a + "'");
+    await roleDenied(opA, reconcileRole());
+    assert.equal(await deliverBillingFixture(first, request(66), ports), "NOT_CLAIMED");
+    assert.equal(sends, 4);
+    assert.equal(await sql("SELECT count(*) FROM public.invoices"), roleCount);
+    assert.equal((await first.invoice.findUniqueOrThrow({ where: { id: roleInvoice } })).totalAmount, 10620);
+    assert.equal((await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString(), rolePeriod);
+    console.log("TAD_BILLING_ROLE_BOUNDARY_FIXTURE_PASS");
+
+
 
 
 

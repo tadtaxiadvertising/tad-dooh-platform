@@ -3,7 +3,8 @@
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 ALTER TABLE public.invoices
-  ADD COLUMN subscription_id uuid,
+  -- Match Prisma AdvertiserSubscription.id (String without @db.Uuid).
+  ADD COLUMN subscription_id text,
   ADD COLUMN billing_period timestamp(3) without time zone,
   ADD CONSTRAINT invoices_subscription_period_pair_chk
     CHECK ((subscription_id IS NULL) = (billing_period IS NULL));

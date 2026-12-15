@@ -343,6 +343,113 @@ async function verify() {
     assert.equal((await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString(), beforePeriod);
     console.log("TAD_BILLING_DELIVERY_RECOVERY_FIXTURE_PASS");
 
+    // Exercise worker orchestration against real Prisma and durable state.
+    const { deliverBillingFixture } = require("./billing-delivery-worker-fixture.ts");
+    const workerPeriods = ["2027-03-28", "2027-04-28", "2027-05-28", "2027-06-28"];
+    for (const [index, day] of workerPeriods.entries()) {
+      const cycle = new Date(day + "T04:00:00.123Z");
+      assert.deepEqual(await invoke(first, 61 + index, cycle), {
+        invoiceId: id(61 + index), replayed: false,
+      });
+    }
+    const workerCount = await sql("SELECT count(*) FROM public.invoices");
+    const workerPeriod = (await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString();
+    let clock = new Date("2027-08-01T00:00:00Z");
+    const at = () => clock.toISOString().slice(0, -1);
+    const request = n => ({ invoiceId: id(n), advertiserId: a });
+    let prepared = 0;
+    let sends = 0;
+    const ports = {
+      now: () => new Date(clock),
+      prepare: async snapshot => {
+        prepared++;
+        assert.ok(Object.isFrozen(snapshot));
+        assert.equal(snapshot.advertiserId, a);
+        assert.equal(snapshot.numberOfScreens, 3);
+        assert.equal(snapshot.monthlyRate, 3000);
+        assert.equal(snapshot.taxRate, 0.18);
+        assert.equal(snapshot.totalAmount, 10620);
+        return Buffer.from(snapshot.invoiceId);
+      },
+      sendOnce: async document => {
+        sends++;
+        assert.match(await state(document.toString()), /^SENDING:/);
+        return "SENT";
+      },
+    };
+    // Ownership must be checked before preparing or invoking the transport.
+    await assert.rejects(deliverBillingFixture(first, { ...request(61), advertiserId: b }, ports), /INVOICE_UNAVAILABLE/);
+    assert.equal(prepared, 0);
+    assert.equal(sends, 0);
+    const deliveries = await Promise.all([
+      deliverBillingFixture(first, request(61), ports),
+      deliverBillingFixture(second, request(61), ports),
+    ]);
+    assert.deepEqual(deliveries.slice().sort(), ["NOT_CLAIMED", "SENT"]);
+    assert.equal(prepared, 1);
+    assert.equal(sends, 1);
+    assert.equal(await state(id(61)), "SENT:1");
+    assert.equal(await deliverBillingFixture(second, request(61), ports), "NOT_CLAIMED");
+
+    // Failed preparation leaves a durable claim; a replacement session can
+    // recover it after expiry. The transport is never called by failed prep.
+    const failedPreparation = {
+      ...ports,
+      prepare: async () => { throw new Error("synthetic PDF error"); },
+    };
+    assert.equal(await deliverBillingFixture(first, request(62), failedPreparation), "PREPARE_FAILED");
+    assert.equal(sends, 1);
+    assert.equal(await state(id(62)), "CLAIMED:1");
+    clock = new Date("2027-08-01T00:05:00Z");
+    assert.equal(await sql(recover(id(62), at())), "t");
+    assert.equal(await deliverBillingFixture(second, request(62), ports), "SENT");
+    assert.equal(await state(id(62)), "SENT:2");
+    assert.equal(sends, 2);
+
+    // A transport exception is ambiguous even if it looks retryable.
+    const ambiguous = {
+      ...ports,
+      sendOnce: async () => { sends++; throw new Error("synthetic disconnect"); },
+    };
+    assert.equal(await deliverBillingFixture(first, request(63), ambiguous), "UNKNOWN");
+    assert.equal(await state(id(63)), "UNCERTAIN:1");
+    assert.equal(await deliverBillingFixture(second, request(63), ports), "NOT_CLAIMED");
+    assert.equal(sends, 3);
+
+    // Lease expiry while preparing prevents a stale worker from sending.
+    const stale = {
+      ...ports,
+      prepare: async snapshot => {
+        const document = await ports.prepare(snapshot);
+        clock = new Date("2027-08-01T00:10:00Z");
+        assert.equal(await sql(recover(id(64), at())), "t");
+        return document;
+      },
+    };
+    assert.equal(await deliverBillingFixture(first, request(64), stale), "FENCED");
+    assert.equal(await state(id(64)), "PENDING:1");
+    assert.equal(sends, 3);
+    // If a transport has already begun, expiry must quarantine even a late
+    // positive result. No new automatic send may follow a lost acknowledgement.
+    const late = {
+      ...ports,
+      sendOnce: async document => {
+        sends++;
+        assert.match(await state(document.toString()), /^SENDING:/);
+        clock = new Date("2027-08-01T00:15:00Z");
+        assert.equal(await sql(recover(id(64), at())), "t");
+        return "SENT";
+      },
+    };
+    assert.equal(await deliverBillingFixture(second, request(64), late), "FENCED");
+    assert.equal(await state(id(64)), "UNCERTAIN:2");
+    assert.equal(await deliverBillingFixture(first, request(64), ports), "NOT_CLAIMED");
+    assert.equal(sends, 4);
+    assert.equal(await sql("SELECT count(*) FROM public.invoices"), workerCount);
+    assert.equal((await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString(), workerPeriod);
+    console.log("TAD_BILLING_DELIVERY_WORKER_FIXTURE_PASS");
+
+
 
   } finally {
     const disconnected = await Promise.allSettled(clients.map(client => client.$disconnect()));

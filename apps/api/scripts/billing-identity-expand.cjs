@@ -779,7 +779,9 @@ async function verify() {
     await sql(fs.readFileSync(path.join(api,
       "../../docs/architecture/fixtures/billing-reconciliation-scope-management-727.sql"), "utf8"));
     const managerRole = "tad_scope_manager_fixture";
-    const managerId = id(73);
+    // Manager is also a known operator B under a separate login: self-grant
+    // must fail even when the target exists in the operator registry.
+    const managerId = id(72);
     await sql("INSERT INTO billing_private_fixture.scope_manager_fixture VALUES ('" +
       managerRole + "','" + managerId + "'); INSERT INTO billing_private_fixture.scope_manager_advertiser_fixture VALUES ('" +
       managerId + "','" + a + "')");

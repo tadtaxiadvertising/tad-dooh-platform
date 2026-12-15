@@ -5,6 +5,11 @@ BEGIN;
 CREATE ROLE tad_scope_checker_fixture LOGIN NOINHERIT;
 GRANT USAGE ON SCHEMA billing_private_fixture TO tad_scope_checker_fixture;
 
+-- A restored scope is a different authorization, even for the same UUIDs.
+-- Only fixture bootstrap provisions these rows; managers cannot edit them.
+ALTER TABLE billing_private_fixture.scope_manager_advertiser_fixture
+  ADD COLUMN authorization_generation uuid NOT NULL DEFAULT pg_catalog.gen_random_uuid();
+
 CREATE TABLE billing_private_fixture.scope_pair_fence_fixture (
   operator_id uuid NOT NULL,
   advertiser_id uuid NOT NULL,
@@ -15,6 +20,7 @@ CREATE TABLE billing_private_fixture.scope_grant_request_fixture (
   operator_id uuid NOT NULL,
   advertiser_id uuid NOT NULL,
   maker_id uuid NOT NULL,
+  maker_scope_generation uuid NOT NULL,
   created_at timestamptz NOT NULL,
   expires_at timestamptz NOT NULL,
   state text NOT NULL DEFAULT 'PENDING' CHECK (state IN ('PENDING','APPROVED','CANCELLED')),
@@ -84,17 +90,22 @@ RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp AS $fixture$
 DECLARE
   actor uuid;
+  generation uuid;
   result uuid;
 BEGIN
   actor := billing_private_fixture.current_scope_manager(p_operator, p_advertiser);
+  -- current_scope_manager holds a share lock on this exact grant row.
+  SELECT authorization_generation INTO STRICT generation
+    FROM billing_private_fixture.scope_manager_advertiser_fixture
+    WHERE manager_id = actor AND advertiser_id = p_advertiser;
   PERFORM billing_private_fixture.lock_scope_pair(p_operator, p_advertiser);
   IF EXISTS (SELECT 1 FROM public.billing_operator_scope_fixture
       WHERE operator_id = p_operator AND advertiser_id = p_advertiser) THEN
     RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = 'Grant already active';
   END IF;
   INSERT INTO billing_private_fixture.scope_grant_request_fixture
-    (operator_id, advertiser_id, maker_id, created_at, expires_at)
-    VALUES (p_operator, p_advertiser, actor, statement_timestamp(),
+    (operator_id, advertiser_id, maker_id, maker_scope_generation, created_at, expires_at)
+    VALUES (p_operator, p_advertiser, actor, generation, statement_timestamp(),
       statement_timestamp() + interval '15 minutes')
     RETURNING request_id INTO result;
   RETURN result;
@@ -124,6 +135,7 @@ BEGIN
   PERFORM 1 FROM billing_private_fixture.scope_manager_fixture m
     JOIN billing_private_fixture.scope_manager_advertiser_fixture s USING (manager_id)
     WHERE m.manager_id = req.maker_id AND s.advertiser_id = req.advertiser_id
+      AND s.authorization_generation = req.maker_scope_generation
     FOR SHARE OF m, s;
   IF NOT FOUND THEN
     RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'Scope approval not authorized';

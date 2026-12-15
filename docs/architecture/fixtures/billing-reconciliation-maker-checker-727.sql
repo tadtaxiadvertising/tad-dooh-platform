@@ -10,6 +10,14 @@ GRANT USAGE ON SCHEMA billing_private_fixture TO tad_scope_checker_fixture;
 ALTER TABLE billing_private_fixture.scope_manager_advertiser_fixture
   ADD COLUMN authorization_generation uuid NOT NULL DEFAULT pg_catalog.gen_random_uuid();
 
+-- A newly provisioned beneficiary is a new identity incarnation.
+-- The existing registry is trusted fixture provisioning, not Supabase Auth.
+ALTER TABLE public.billing_operator_login_fixture
+  ADD COLUMN identity_generation uuid NOT NULL DEFAULT pg_catalog.gen_random_uuid();
+-- Needed for FOR SHARE; only the trusted NOLOGIN owner holds this privilege.
+GRANT UPDATE (operator_id) ON public.billing_operator_login_fixture
+  TO tad_scope_management_owner_fixture;
+
 CREATE TABLE billing_private_fixture.scope_pair_fence_fixture (
   operator_id uuid NOT NULL,
   advertiser_id uuid NOT NULL,
@@ -21,6 +29,7 @@ CREATE TABLE billing_private_fixture.scope_grant_request_fixture (
   advertiser_id uuid NOT NULL,
   maker_id uuid NOT NULL,
   maker_scope_generation uuid NOT NULL,
+  beneficiary_generation uuid NOT NULL,
   created_at timestamptz NOT NULL,
   expires_at timestamptz NOT NULL,
   state text NOT NULL DEFAULT 'PENDING' CHECK (state IN ('PENDING','APPROVED','CANCELLED')),
@@ -64,7 +73,8 @@ BEGIN
   IF NOT FOUND OR p_operator IS NULL OR actor = p_operator THEN
     RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'Scope change not authorized';
   END IF;
-  PERFORM 1 FROM public.billing_operator_login_fixture WHERE operator_id = p_operator;
+  PERFORM 1 FROM public.billing_operator_login_fixture
+    WHERE operator_id = p_operator FOR SHARE;
   IF NOT FOUND THEN
     RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'Scope change not authorized';
   END IF;
@@ -91,6 +101,7 @@ SET search_path = pg_catalog, pg_temp AS $fixture$
 DECLARE
   actor uuid;
   generation uuid;
+  target_generation uuid;
   result uuid;
 BEGIN
   actor := billing_private_fixture.current_scope_manager(p_operator, p_advertiser);
@@ -98,14 +109,18 @@ BEGIN
   SELECT authorization_generation INTO STRICT generation
     FROM billing_private_fixture.scope_manager_advertiser_fixture
     WHERE manager_id = actor AND advertiser_id = p_advertiser;
+  -- The manager check also holds a share lock on the beneficiary registry.
+  SELECT identity_generation INTO STRICT target_generation
+    FROM public.billing_operator_login_fixture WHERE operator_id = p_operator;
   PERFORM billing_private_fixture.lock_scope_pair(p_operator, p_advertiser);
   IF EXISTS (SELECT 1 FROM public.billing_operator_scope_fixture
       WHERE operator_id = p_operator AND advertiser_id = p_advertiser) THEN
     RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = 'Grant already active';
   END IF;
   INSERT INTO billing_private_fixture.scope_grant_request_fixture
-    (operator_id, advertiser_id, maker_id, maker_scope_generation, created_at, expires_at)
-    VALUES (p_operator, p_advertiser, actor, generation, statement_timestamp(),
+    (operator_id, advertiser_id, maker_id, maker_scope_generation,
+      beneficiary_generation, created_at, expires_at)
+    VALUES (p_operator, p_advertiser, actor, generation, target_generation, statement_timestamp(),
       statement_timestamp() + interval '15 minutes')
     RETURNING request_id INTO result;
   RETURN result;
@@ -137,6 +152,14 @@ BEGIN
     WHERE m.manager_id = req.maker_id AND s.advertiser_id = req.advertiser_id
       AND s.authorization_generation = req.maker_scope_generation
     FOR SHARE OF m, s;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'Scope approval not authorized';
+  END IF;
+  -- The target row is locked by current_scope_manager. Restoring an
+  -- operator UUID does not restore an earlier proposal's authority.
+  PERFORM 1 FROM public.billing_operator_login_fixture
+    WHERE operator_id = req.operator_id
+      AND identity_generation = req.beneficiary_generation FOR SHARE;
   IF NOT FOUND THEN
     RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'Scope approval not authorized';
   END IF;

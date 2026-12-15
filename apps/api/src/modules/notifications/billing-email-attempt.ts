@@ -50,6 +50,7 @@ export async function sendBillingEmailOnce(
 ): Promise<BillingMailOutcome> {
   if (
     !transport ||
+    /[\r\n\x00]/.test(input.to + input.from) ||
     !singleAddress(input.to) ||
     !singleAddress(input.from) ||
     /[\r\n\x00]/.test(input.subject) ||
@@ -87,7 +88,7 @@ export async function sendBillingEmailOnce(
       Array.isArray(result.rejected) &&
       result.rejected.length === 0 &&
       typeof result.response === "string" &&
-      /^250(?:[ -]|$)/.test(result.response)
+      /^250(?: |$)/.test(result.response)
     ) {
       return "SENT";
     }

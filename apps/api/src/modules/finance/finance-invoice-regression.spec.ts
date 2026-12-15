@@ -576,58 +576,61 @@ describe("invoice PDF public-storage containment (#726)", () => {
     [0, "0%", 0],
     [0.075, "7.5%", 562.5],
     [0.18, "18%", 1350],
-  ])("renders the persisted invoice with tax rate %s", async (rate, label, tax) => {
-    const invoice = {
-      id: "invoice-fixture",
-      issueDate: new Date("2026-11-15T00:00:00Z"),
-      dueDate: new Date("2026-12-15T00:00:00Z"),
-      subtotal: 7500,
-      taxAmount: tax,
-      totalAmount: 7500 + tax,
-    };
-    const terms = Object.freeze({
-      numberOfScreens: 3,
-      monthlyRate: 2500,
-      taxRate: rate,
-    });
-    const advertiser = {
-      companyName: "Fixture",
-      contactName: "Fixture Contact",
-      email: "fixture@example.invalid",
-    };
-    const createPdf = jest.fn((_definition: unknown) => ({
-      getBuffer: async () => Buffer.from("fixture-pdf"),
-    }));
-    const file = path.join(
-      __dirname,
-      "../advertisers/advertiser-billing.service.ts",
-    );
-    const pdf = loadMethod(
-      file,
-      "AdvertiserBillingService",
-      "generateSubscriptionInvoicePDF",
-      {
-        format: () => "fixture-date",
-        require: () => ({ setFonts: jest.fn(), createPdf }),
-      },
-    );
-    const email = loadMethod(
-      file,
-      "AdvertiserBillingService",
-      "buildSubscriptionEmailHtml",
-      { format: () => "fixture-date" },
-    );
-    await pdf.call({}, { invoice, advertiser, terms });
-    expect(createPdf).toHaveBeenCalledTimes(1);
-    const document = JSON.stringify(createPdf.mock.calls[0][0]);
-    const html = await email.call({}, advertiser, invoice, terms);
-    expect(typeof html).toBe("string");
-    for (const rendered of [document, html]) {
-      expect(rendered).toContain("ITBIS (" + label + ")");
-      expect(rendered).toContain("RD$ " + invoice.taxAmount.toLocaleString());
-      expect(rendered).toContain("RD$ " + invoice.totalAmount.toLocaleString());
-    }
-    expect(document).toContain("3 pantalla(s)");
-    expect(document).toContain("RD$ " + terms.monthlyRate.toLocaleString());
-  });
+  ])(
+    "renders the persisted invoice with tax rate %s",
+    async (rate, label, tax) => {
+      const invoice = {
+        id: "invoice-fixture",
+        issueDate: new Date("2026-11-15T00:00:00Z"),
+        dueDate: new Date("2026-12-15T00:00:00Z"),
+        subtotal: 7500,
+        taxAmount: tax,
+        totalAmount: 7500 + tax,
+      };
+      const terms = Object.freeze({
+        numberOfScreens: 3,
+        monthlyRate: 2500,
+        taxRate: rate,
+      });
+      const advertiser = {
+        companyName: "Fixture",
+        contactName: "Fixture Contact",
+        email: "fixture@example.invalid",
+      };
+      const createPdf = jest.fn((_definition: unknown) => ({
+        getBuffer: async () => Buffer.from("fixture-pdf"),
+      }));
+      const file = path.join(
+        __dirname,
+        "../advertisers/advertiser-billing.service.ts",
+      );
+      const pdf = loadMethod(
+        file,
+        "AdvertiserBillingService",
+        "generateSubscriptionInvoicePDF",
+        {
+          format: () => "fixture-date",
+          require: () => ({ setFonts: jest.fn(), createPdf }),
+        },
+      );
+      const email = loadMethod(
+        file,
+        "AdvertiserBillingService",
+        "buildSubscriptionEmailHtml",
+        { format: () => "fixture-date" },
+      );
+      await pdf.call({}, { invoice, advertiser, terms });
+      expect(createPdf).toHaveBeenCalledTimes(1);
+      const document = JSON.stringify(createPdf.mock.calls[0][0]);
+      const html = await email.call({}, advertiser, invoice, terms);
+      expect(typeof html).toBe("string");
+      for (const rendered of [document, html]) {
+        expect(rendered).toContain("ITBIS (" + label + ")");
+        expect(rendered).toContain("RD$ " + invoice.taxAmount.toLocaleString());
+        expect(rendered).toContain("RD$ " + invoice.totalAmount.toLocaleString());
+      }
+      expect(document).toContain("3 pantalla(s)");
+      expect(document).toContain("RD$ " + terms.monthlyRate.toLocaleString());
+    },
+  );
 });

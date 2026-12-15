@@ -578,20 +578,35 @@ test("scheduled security audit refuses a valid but wrong production project", {
 
   const valid = run("ltdcdhqixvbpdcitthqf");
   assert.equal(valid.status, 0, "Owner-confirmed project must be accepted");
-  for (const invalid of [
-    run("aaaaaaaaaaaaaaaaaaaa"),
-    run("REPLACE_WITH_SECRET"),
-    run(""),
-    run("ltdcdhqixvbpdcitthqf", ""),
-    run("ltdcdhqixvbpdcitthqf", "synthetic-token", ""),
-  ]) {
-    assert.notEqual(invalid.status, 0, "Invalid audit target/configuration must stop");
-    assert.doesNotMatch(
-      invalid.stdout + invalid.stderr,
-      /synthetic-token|synthetic-password/,
-      "Preflight may never print credentials",
-    );
+  assert.equal(valid.stdout + valid.stderr, "", "Successful preflight stays silent");
+
+  const generic = "::error::Supabase security audit configuration missing or invalid.";
+  const diagnostics = [
+    "::error::Supabase audit preflight: SUPABASE_PROJECT_REF missing or invalid format.",
+    "::error::Supabase audit preflight: SUPABASE_ACCESS_TOKEN missing.",
+    "::error::Supabase audit preflight: DB_PASSWORD missing.",
+  ];
+  function assertRejected(result, expected) {
+    assert.equal(result.status, 1, "Invalid audit target/configuration must stop");
+    assert.equal(result.stderr, "");
+    assert.deepEqual(result.stdout.trim().split("\n"), expected,
+      "Preflight must emit only fixed diagnostics, never configuration values");
   }
+  for (let missing = 1; missing < 8; missing++) {
+    const result = run(
+      missing & 1 ? "" : "ltdcdhqixvbpdcitthqf",
+      missing & 2 ? "" : "synthetic-token",
+      missing & 4 ? "" : "synthetic-password",
+    );
+    assertRejected(result, [
+      ...diagnostics.filter((_, i) => missing & (1 << i)),
+      generic,
+    ]);
+  }
+  assertRejected(run("REPLACE_WITH_SECRET"), [diagnostics[0], generic]);
+  assertRejected(run("aaaaaaaaaaaaaaaaaaaa"), [
+    "::error::Supabase audit target does not match approved production project.",
+  ]);
 });
 
 test("weekly Supabase audit fails closed on malformed Management API advisories", {

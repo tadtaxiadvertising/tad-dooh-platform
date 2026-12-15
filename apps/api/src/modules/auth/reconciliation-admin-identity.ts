@@ -13,8 +13,7 @@ export type IdentityDecision =
   | { kind: "identity-verified"; authUserId: string; sessionId: string }
   | { kind: "denied"; status: 401 | 403 | 503 };
 
-const uuid =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const bearerPattern =
   /^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/;
 const denied = (status: 401 | 403 | 503): IdentityDecision => ({

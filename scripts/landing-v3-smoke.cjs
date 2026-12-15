@@ -1518,6 +1518,33 @@ async function main() {
           await reset.press('Enter');
           assert.equal(await offerJump.count(), 0);
         }
+        await page.setViewportSize({ width: 1020, height: 844 });
+        await scan.press('Enter');
+        await reset.focus();
+        await page.keyboard.press('Tab');
+        assert.equal(await offerJump.evaluate(el => document.activeElement === el), true,
+          'Next Tab after scanning reaches the explicit offer link');
+        for (const width of [1021, 1440, 390, 1020, 1440]) {
+          await page.setViewportSize({ width, height: 844 });
+          await page.evaluate(() => new Promise(resolve =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          const state = await offerJump.evaluate(el => ({
+            focused: document.activeElement === el,
+            focusVisible: el.matches(':focus-visible'),
+            height: el.getBoundingClientRect().height,
+          }));
+          assert.ok(state.focused && state.focusVisible && state.height >= 44,
+            'QR offer link preserves keyboard focus across resize: ' + width + ' ' + JSON.stringify(state));
+          assert.equal(await visual.getAttribute('data-scanned'), 'true');
+          assert.equal(await visual.getAttribute('data-promotion'), 'comercio');
+          await assertNoHorizontalOverflow(page, 'QR offer responsive focus ' + width);
+        }
+        await offerJump.press('Enter');
+        await page.waitForFunction(() => location.hash === '#qr-demo-destination' &&
+          document.activeElement === document.getElementById('qr-demo-destination'));
+        assert.match(await destination.innerText(), /Explora el catálogo/);
+        await reset.press('Enter');
+        assert.equal(await offerJump.count(), 0, 'Reset removes the offer link on desktop too');
       } finally {
         await page.setViewportSize(originalViewport);
       }

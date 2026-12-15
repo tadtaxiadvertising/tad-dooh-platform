@@ -571,7 +571,7 @@ async function verify() {
     const ingest = "tad_evidence_ingest_fixture";
     const roleDenied = (role, statement) =>
       assert.rejects(sqlAs(role, statement), error => /42501/.test(error.stderr || ""));
-    await sql("INSERT INTO public.billing_operator_login_fixture VALUES ('" + opA + "','" + operator + "'),('" + opB + "','" + id(72) + "');" +
+    await sql("INSERT INTO public.billing_operator_login_fixture (login_role, operator_id) VALUES ('" + opA + "','" + operator + "'),('" + opB + "','" + id(72) + "');" +
       scope + "; INSERT INTO public.billing_operator_scope_fixture VALUES ('" + id(72) + "','" + b + "')");
     assert.equal(await sqlAs(opA, "SELECT session_user"), opA);
     assert.equal(await sqlAs(opB, "SELECT session_user"), opB);
@@ -601,7 +601,7 @@ async function verify() {
     await roleDenied(opA, "SET SESSION AUTHORIZATION " + opB);
     await roleDenied(ingest, reconcileRole());
     await roleDenied(ingest, "UPDATE public.billing_delivery_fixture SET status='SENT'");
-    await roleDenied(ingest, "INSERT INTO public.billing_operator_login_fixture VALUES ('" + ingest + "','" + id(73) + "')");
+    await roleDenied(ingest, "INSERT INTO public.billing_operator_login_fixture (login_role, operator_id) VALUES ('" + ingest + "','" + id(73) + "')");
     await assert.rejects(sqlAs(opA, reconcileRole()), error => /55000/.test(error.stderr || ""));
     assert.equal(await auditCount(roleInvoice), "0");
     assert.equal(await state(roleInvoice), "UNCERTAIN:1");
@@ -860,7 +860,7 @@ async function verify() {
     const checkerId = id(74);
     await sql("INSERT INTO billing_private_fixture.scope_manager_fixture VALUES ('" +
       checker + "','" + checkerId + "'); INSERT INTO billing_private_fixture.scope_manager_advertiser_fixture (manager_id, advertiser_id) VALUES ('" +
-      checkerId + "','" + b + "'); INSERT INTO public.billing_operator_login_fixture VALUES ('" +
+      checkerId + "','" + b + "'); INSERT INTO public.billing_operator_login_fixture (login_role, operator_id) VALUES ('" +
       checker + "','" + checkerId + "')");
     const proposeGrant = (target = operator, owner = a) =>
       "SELECT billing_private_fixture.propose_scope_grant('" + target + "','" + owner + "')";
@@ -926,6 +926,37 @@ async function verify() {
     assert.notEqual(pending, staleMakerRequest);
     assert.equal(await sql("SELECT maker_scope_generation FROM " + requestTable +
       " WHERE request_id='" + pending + "'"), restoredMakerGeneration);
+
+    // Deprovision/reprovision the beneficiary with no active A grant.
+    // The old proposal cannot transfer to the new registry incarnation.
+    const beneficiaryRegistry = "public.billing_operator_login_fixture WHERE operator_id='" + operator + "'";
+    const initialBeneficiaryGeneration = await sql("SELECT identity_generation FROM " + beneficiaryRegistry);
+    assert.equal(await sql("SELECT beneficiary_generation FROM " + requestTable +
+      " WHERE request_id='" + pending + "'"), initialBeneficiaryGeneration);
+    for (const role of [managerRole, checker, backend, opA]) {
+      await roleDenied(role, "UPDATE public.billing_operator_login_fixture SET identity_generation=gen_random_uuid()");
+      await roleDenied(role, "UPDATE " + requestTable + " SET beneficiary_generation=gen_random_uuid()");
+    }
+    await sql("BEGIN; DELETE FROM " + beneficiaryRegistry + "; ROLLBACK;");
+    assert.equal(await sql("SELECT identity_generation FROM " + beneficiaryRegistry), initialBeneficiaryGeneration);
+    await sql("DELETE FROM " + beneficiaryRegistry);
+    await roleDenied(checker, approveGrant(pending));
+    await sql("INSERT INTO public.billing_operator_login_fixture (login_role, operator_id) VALUES ('" +
+      opA + "','" + operator + "')");
+    const restoredBeneficiaryGeneration = await sql("SELECT identity_generation FROM " + beneficiaryRegistry);
+    assert.notEqual(restoredBeneficiaryGeneration, initialBeneficiaryGeneration);
+    await roleDenied(checker, approveGrant(pending));
+    assert.equal(await grantState(pending), "PENDING");
+    assert.equal(await scopeCount(), "0");
+    assert.equal(await scopeAuditCount(), "2");
+    const staleBeneficiaryRequest = pending;
+    assert.equal(await sqlAs(checker, revokeGrant()), "UNCHANGED");
+    assert.equal(await grantState(staleBeneficiaryRequest), "CANCELLED");
+    await roleDenied(checker, approveGrant(staleBeneficiaryRequest));
+    pending = await sqlAs(managerRole, proposeGrant());
+    assert.notEqual(pending, staleBeneficiaryRequest);
+    assert.equal(await sql("SELECT beneficiary_generation FROM " + requestTable +
+      " WHERE request_id='" + pending + "'"), restoredBeneficiaryGeneration);
 
     // Failure of effective-grant audit must leave the request pending.
     await sql("ALTER TABLE " + scopeAudit + " ADD CONSTRAINT synthetic_approval_audit_failure CHECK (NOT granted) NOT VALID");
@@ -995,6 +1026,7 @@ async function verify() {
     assert.equal((await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString(), backendPeriod);
     console.log("TAD_BILLING_MAKER_CHECKER_FIXTURE_PASS");
     console.log("TAD_BILLING_MAKER_SCOPE_GENERATION_FIXTURE_PASS");
+    console.log("TAD_BILLING_BENEFICIARY_GENERATION_FIXTURE_PASS");
 
 
 

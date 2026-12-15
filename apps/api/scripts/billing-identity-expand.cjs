@@ -269,6 +269,81 @@ async function verify() {
     assert.deepEqual(await invoke(first, 45, firstDate, secondDate), { invoiceId: originalId, replayed: true });
     console.log("TAD_BILLING_ATOMIC_PRISMA_FIXTURE_PASS");
 
+    // Persisted delivery state: simulate workers with independent SQL sessions.
+    // No provider call is made. All timestamps and tokens below are synthetic.
+    await sql(fs.readFileSync(path.join(api,
+      "../../docs/architecture/fixtures/billing-delivery-recovery-727.sql"), "utf8"));
+    const t0 = "2027-03-01 00:00:00";
+    const t1 = "2027-03-01 00:01:00";
+    const t5 = "2027-03-01 00:05:00";
+    const t6 = "2027-03-01 00:06:00";
+    const t10 = "2027-03-01 00:10:00";
+    const aToken = id(51), bToken = id(52), cToken = id(53);
+    const claim = (invoice, token, time) =>
+      "SELECT public.claim_billing_delivery_fixture('" + invoice + "','" + token + "','" + time + "')";
+    const startSend = (invoice, token, time) =>
+      "SELECT public.start_billing_send_fixture('" + invoice + "','" + token + "','" + time + "')";
+    const finish = (invoice, token, time, outcome) =>
+      "SELECT public.finish_billing_send_fixture('" + invoice + "','" + token + "','" + time + "','" + outcome + "')";
+    const recover = (invoice, time) =>
+      "SELECT public.recover_billing_delivery_fixture('" + invoice + "','" + time + "')";
+    const state = invoice => sql("SELECT status || ':' || attempt_count FROM public.billing_delivery_fixture WHERE invoice_id='" + invoice + "'");
+    const terms = invoice => sql("SELECT number_of_screens || ':' || monthly_rate || ':' || tax_rate FROM public.billing_delivery_fixture WHERE invoice_id='" + invoice + "'");
+    const beforeCount = await sql("SELECT count(*) FROM public.invoices");
+    const beforePeriod = (await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString();
+    assert.equal(await terms(originalId), "3:2500:0.18");
+    await mustReject("UPDATE public.billing_delivery_fixture SET monthly_rate=9000 WHERE invoice_id='" + originalId + "'", "check_violation");
+    assert.equal(await terms(originalId), "3:2500:0.18");
+    // Race for one invoice; exactly one acquisition succeeds.
+    const claims = await Promise.all([
+      sql("BEGIN; " + claim(originalId, aToken, t0) + "; SELECT pg_sleep(0.5); COMMIT;"),
+      sql(claim(originalId, bToken, t0)),
+    ]);
+    assert.deepEqual(claims.slice().sort(), ["f", "t"]);
+    const winner = claims[0] === "t" ? aToken : bToken;
+    const loser = winner === aToken ? bToken : aToken;
+    assert.equal(await state(originalId), "CLAIMED:1");
+    assert.equal(await sql(startSend(originalId, loser, t1)), "f");
+    assert.equal(await sql(recover(originalId, t1)), "f");
+    // Worker dies before sending; lease expires and new session can acquire.
+    assert.equal(await sql(recover(originalId, t5)), "t");
+    assert.equal(await state(originalId), "PENDING:1");
+    assert.equal(await sql(claim(originalId, cToken, t5)), "t");
+    assert.equal(await sql(startSend(originalId, winner, t6)), "f");
+    assert.equal(await sql(startSend(originalId, cToken, t6)), "t");
+    assert.equal(await sql(finish(originalId, winner, t6, "SENT")), "f");
+    assert.equal(await sql(finish(originalId, cToken, t6, "SENT")), "t");
+    assert.equal(await state(originalId), "SENT:2");
+    assert.equal(await sql(claim(originalId, aToken, t10)), "f");
+    // A crash after entering SENDING is not safe to retry automatically.
+    assert.equal(await sql(claim(id(44), aToken, t0)), "t");
+    assert.equal(await sql(startSend(id(44), aToken, t1)), "t");
+    assert.equal(await sql(recover(id(44), t5)), "t");
+    assert.equal(await state(id(44)), "UNCERTAIN:1");
+    assert.equal(await sql(claim(id(44), bToken, t6)), "f");
+    assert.equal(await sql(finish(id(44), aToken, t6, "SENT")), "f");
+    // Known non-delivery can retry, capped at three total acquisitions.
+    for (const token of [aToken, bToken, cToken]) {
+      assert.equal(await sql(claim(issued[0], token, t0)), "t");
+      assert.equal(await sql(startSend(issued[0], token, t1)), "t");
+      assert.equal(await sql(finish(issued[0], token, t1, "NOT_SENT")), "t");
+    }
+    assert.equal(await state(issued[0]), "FAILED:3");
+    assert.equal(await sql(claim(issued[0], id(54), t6)), "f");
+    // Explicit ambiguous provider result also requires reconciliation.
+    assert.equal(await sql(claim(id(34), aToken, t0)), "t");
+    assert.equal(await sql(startSend(id(34), aToken, t1)), "t");
+    assert.equal(await sql(finish(id(34), aToken, t1, "UNKNOWN")), "t");
+    assert.equal(await state(id(34)), "UNCERTAIN:1");
+    assert.equal(await sql(claim(id(34), bToken, t6)), "f");
+    // Re-read after independent sessions; delivery never creates or reprices invoices.
+    assert.equal(await sql("SELECT count(*) FROM public.invoices"), beforeCount);
+    assert.equal((await first.invoice.findUniqueOrThrow({ where: { id: originalId } })).totalAmount, 8850);
+    assert.equal(await terms(originalId), "3:2500:0.18");
+    assert.equal((await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString(), beforePeriod);
+    console.log("TAD_BILLING_DELIVERY_RECOVERY_FIXTURE_PASS");
+
+
   } finally {
     const disconnected = await Promise.allSettled(clients.map(client => client.$disconnect()));
     try {

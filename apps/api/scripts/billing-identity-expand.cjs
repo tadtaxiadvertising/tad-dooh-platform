@@ -1089,6 +1089,85 @@ async function verify() {
     assert.equal((await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString(), backendPeriod);
     console.log("TAD_BILLING_ACTIVE_SCOPE_GENERATION_FIXTURE_PASS");
 
+    // A dedicated financial-session fence is separate from Auth freshness.
+    // Bootstrap seeds synthetic sessions; runtime roles cannot enroll them.
+    await sql(fs.readFileSync(path.join(api,
+      "../../docs/architecture/fixtures/billing-reconciliation-session-fence-727.sql"), "utf8"));
+    const financialSessionTable = "billing_private_fixture.financial_session_fixture";
+    const financialSessionA = id(901);
+    const financialSessionB = id(902);
+    const expiredFinancialSession = id(903);
+    const staleFinancialSession = id(904);
+    const foreignFinancialSession = id(905);
+    const seedFinancialSession = (session, actor, generation, interval) =>
+      "INSERT INTO " + financialSessionTable +
+      " (session_id, operator_id, identity_generation, expires_at) VALUES ('" +
+      session + "','" + actor + "','" + generation + "',clock_timestamp()+interval '" + interval + "')";
+    const actorGeneration = await sql("SELECT identity_generation FROM " + beneficiaryRegistry);
+    const otherActorGeneration = await sql("SELECT identity_generation FROM public.billing_operator_login_fixture WHERE operator_id='" + id(72) + "'");
+    await sql(seedFinancialSession(financialSessionA, operator, actorGeneration, "1 hour"));
+    await sql(seedFinancialSession(financialSessionB, operator, actorGeneration, "1 hour"));
+    await sql(seedFinancialSession(expiredFinancialSession, operator, actorGeneration, "-1 minute"));
+    await sql(seedFinancialSession(staleFinancialSession, operator, priorActiveGeneration, "1 hour"));
+    await sql(seedFinancialSession(foreignFinancialSession, id(72), otherActorGeneration, "1 hour"));
+    const viaFinancialSession = (session, actor = operator, owner = a) =>
+      "SELECT billing_private_fixture.reconcile_from_session('" + actor + "','" +
+      session + "','" + backendInvoice + "','" + owner + "',1,'" + backendEvidence + "')";
+    const revokeFinancialSession = session => "UPDATE " + financialSessionTable +
+      " SET revoked_at=clock_timestamp() WHERE session_id='" + session + "'";
+    const sessionGrantRequest = await sqlAs(managerRole, proposeGrant());
+    assert.equal(await sqlAs(checker, approveGrant(sessionGrantRequest)), "APPROVED");
+    assert.equal(await scopeAuditCount(), "11");
+
+    for (const role of [opA, opB, managerRole, checker, ingest]) {
+      await roleDenied(role, viaFinancialSession(financialSessionA));
+    }
+    await roleDenied(backend, viaBackend(operator));
+    await roleDenied(opA, "SELECT public.reconcile_as_operator_fixture('" + backendInvoice +
+      "','" + a + "',1,'" + backendEvidence + "')");
+    for (const role of [backend, opA, managerRole, checker, ingest]) {
+      await roleDenied(role, "SELECT * FROM " + financialSessionTable);
+      await roleDenied(role, seedFinancialSession(id(906), operator, actorGeneration, "1 hour"));
+      await roleDenied(role, revokeFinancialSession(financialSessionA));
+      await roleDenied(role, "UPDATE " + financialSessionTable + " SET revoked_at=NULL");
+      await roleDenied(role, "DELETE FROM " + financialSessionTable);
+    }
+    for (const session of [id(999), expiredFinancialSession, staleFinancialSession, foreignFinancialSession]) {
+      await roleDenied(backend, viaFinancialSession(session));
+    }
+    await roleDenied(backend, viaFinancialSession(financialSessionA, id(72)));
+    await roleDenied(backend, viaFinancialSession(financialSessionA, operator, b));
+    assert.equal(await sqlAs(backend, viaFinancialSession(financialSessionA)), "REPLAYED");
+
+    // Revocation-first must block then deny; another session stays usable.
+    const sessionRevocationWins = await holdThenRace("postgres",
+      revokeFinancialSession(financialSessionA), backend, viaFinancialSession(financialSessionA));
+    assert.equal(sessionRevocationWins.waiter.ok, false);
+    assert.match(sessionRevocationWins.waiter.error.stderr || "", /42501: Financial session not authorized/);
+    await roleDenied(backend, viaFinancialSession(financialSessionA));
+    assert.equal(await sqlAs(backend, viaFinancialSession(financialSessionB)), "REPLAYED");
+
+    // Reverse order: authorized replay commits before revocation.
+    const sessionReplayWins = await holdThenRace(backend, viaFinancialSession(financialSessionB),
+      "postgres", revokeFinancialSession(financialSessionB));
+    assert.equal(sessionReplayWins.holderOutput, "REPLAYED");
+    assert.equal(sessionReplayWins.waiter.ok, true);
+    await roleDenied(backend, viaFinancialSession(financialSessionB));
+    assert.equal(await scopeCount(), "1"); // Revoking a session does not revoke other grants.
+    assert.equal(await sql("SELECT count(*) FROM " + financialSessionTable + " WHERE revoked_at IS NOT NULL"), "2");
+    assert.equal(await sqlAs(managerRole, revokeGrant()), "REVOKED");
+    assert.equal(await scopeCount(), "0");
+    assert.equal(await scopeAuditCount(), "12");
+    assert.equal(await auditCount(backendInvoice), "1");
+    assert.equal(await state(backendInvoice), "SENT:1");
+    assert.equal(await deliverBillingFixture(first, request(67), ports), "NOT_CLAIMED");
+    assert.equal(sends, 4);
+    assert.equal(await sql("SELECT count(*) FROM public.invoices"), backendCount);
+    assert.equal((await first.invoice.findUniqueOrThrow({ where: { id: backendInvoice } })).totalAmount, 10620);
+    assert.equal((await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString(), backendPeriod);
+    console.log("TAD_BILLING_FINANCIAL_SESSION_FENCE_FIXTURE_PASS");
+
+
 
 
 

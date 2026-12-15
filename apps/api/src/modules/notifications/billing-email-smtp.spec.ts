@@ -119,12 +119,10 @@ describe("Billing mail SMTP loopback protocol (#727)", () => {
   ])("classifies %s without retry", async (scenario, expected, messages) => {
     const fixture = await smtpFixture(scenario);
     try {
-      const sendMail = jest.fn((message) =>
-        fixture.transport.sendMail(message),
-      );
-      await expect(sendBillingEmailOnce({ sendMail }, input)).resolves.toBe(
-        expected,
-      );
+      const sendMail = jest.spyOn(fixture.transport, "sendMail");
+      await expect(
+        sendBillingEmailOnce(fixture.transport, input),
+      ).resolves.toBe(expected);
       expect(sendMail).toHaveBeenCalledTimes(1);
       expect(fixture.counts()).toEqual({
         connections: 1,

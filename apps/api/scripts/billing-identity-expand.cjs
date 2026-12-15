@@ -1167,6 +1167,97 @@ async function verify() {
     assert.equal((await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString(), backendPeriod);
     console.log("TAD_BILLING_FINANCIAL_SESSION_FENCE_FIXTURE_PASS");
 
+    // Separate trusted session lifecycle capabilities. Neither can reconcile.
+    await sql(fs.readFileSync(path.join(api,
+      "../../docs/architecture/fixtures/billing-reconciliation-session-lifecycle-727.sql"), "utf8"));
+    const sessionEnroller = "tad_financial_session_enroll_fixture";
+    const sessionRevoker = "tad_financial_session_revoke_fixture";
+    const lifecycleSession = id(911);
+    const earlyRevocationSession = id(912);
+    const enrollmentRaceSession = id(913);
+    const reverseEnrollmentSession = id(914);
+    const enrollmentExpiry = await sql("SELECT (clock_timestamp()+interval '10 minutes')::text");
+    const changedEnrollmentExpiry = await sql("SELECT (clock_timestamp()+interval '11 minutes')::text");
+    const longEnrollmentExpiry = await sql("SELECT (clock_timestamp()+interval '1 hour')::text");
+    const enrollSession = (session, actor = operator, generation = actorGeneration, expires = enrollmentExpiry) =>
+      "SELECT billing_private_fixture.enroll_financial_session('" + session + "','" +
+      actor + "','" + generation + "','" + expires + "')";
+    const revokeSession = session =>
+      "SELECT billing_private_fixture.revoke_financial_session('" + session + "')";
+    const sessionRevokedAt = session => sql("SELECT revoked_at::text FROM " +
+      financialSessionTable + " WHERE session_id='" + session + "'");
+    const lifecycleGrantRequest = await sqlAs(managerRole, proposeGrant());
+    assert.equal(await sqlAs(checker, approveGrant(lifecycleGrantRequest)), "APPROVED");
+    assert.equal(await scopeAuditCount(), "13");
+
+    for (const role of [backend, opA, opB, managerRole, checker, ingest]) {
+      await roleDenied(role, enrollSession(lifecycleSession));
+      await roleDenied(role, revokeSession(lifecycleSession));
+    }
+    await roleDenied(sessionEnroller, revokeSession(lifecycleSession));
+    await roleDenied(sessionRevoker, enrollSession(lifecycleSession));
+    for (const role of [sessionEnroller, sessionRevoker]) {
+      await roleDenied(role, viaFinancialSession(lifecycleSession));
+      await roleDenied(role, "SELECT * FROM " + financialSessionTable);
+      await roleDenied(role, seedFinancialSession(lifecycleSession, operator, actorGeneration, "1 hour"));
+      await roleDenied(role, "UPDATE " + financialSessionTable + " SET revoked_at=NULL");
+      await roleDenied(role, "DELETE FROM " + financialSessionTable);
+      await roleDenied(role, "SET ROLE tad_financial_session_enroll_owner_fixture");
+      await roleDenied(role, "SET ROLE tad_financial_session_revoke_owner_fixture");
+    }
+    await roleDenied(sessionEnroller, enrollSession(lifecycleSession, operator, priorActiveGeneration));
+    await roleDenied(sessionEnroller, enrollSession(lifecycleSession, operator, actorGeneration, longEnrollmentExpiry));
+    assert.equal(await sqlAs(sessionEnroller, enrollSession(lifecycleSession)), "ENROLLED");
+    assert.equal(await sqlAs(sessionEnroller, enrollSession(lifecycleSession)), "EXISTING");
+    await roleDenied(sessionEnroller, enrollSession(lifecycleSession, operator, actorGeneration, changedEnrollmentExpiry));
+    await roleDenied(sessionEnroller, enrollSession(lifecycleSession, id(72), otherActorGeneration));
+    assert.equal(await sql("SELECT expires_at::text FROM " + financialSessionTable +
+      " WHERE session_id='" + lifecycleSession + "'"), enrollmentExpiry);
+    assert.equal(await sqlAs(backend, viaFinancialSession(lifecycleSession)), "REPLAYED");
+    assert.equal(await sqlAs(sessionRevoker, revokeSession(lifecycleSession)), "REVOKED");
+    const firstRevocation = await sessionRevokedAt(lifecycleSession);
+    assert.ok(firstRevocation);
+    assert.equal(await sqlAs(sessionRevoker, revokeSession(lifecycleSession)), "UNCHANGED");
+    assert.equal(await sessionRevokedAt(lifecycleSession), firstRevocation);
+    await roleDenied(sessionEnroller, enrollSession(lifecycleSession));
+    await roleDenied(backend, viaFinancialSession(lifecycleSession));
+
+    // An event received before enrollment also irrevocably fences that ID.
+    assert.equal(await sqlAs(sessionRevoker, revokeSession(earlyRevocationSession)), "REVOKED");
+    assert.equal(await sqlAs(sessionRevoker, revokeSession(earlyRevocationSession)), "UNCHANGED");
+    assert.equal(await sql("SELECT count(*) FROM " + financialSessionTable +
+      " WHERE session_id='" + earlyRevocationSession + "' AND operator_id IS NULL AND revoked_at IS NOT NULL"), "1");
+    await roleDenied(sessionEnroller, enrollSession(earlyRevocationSession));
+    await roleDenied(backend, viaFinancialSession(earlyRevocationSession));
+
+    const earlyRevocationWins = await holdThenRace(sessionRevoker, revokeSession(enrollmentRaceSession),
+      sessionEnroller, enrollSession(enrollmentRaceSession));
+    assert.equal(earlyRevocationWins.holderOutput, "REVOKED");
+    assert.equal(earlyRevocationWins.waiter.ok, false);
+    assert.match(earlyRevocationWins.waiter.error.stderr || "", /42501: Financial session enrollment denied/);
+    await roleDenied(backend, viaFinancialSession(enrollmentRaceSession));
+
+    const enrollmentWins = await holdThenRace(sessionEnroller, enrollSession(reverseEnrollmentSession),
+      sessionRevoker, revokeSession(reverseEnrollmentSession));
+    assert.equal(enrollmentWins.holderOutput, "ENROLLED");
+    assert.equal(enrollmentWins.waiter.ok, true);
+    assert.equal(enrollmentWins.waiter.value, "REVOKED");
+    await roleDenied(sessionEnroller, enrollSession(reverseEnrollmentSession));
+    await roleDenied(backend, viaFinancialSession(reverseEnrollmentSession));
+
+    assert.equal(await sqlAs(managerRole, revokeGrant()), "REVOKED");
+    assert.equal(await scopeCount(), "0");
+    assert.equal(await scopeAuditCount(), "14");
+    assert.equal(await auditCount(backendInvoice), "1");
+    assert.equal(await state(backendInvoice), "SENT:1");
+    assert.equal(await deliverBillingFixture(first, request(67), ports), "NOT_CLAIMED");
+    assert.equal(sends, 4);
+    assert.equal(await sql("SELECT count(*) FROM public.invoices"), backendCount);
+    assert.equal((await first.invoice.findUniqueOrThrow({ where: { id: backendInvoice } })).totalAmount, 10620);
+    assert.equal((await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString(), backendPeriod);
+    console.log("TAD_BILLING_FINANCIAL_SESSION_LIFECYCLE_FIXTURE_PASS");
+
+
 
 
 

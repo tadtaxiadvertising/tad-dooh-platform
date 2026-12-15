@@ -783,7 +783,7 @@ async function verify() {
     // must fail even when the target exists in the operator registry.
     const managerId = id(72);
     await sql("INSERT INTO billing_private_fixture.scope_manager_fixture VALUES ('" +
-      managerRole + "','" + managerId + "'); INSERT INTO billing_private_fixture.scope_manager_advertiser_fixture VALUES ('" +
+      managerRole + "','" + managerId + "'); INSERT INTO billing_private_fixture.scope_manager_advertiser_fixture (manager_id, advertiser_id) VALUES ('" +
       managerId + "','" + a + "')");
     const changeScope = (target = operator, owner = a, grant = true) =>
       "SELECT billing_private_fixture.change_operator_scope('" + target + "','" +
@@ -803,7 +803,7 @@ async function verify() {
     await roleDenied(managerRole, "SELECT * FROM public.invoices");
     await roleDenied(managerRole, "SELECT * FROM " + scopeAudit);
     await roleDenied(managerRole, "UPDATE billing_private_fixture.scope_manager_fixture SET manager_id='" + operator + "'");
-    await roleDenied(managerRole, "INSERT INTO billing_private_fixture.scope_manager_advertiser_fixture VALUES ('" + managerId + "','" + b + "')");
+    await roleDenied(managerRole, "INSERT INTO billing_private_fixture.scope_manager_advertiser_fixture (manager_id, advertiser_id) VALUES ('" + managerId + "','" + b + "')");
     await roleDenied(managerRole, changeScope(managerId)); // Self-grant.
     await roleDenied(managerRole, changeScope(operator, b)); // Outside manager scope.
     await roleDenied(managerRole, changeScope(id(99))); // Unknown operator.
@@ -859,7 +859,7 @@ async function verify() {
     const checker = "tad_scope_checker_fixture";
     const checkerId = id(74);
     await sql("INSERT INTO billing_private_fixture.scope_manager_fixture VALUES ('" +
-      checker + "','" + checkerId + "'); INSERT INTO billing_private_fixture.scope_manager_advertiser_fixture VALUES ('" +
+      checker + "','" + checkerId + "'); INSERT INTO billing_private_fixture.scope_manager_advertiser_fixture (manager_id, advertiser_id) VALUES ('" +
       checkerId + "','" + b + "'); INSERT INTO public.billing_operator_login_fixture VALUES ('" +
       checker + "','" + checkerId + "')");
     const proposeGrant = (target = operator, owner = a) =>
@@ -883,7 +883,7 @@ async function verify() {
     }
     await roleDenied(managerRole, proposeGrant(managerId));
     await roleDenied(checker, proposeGrant(operator, a));
-    const pending = await sqlAs(managerRole, proposeGrant());
+    let pending = await sqlAs(managerRole, proposeGrant());
     assert.match(pending, /^[0-9a-f-]{36}$/);
     assert.equal(await grantState(pending), "PENDING");
     assert.equal(await scopeCount(), "0");
@@ -891,14 +891,41 @@ async function verify() {
     await roleDenied(managerRole, approveGrant(pending)); // Maker cannot approve.
     await roleDenied(checker, approveGrant(pending)); // Outside scope.
     await roleDenied(backend, viaBackend(operator));
-    await sql("INSERT INTO billing_private_fixture.scope_manager_advertiser_fixture VALUES ('" +
+    await sql("INSERT INTO billing_private_fixture.scope_manager_advertiser_fixture (manager_id, advertiser_id) VALUES ('" +
       checkerId + "','" + a + "')");
     const makerScope = "billing_private_fixture.scope_manager_advertiser_fixture WHERE manager_id='" +
       managerId + "' AND advertiser_id='" + a + "'";
+    const originalMakerGeneration = await sql("SELECT authorization_generation FROM " + makerScope);
+    assert.equal(await sql("SELECT maker_scope_generation FROM " + requestTable +
+      " WHERE request_id='" + pending + "'"), originalMakerGeneration);
+    for (const role of [managerRole, checker]) {
+      await roleDenied(role, "UPDATE " + makerScope.replace(" WHERE ", " SET authorization_generation=gen_random_uuid() WHERE "));
+      await roleDenied(role, "UPDATE " + requestTable + " SET maker_scope_generation=gen_random_uuid()");
+    }
+
+    // Rolled back scope changes must not rotate the committed generation.
+    await sql("BEGIN; DELETE FROM " + makerScope + "; ROLLBACK;");
+    assert.equal(await sql("SELECT authorization_generation FROM " + makerScope), originalMakerGeneration);
+
     await sql("DELETE FROM " + makerScope);
     await roleDenied(checker, approveGrant(pending)); // Maker scope revoked.
-    await sql("INSERT INTO billing_private_fixture.scope_manager_advertiser_fixture VALUES ('" +
+    await sql("INSERT INTO billing_private_fixture.scope_manager_advertiser_fixture (manager_id, advertiser_id) VALUES ('" +
       managerId + "','" + a + "')");
+    const restoredMakerGeneration = await sql("SELECT authorization_generation FROM " + makerScope);
+    assert.notEqual(restoredMakerGeneration, originalMakerGeneration);
+    // Same human ID and advertiser do not resurrect an old authorization.
+    await roleDenied(checker, approveGrant(pending));
+    assert.equal(await grantState(pending), "PENDING");
+    assert.equal(await scopeCount(), "0");
+    assert.equal(await scopeAuditCount(), "2");
+    const staleMakerRequest = pending;
+    assert.equal(await sqlAs(checker, revokeGrant()), "UNCHANGED");
+    assert.equal(await grantState(staleMakerRequest), "CANCELLED");
+    await roleDenied(checker, approveGrant(staleMakerRequest));
+    pending = await sqlAs(managerRole, proposeGrant());
+    assert.notEqual(pending, staleMakerRequest);
+    assert.equal(await sql("SELECT maker_scope_generation FROM " + requestTable +
+      " WHERE request_id='" + pending + "'"), restoredMakerGeneration);
 
     // Failure of effective-grant audit must leave the request pending.
     await sql("ALTER TABLE " + scopeAudit + " ADD CONSTRAINT synthetic_approval_audit_failure CHECK (NOT granted) NOT VALID");
@@ -967,6 +994,7 @@ async function verify() {
     assert.equal((await first.invoice.findUniqueOrThrow({ where: { id: backendInvoice } })).totalAmount, 10620);
     assert.equal((await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString(), backendPeriod);
     console.log("TAD_BILLING_MAKER_CHECKER_FIXTURE_PASS");
+    console.log("TAD_BILLING_MAKER_SCOPE_GENERATION_FIXTURE_PASS");
 
 
 

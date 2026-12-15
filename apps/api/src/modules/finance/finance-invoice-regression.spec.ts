@@ -396,3 +396,152 @@ describe("monthly payroll excludes one-time driver referral commissions", () => 
     expect(context.logger.error).not.toHaveBeenCalled();
   });
 });
+
+describe("invoice PDF public-storage containment (#726)", () => {
+  const uploadBuffer = () =>
+    loadMethod(
+      path.join(__dirname, "../supabase/supabase.service.ts"),
+      "SupabaseService",
+      "uploadBuffer",
+    );
+
+  it("rejects invoice uploads before creating, uploading or resolving a public bucket", async () => {
+    const createBucket = jest.fn();
+    const from = jest.fn();
+    await expect(
+      uploadBuffer().call(
+        { supabase: { storage: { createBucket, from } } },
+        {
+          bucket: "invoices",
+          path: "fixture.pdf",
+          data: Buffer.from("fixture"),
+          contentType: "application/pdf",
+        },
+      ),
+    ).rejects.toThrow("INVOICE_PUBLIC_STORAGE_DISABLED");
+    expect(createBucket).not.toHaveBeenCalled();
+    expect(from).not.toHaveBeenCalled();
+  });
+
+  it("preserves the existing public media upload contract", async () => {
+    const createBucket = jest.fn(async () => ({ error: null }));
+    const upload = jest.fn(async () => ({ error: null }));
+    const getPublicUrl = jest.fn(() => ({
+      data: { publicUrl: "https://fixture.invalid/media" },
+    }));
+    const from = jest.fn(() => ({ upload, getPublicUrl }));
+    const data = Buffer.from("fixture");
+    await expect(
+      uploadBuffer().call(
+        { supabase: { storage: { createBucket, from } } },
+        {
+          bucket: "campaign-videos",
+          path: "fixture.mp4",
+          data,
+          contentType: "video/mp4",
+        },
+      ),
+    ).resolves.toEqual({
+      path: "fixture.mp4",
+      publicUrl: "https://fixture.invalid/media",
+      size: data.length,
+    });
+    expect(createBucket).toHaveBeenCalledWith("campaign-videos", {
+      public: true,
+    });
+    expect(upload).toHaveBeenCalledWith("fixture.mp4", data, {
+      contentType: "video/mp4",
+      upsert: false,
+      cacheControl: "3600",
+    });
+  });
+
+  it("keeps invoice totals and email attachment on the existing guarded fallback", async () => {
+    const createBucket = jest.fn();
+    const from = jest.fn();
+    const pdf = Buffer.from("fixture-pdf");
+    const create = jest.fn(async ({ data }) => ({
+      id: "invoice-fixture",
+      ...data,
+    }));
+    const update = jest.fn(async () => ({}));
+    const recordWarning = jest.fn(async () => ({}));
+    const advance = jest.fn(async () => ({}));
+    const sendEmail = jest.fn(async () => ({ success: true }));
+    const method = loadMethod(
+      path.join(__dirname, "../advertisers/advertiser-billing.service.ts"),
+      "AdvertiserBillingService",
+      "processSubscriptionBilling",
+      { format: () => "20261115" },
+    );
+    await method.call(
+      {
+        INVOICES_BUCKET: "invoices",
+        logger: { log: jest.fn(), error: jest.fn() },
+        prisma: {
+          invoice: { create, update },
+          systemError: { create: recordWarning },
+          advertiserSubscription: { update: advance },
+        },
+        supabaseService: {
+          uploadBuffer: uploadBuffer().bind({
+            supabase: { storage: { createBucket, from } },
+          }),
+        },
+        emailService: { sendEmail },
+        generateSubscriptionInvoicePDF: jest.fn(async () => pdf),
+        buildSubscriptionEmailHtml: () => "<p>Fixture</p>",
+      },
+      {
+        id: "subscription-fixture",
+        advertiserId: "advertiser-fixture",
+        numberOfScreens: 3,
+        monthlyRate: 2500,
+        taxRate: 0.18,
+        nextBillingDate: new Date(2026, 10, 15),
+        advertiser: {
+          companyName: "Fixture",
+          email: "fixture@example.invalid",
+        },
+      },
+    );
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        subtotal: 7500,
+        taxAmount: 1350,
+        totalAmount: 8850,
+        status: "PENDING",
+      }),
+    });
+    expect(createBucket).not.toHaveBeenCalled();
+    expect(from).not.toHaveBeenCalled();
+    expect(recordWarning).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        source: "BILLING",
+        severity: "WARNING",
+        message: expect.stringContaining("INVOICE_PUBLIC_STORAGE_DISABLED"),
+      }),
+    });
+    expect(update).toHaveBeenCalledWith({
+      where: { id: "invoice-fixture" },
+      data: {},
+    });
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+    expect(sendEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: "fixture@example.invalid",
+        attachments: [
+          expect.objectContaining({
+            content: pdf,
+            contentType: "application/pdf",
+          }),
+        ],
+      }),
+    );
+    expect(advance).toHaveBeenCalledWith({
+      where: { id: "subscription-fixture" },
+      data: { nextBillingDate: new Date(2026, 11, 15) },
+    });
+  });
+});

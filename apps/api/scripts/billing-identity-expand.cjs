@@ -937,6 +937,27 @@ async function verify() {
     assert.equal(await grantState(raceRequest), "CANCELLED");
     assert.equal(await scopeCount(), "0");
     assert.equal(await scopeAuditCount(), "4");
+
+    // Expired requests cannot grant access; revoke clears the pending slot.
+    const expired = await sqlAs(managerRole, proposeGrant());
+    await sql("UPDATE " + requestTable +
+      " SET created_at=clock_timestamp()-interval '20 minutes', expires_at=clock_timestamp()-interval '5 minutes' WHERE request_id='" + expired + "'");
+    await roleDenied(checker, approveGrant(expired));
+    assert.equal(await scopeCount(), "0");
+    assert.equal(await sqlAs(managerRole, revokeGrant()), "UNCHANGED");
+    assert.equal(await grantState(expired), "CANCELLED");
+
+    // Reverse ordering: an authorized approval commits, then revocation
+    // removes its grant. The approved request cannot resurrect the grant.
+    const reverseRequest = await sqlAs(managerRole, proposeGrant());
+    const approvalWins = await holdThenRace(checker, approveGrant(reverseRequest), managerRole, revokeGrant());
+    assert.equal(approvalWins.holderOutput, "APPROVED");
+    assert.equal(approvalWins.waiter.ok, true);
+    assert.equal(approvalWins.waiter.value, "REVOKED");
+    assert.equal(await grantState(reverseRequest), "APPROVED");
+    assert.equal(await scopeCount(), "0");
+    assert.equal(await scopeAuditCount(), "6");
+    await roleDenied(checker, approveGrant(reverseRequest));
     await roleDenied(backend, viaBackend(operator));
     assert.equal(await auditCount(backendInvoice), "1");
     assert.equal(await state(backendInvoice), "SENT:1");

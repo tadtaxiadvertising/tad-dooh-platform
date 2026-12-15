@@ -460,10 +460,27 @@ describe("invoice PDF public-storage containment (#726)", () => {
     const createBucket = jest.fn();
     const from = jest.fn();
     const pdf = Buffer.from("fixture-pdf");
-    const create = jest.fn(async ({ data }) => ({
-      id: "invoice-fixture",
-      ...data,
-    }));
+    const subscription = {
+      id: "subscription-fixture",
+      advertiserId: "advertiser-fixture",
+      numberOfScreens: 3,
+      monthlyRate: 2500,
+      taxRate: 0.18,
+      nextBillingDate: new Date(2026, 10, 15),
+      advertiser: {
+        companyName: "Fixture",
+        email: "fixture@example.invalid",
+      },
+    };
+    const create = jest.fn(async ({ data }) => {
+      // A change after issuance must not alter the document's economic terms.
+      subscription.numberOfScreens = 8;
+      subscription.monthlyRate = 4000;
+      subscription.taxRate = 0.075;
+      return { id: "invoice-fixture", ...data };
+    });
+    const generateSubscriptionInvoicePDF = jest.fn(async () => pdf);
+    const buildSubscriptionEmailHtml = jest.fn(() => "<p>Fixture</p>");
     const update = jest.fn(async () => ({}));
     const recordWarning = jest.fn(async () => ({}));
     const advance = jest.fn(async () => ({}));
@@ -489,23 +506,33 @@ describe("invoice PDF public-storage containment (#726)", () => {
           }),
         },
         emailService: { sendEmail },
-        generateSubscriptionInvoicePDF: jest.fn(async () => pdf),
-        buildSubscriptionEmailHtml: () => "<p>Fixture</p>",
+        generateSubscriptionInvoicePDF,
+        buildSubscriptionEmailHtml,
       },
-      {
-        id: "subscription-fixture",
-        advertiserId: "advertiser-fixture",
-        numberOfScreens: 3,
-        monthlyRate: 2500,
-        taxRate: 0.18,
-        nextBillingDate: new Date(2026, 10, 15),
-        advertiser: {
-          companyName: "Fixture",
-          email: "fixture@example.invalid",
-        },
-      },
+      subscription,
     );
     expect(create).toHaveBeenCalledTimes(1);
+    const terms = {
+      numberOfScreens: 3,
+      monthlyRate: 2500,
+      taxRate: 0.18,
+    };
+    const originalInvoice = expect.objectContaining({
+      id: "invoice-fixture",
+      subtotal: 7500,
+      taxAmount: 1350,
+      totalAmount: 8850,
+    });
+    expect(generateSubscriptionInvoicePDF).toHaveBeenCalledWith({
+      invoice: originalInvoice,
+      advertiser: subscription.advertiser,
+      terms,
+    });
+    expect(buildSubscriptionEmailHtml).toHaveBeenCalledWith(
+      subscription.advertiser,
+      originalInvoice,
+      terms,
+    );
     expect(create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         subtotal: 7500,
@@ -543,5 +570,64 @@ describe("invoice PDF public-storage containment (#726)", () => {
       where: { id: "subscription-fixture" },
       data: { nextBillingDate: new Date(2026, 11, 15) },
     });
+  });
+
+  it.each<[number, string, number]>([
+    [0, "0%", 0],
+    [0.075, "7.5%", 562.5],
+    [0.18, "18%", 1350],
+  ])("renders the persisted invoice with tax rate %s", async (rate, label, tax) => {
+    const invoice = {
+      id: "invoice-fixture",
+      issueDate: new Date("2026-11-15T00:00:00Z"),
+      dueDate: new Date("2026-12-15T00:00:00Z"),
+      subtotal: 7500,
+      taxAmount: tax,
+      totalAmount: 7500 + tax,
+    };
+    const terms = Object.freeze({
+      numberOfScreens: 3,
+      monthlyRate: 2500,
+      taxRate: rate,
+    });
+    const advertiser = {
+      companyName: "Fixture",
+      contactName: "Fixture Contact",
+      email: "fixture@example.invalid",
+    };
+    const createPdf = jest.fn((_definition: unknown) => ({
+      getBuffer: async () => Buffer.from("fixture-pdf"),
+    }));
+    const file = path.join(
+      __dirname,
+      "../advertisers/advertiser-billing.service.ts",
+    );
+    const pdf = loadMethod(
+      file,
+      "AdvertiserBillingService",
+      "generateSubscriptionInvoicePDF",
+      {
+        format: () => "fixture-date",
+        require: () => ({ setFonts: jest.fn(), createPdf }),
+      },
+    );
+    const email = loadMethod(
+      file,
+      "AdvertiserBillingService",
+      "buildSubscriptionEmailHtml",
+      { format: () => "fixture-date" },
+    );
+    await pdf.call({}, { invoice, advertiser, terms });
+    expect(createPdf).toHaveBeenCalledTimes(1);
+    const document = JSON.stringify(createPdf.mock.calls[0][0]);
+    const html = await email.call({}, advertiser, invoice, terms);
+    expect(typeof html).toBe("string");
+    for (const rendered of [document, html]) {
+      expect(rendered).toContain("ITBIS (" + label + ")");
+      expect(rendered).toContain("RD$ " + invoice.taxAmount.toLocaleString());
+      expect(rendered).toContain("RD$ " + invoice.totalAmount.toLocaleString());
+    }
+    expect(document).toContain("3 pantalla(s)");
+    expect(document).toContain("RD$ " + terms.monthlyRate.toLocaleString());
   });
 });

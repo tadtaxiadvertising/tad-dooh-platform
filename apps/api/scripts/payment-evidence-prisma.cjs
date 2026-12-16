@@ -784,15 +784,15 @@ async function verify() {
     assert.equal(winners.length, 1);
     assert.equal(losers.length, 1);
     assert.match(losers[0].reason.message, /OWNER_CONFLICT/);
-    const winner = winners[0].value;
-    assert.equal(winner.replay, false);
+    const assignmentWinner = winners[0].value;
+    assert.equal(assignmentWinner.replay, false);
     const [persisted] = await second.$queryRaw`
       SELECT driver_id, assigned_by, assigned_at
       FROM payment_intent_owners WHERE payment_intent_id = ${conflictOwner.intent.id}
     `;
-    assert.equal(persisted.driver_id, winner.driver_id);
-    assert.equal(persisted.assigned_by, winner.assigned_by);
-    assert.equal(persisted.assigned_at.getTime(), winner.assigned_at.getTime());
+    assert.equal(persisted.driver_id, assignmentWinner.driver_id);
+    assert.equal(persisted.assigned_by, assignmentWinner.assigned_by);
+    assert.equal(persisted.assigned_at.getTime(), assignmentWinner.assigned_at.getTime());
     assert.equal(await ownerCount(), beforeAssignment + 2);
     assert.equal((await first.paymentIntent.findUniqueOrThrow({
       where: { id: sameOwner.intent.id },

@@ -9,7 +9,7 @@ const SOURCE = "https://github.com/tadtaxiadvertising/tad-dooh-platform";
 const digestPattern = /^sha256:[0-9a-f]{64}$/;
 const shaPattern = /^[0-9a-f]{40}$/;
 const containerPattern = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
-const containerFormat = '{{json .Image}}\n{{json .Config.Image}}\n{{json .State.Running}}';
+const containerFormat = '{{json .Image}}\n{{json .Config.Image}}\n{{json .State.Running}}\n{{json .Id}}\n{{json .State.StartedAt}}\n{{json .Config.User}}';
 const imageFormat = '{{json .Id}}\n{{json .RepoDigests}}\n{{json (index .Config.Labels "org.opencontainers.image.source")}}\n{{json (index .Config.Labels "org.opencontainers.image.revision")}}\n{{json .Config.User}}';
 
 function docker(args) {
@@ -41,11 +41,18 @@ function verify(container, sha, digest, inspect = docker) {
   const expected = REPOSITORY + "@" + digest;
   const running = readFields(inspect, [
     "container", "inspect", "--format", containerFormat, "--", container,
-  ], 3);
+  ], 6);
   if (!running) return "CONTAINER_METADATA_UNAVAILABLE";
-  const [imageId, configuredRef, isRunning] = running;
+  const [imageId, configuredRef, isRunning, containerId, startedAt, configuredUser] = running;
   if (isRunning !== true) return "CONTAINER_NOT_RUNNING";
   if (configuredRef !== expected) return "CONTAINER_REFERENCE_MISMATCH";
+  if (configuredUser !== "nestjs") return "CONTAINER_USER_MISMATCH";
+  if (typeof containerId !== "string" || containerId.length !== 64 || !/^[0-9a-f]{64}$/.test(containerId) ||
+      typeof startedAt !== "string" || startedAt.length > 40 ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(startedAt) ||
+      !Number.isFinite(Date.parse(startedAt)) || startedAt.startsWith("0001-")) {
+    return "INVALID_CONTAINER_IDENTITY";
+  }
   if (typeof imageId !== "string" || imageId.length !== 71 || !digestPattern.test(imageId)) return "INVALID_IMAGE_ID";
   const metadata = readFields(inspect, [
     "image", "inspect", "--format", imageFormat, "--", imageId,
@@ -58,11 +65,12 @@ function verify(container, sha, digest, inspect = docker) {
   if (source !== SOURCE) return "SOURCE_LABEL_MISMATCH";
   if (revision !== sha) return "REVISION_LABEL_MISMATCH";
   if (user !== "nestjs") return "IMAGE_USER_MISMATCH";
-  // A second read detects replacement/stopping during inspection.
+  // A second read detects replacement, restart, stopping or config drift
+  // observed across the two snapshots; it is not a continuous guarantee.
   const final = readFields(inspect, [
     "container", "inspect", "--format", containerFormat, "--", container,
-  ], 3);
-  if (!final || final[0] !== imageId || final[1] !== expected || final[2] !== true) {
+  ], 6);
+  if (!final || final.some((value, index) => value !== running[index])) {
     return "CONTAINER_CHANGED";
   }
   return "TAD_API_LOCAL_IMAGE_IDENTITY_PASS";

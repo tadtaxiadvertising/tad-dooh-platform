@@ -5,6 +5,7 @@
 import type { MediaAsset, CachedVideo } from "./types";
 import env from "./config";
 import { commitCacheEntry } from "./cache-transaction";
+import { MediaSourceRegistry } from "./media-source-registry";
 
 const DB_NAME = "tad_video_cache";
 const DB_VERSION = 1;
@@ -12,11 +13,7 @@ const STORE_NAME = "videos";
 
 export class CacheManager {
   private dbReady: Promise<IDBDatabase>;
-  // Fix #6: Track active blob URLs to revoke them when assets are evicted.
-  // Without this, blob URLs created via URL.createObjectURL() leak memory
-  // across multiple sync cycles. The browser keeps the underlying blob alive
-  // until either the URL is revoked or the document is unloaded.
-  private activeObjectUrls = new Map<string, string>();
+  private readonly videoSources = new MediaSourceRegistry();
 
   constructor() {
     this.dbReady = this.openDB();
@@ -37,6 +34,14 @@ export class CacheManager {
   }
 
   async getVideoSource(asset: MediaAsset): Promise<string> {
+    return this.videoSources.acquire(await this.getVideoBlob(asset));
+  }
+
+  releaseVideoSource(source: string): void {
+    this.videoSources.release(source);
+  }
+
+  private async getVideoBlob(asset: MediaAsset): Promise<Blob> {
     // 1. Check IndexedDB
     const cached = await this.getFromIndexedDB(asset.url);
     if (cached) {
@@ -44,7 +49,7 @@ export class CacheManager {
         // Integrity mismatch — evict stale entry
         await this.evict(asset.url);
       } else {
-        return this.trackBlobUrl(asset.url, cached.blob);
+        return cached.blob;
       }
     }
 
@@ -56,7 +61,7 @@ export class CacheManager {
         const blob = await response.blob();
         if (blob.size <= env.MAX_VIDEO_SIZE_BYTES) {
           await this.saveToIndexedDB(asset, blob);
-          return this.trackBlobUrl(asset.url, blob);
+          return blob;
         }
       }
     } catch {
@@ -77,7 +82,7 @@ export class CacheManager {
         } catch {
           /* non-critical */
         }
-        return this.trackBlobUrl(asset.url, blob);
+        return blob;
       }
     } catch (err) {
       console.error(
@@ -88,16 +93,6 @@ export class CacheManager {
     }
 
     throw new Error(`No video source available for ${asset.filename}`);
-  }
-
-  // Fix #6: Register a new blob URL while revoking any prior URL for the
-  // same asset key — prevents memory leaks across sync cycles.
-  private trackBlobUrl(key: string, blob: Blob): string {
-    const existing = this.activeObjectUrls.get(key);
-    if (existing) URL.revokeObjectURL(existing);
-    const objectUrl = URL.createObjectURL(blob);
-    this.activeObjectUrls.set(key, objectUrl);
-    return objectUrl;
   }
 
   async cacheVideos(
@@ -136,7 +131,7 @@ export class CacheManager {
           cached++;
           continue;
         }
-        await this.getVideoSource(asset);
+        await this.getVideoBlob(asset);
         cached++;
       } catch {
         failed++;
@@ -215,7 +210,6 @@ export class CacheManager {
   private async evict(url: string, signal?: AbortSignal): Promise<boolean> {
     const db = await this.dbReady;
     if (signal?.aborted) return false;
-    const activeUrl = this.activeObjectUrls.get(url);
 
     // Retain exclusive sync ownership until the deletion transaction settles.
     await new Promise<void>((resolve, reject) => {
@@ -225,11 +219,7 @@ export class CacheManager {
       tx.objectStore(STORE_NAME).delete(url);
     });
 
-    // A concurrent source acquisition may have installed a different URL.
-    if (activeUrl && this.activeObjectUrls.get(url) === activeUrl) {
-      URL.revokeObjectURL(activeUrl);
-      this.activeObjectUrls.delete(url);
-    }
+    // Storage eviction must not revoke a URL held by the media element.
     return true;
   }
 }

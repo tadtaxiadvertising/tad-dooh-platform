@@ -23,20 +23,26 @@ const asset = (id) => ({ id, url: "https://fixture.invalid/" + id, duration: 30 
 function fixture(getVideoSource, play = async () => {}) {
   const proofs = [];
   const played = [];
+  const released = [];
   const engine = new Engine(
     { async saveToQueue(event) { proofs.push(event.video_id); } },
-    { getVideoSource },
+    { getVideoSource, releaseVideoSource(source) {
+      released.push({ source, attached: video.src });
+    } },
   );
   const video = {
     src: "", poster: "", muted: false,
     play() { played.push(this.src); return play(); },
+    pause() {},
+    removeAttribute(name) { if (name === "src") this.src = ""; },
+    load() {},
   };
   // Avoid real timers and UI in the adapter; retain actual setPlaylist/playNext.
   Object.assign(engine, {
     videoElement: video, deviceId: "fixture",
     startWatchdog() {}, clearWatchdog() {},
   });
-  return { engine, video, proofs, played };
+  return { engine, video, proofs, played, released };
 }
 
 test("empty playlist invalidates old source resolution and clears internal assets", async () => {
@@ -99,4 +105,54 @@ test("session invalidation before source readiness prevents playback and proof",
   assert.equal(await pending, false);
   assert.deepEqual(played, []);
   assert.deepEqual(proofs, []);
+});
+
+test("late discarded source is released without touching the installed source", async () => {
+  const gate = deferred();
+  const { engine, video, released } = fixture((a) =>
+    a.id === "old" ? gate.promise : Promise.resolve("blob:new"));
+  const old = engine.setPlaylist([asset("old")]);
+  assert.equal(await engine.setPlaylist([asset("new")]), true);
+  gate.resolve("blob:old");
+  assert.equal(await old, false);
+  assert.equal(video.src, "blob:new");
+  assert.deepEqual(released, [{ source: "blob:old", attached: "blob:new" }]);
+});
+
+test("replacement releases prior ownership only after assigning the next source", async () => {
+  let acquisitions = 0;
+  const { engine, released, video } = fixture(async () => "blob:source-" + ++acquisitions);
+  assert.equal(await engine.setPlaylist([asset("same")]), true);
+  assert.equal(await engine.setPlaylist([asset("same")]), true);
+  assert.equal(video.src, "blob:source-2");
+  assert.deepEqual(released, [{ source: "blob:source-1", attached: "blob:source-2" }]);
+  assert.equal(await engine.setPlaylist([]), true);
+  engine.destroy();
+  assert.deepEqual(released, [
+    { source: "blob:source-1", attached: "blob:source-2" },
+    { source: "blob:source-2", attached: "" },
+  ]);
+});
+
+test("CDN fallback never becomes an owned Blob URL", async () => {
+  const { engine, released } = fixture(async (a) => {
+    if (a.id === "cached") return "blob:cached";
+    throw Error("fixture cache miss");
+  });
+  assert.equal(await engine.setPlaylist([asset("cached")]), true);
+  assert.equal(await engine.setPlaylist([asset("cdn")]), false);
+  engine.destroy();
+  assert.deepEqual(released, [
+    { source: "blob:cached", attached: "https://fixture.invalid/cdn" },
+  ]);
+});
+
+test("destroy detaches the source and releases it exactly once", async () => {
+  const { engine, video, released } = fixture(async () => "blob:owned");
+  await engine.setPlaylist([asset("one")]);
+  engine.destroy();
+  engine.destroy();
+  assert.equal(video.src, "");
+  assert.equal(engine.getPlaylistLength(), 0);
+  assert.deepEqual(released, [{ source: "blob:owned", attached: "" }]);
 });

@@ -29,6 +29,7 @@ export class PlaylistEngine {
   private intermissionTimer: ReturnType<typeof setTimeout> | null = null;
   private isTransitioning: boolean = false;
   private playbackAttempt = 0;
+  private activeVideoSource: string | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private errorBackoffMs: number = 2000;
   private consecutiveErrors: number = 0;
@@ -248,9 +249,23 @@ export class PlaylistEngine {
       source = asset.url;
       cachedSource = false;
     }
-    if (!isCurrent()) return false;
+    if (!isCurrent()) {
+      if (cachedSource) this.cacheManager.releaseVideoSource(source);
+      return false;
+    }
 
-    video.src = source;
+    const previousSource = this.activeVideoSource;
+    try {
+      video.src = source;
+    } catch {
+      if (cachedSource) this.cacheManager.releaseVideoSource(source);
+      return false;
+    }
+    this.activeVideoSource = cachedSource ? source : null;
+    if (previousSource && previousSource !== this.activeVideoSource) {
+      this.cacheManager.releaseVideoSource(previousSource);
+    }
+
     try {
       await video.play();
     } catch {
@@ -440,14 +455,23 @@ export class PlaylistEngine {
     this.invalidatePlaybackAttempt();
     this.clearWatchdog();
     this.setStatus("idle");
-    if (this.videoElement) {
-      this.videoElement.src = "";
-      this.videoElement.poster = "";
-    }
+    this.detachVideoSource();
     if (this.intermissionScreen) {
       this.intermissionScreen.style.display = "none";
     }
     console.log("[PlaylistEngine] No playlist — showing fallback/idle");
+  }
+
+  private detachVideoSource(): void {
+    if (this.videoElement) {
+      this.videoElement.pause();
+      this.videoElement.removeAttribute("src");
+      this.videoElement.poster = "";
+      this.videoElement.load();
+    }
+    const source = this.activeVideoSource;
+    this.activeVideoSource = null;
+    if (source) this.cacheManager.releaseVideoSource(source);
   }
 
   private startWatchdog(timeoutMs: number): void {
@@ -487,6 +511,10 @@ export class PlaylistEngine {
   destroy(): void {
     this.invalidatePlaybackAttempt();
     this.clearWatchdog();
+    this.playlist = [];
+    this.activePlaylist = [];
+    this.currentIndex = 0;
+    this.detachVideoSource();
     if (this._scheduleCheckTimer) {
       clearInterval(this._scheduleCheckTimer);
       this._scheduleCheckTimer = null;

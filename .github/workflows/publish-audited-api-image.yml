@@ -70,6 +70,7 @@ jobs:
                   'Advertiser onboarding Prisma integration',
                   'Payment evidence PostgreSQL concurrency and rollback',
                   'Subscription billing identity candidate PostgreSQL contract',
+                  'API image verifier real Docker metadata (hosted fixture)',
                   'Alert SMTP containment and monitor continuity (offline fixtures)',
                   'Driver offline queue retry safety (Node 22)',
                   'Run safe cross-portal integration contracts',

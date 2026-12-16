@@ -10,7 +10,7 @@ const method = source.slice(
   source.indexOf("  private async postDeviceSync("),
 );
 const Engine = new Function(
-  stripTypeScriptTypes("class Engine {\n" + method + "}\nreturn Engine;"),
+  stripTypeScriptTypes("class Engine {\n" + method + "}\n") + "\nreturn Engine;",
 )();
 
 function fixture() {
@@ -75,6 +75,6 @@ test("explicit current allow releases a block and forces a fresh hash once", () 
 
 test("there is no detached global fetch authorization interceptor", () => {
   assert.doesNotMatch(enforcer, /window\.fetch|patchFetch|response\.clone\(/);
-  assert.match(source, /manifest\.killSwitch !== undefined && !this\.applySyncAuthorization/);
+  assert.match(source, /manifest\.killSwitch !== undefined\s*&&\s*!this\.applySyncAuthorization/);
   assert.match(source, /this\.applySyncAuthorization\(\s*signal,\s*payload\.blocked,/);
 });

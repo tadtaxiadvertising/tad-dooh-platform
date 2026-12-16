@@ -17,7 +17,7 @@ function fixture({ cached = { checksum: "v1", blob: old }, fail = false, downloa
   const calls = [];
   const Engine = new Function("caches", "env", "fetch", "Response", "console",
     "legacyMediaCacheKey", "mediaCacheKey", "mediaChecksum",
-    stripTypeScriptTypes("class Engine {\n" + methods + "}\nreturn Engine;"))(
+    stripTypeScriptTypes("class Engine {\n" + methods + "}\n") + "\nreturn Engine;")(
     { async open() { calls.push("secondary"); return { async match() { return new Response(old); }, async put() { calls.push("secondary-write"); } }; } },
     { MAX_VIDEO_SIZE_BYTES: 57_671_680 },
     async (url, options) => { calls.push(options.cache); if (fail) throw Error("offline"); return new Response(download); },
@@ -89,5 +89,5 @@ test("control responses and explicit fresh media bypass service-worker cache", a
   assert.equal(await request("/video.mp4", "no-store"), "network");
   assert.equal(await request("/video.mp4"), "video-cache");
   assert.equal(network.length, 5);
-  assert.match(worker, /fetch\(task\.url, \{ cache: 'no-store' \}\)/);
+  assert.match(worker, /fetch\(task\.url,\s*\{\s*cache:\s*'no-store',\s*signal:\s*signal\s*\}\)/);
 });

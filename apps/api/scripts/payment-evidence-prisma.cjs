@@ -923,6 +923,198 @@ async function verify() {
 
     }
 
+    // Experimental persistence contract, only after all runtime regressions.
+    // This table is NOT a migration or an approved production schema.
+    {
+      await sql(`CREATE TABLE fixture_receipt_reservations (
+        operation_id text PRIMARY KEY,
+        object_key text NOT NULL UNIQUE,
+        actor_id text NOT NULL,
+        intent_id text NOT NULL REFERENCES payment_intents(id),
+        evidence_id text NOT NULL REFERENCES payment_evidence(id),
+        evidence_version timestamp(3) NOT NULL,
+        digest text NOT NULL CHECK (digest ~ '^[a-f0-9]{64}
+    const disconnected = await Promise.allSettled(clients.map(client => client.$disconnect()));
+    stage("cleanup-disconnect-settled");
+    // PostgreSQL must shut down cleanly to unlink its own Unix socket and lock
+    // file. SIGKILL (docker rm -f) can leave those entries in the bind mount,
+    // whose permissions are managed by the postgres container user.
+    try {
+      stage("cleanup-container-stop-start");
+      await docker(["stop", "--time", "10", name], 20000);
+    } catch (error) {
+      if (!error.stderr?.includes("No such container")) {
+        // Contain a failed shutdown, but do not report a passing test.
+        await docker(["rm", "-f", name]);
+        throw error;
+      }
+    }
+    // An empty mounted directory can be removed through its writable parent
+    // regardless of container UID. Do not recursively traverse a Unix socket.
+    stage("cleanup-directory-start");
+    fs.rmdirSync(socket);
+    fs.rmdirSync(directory);
+    for (const result of disconnected) {
+      if (result.status === "rejected") throw result.reason;
+    }
+  }
+  // Success includes cleanup, not just the database assertions.
+  stage("cleanup-complete");
+  console.log("TAD_PAYMENT_PRISMA_INTEGRATION_PASS");
+}
+
+if (process.platform !== "linux" || process.argv.length !== 3 || process.argv[2] !== "--isolated-docker") {
+  console.error("Refused: use --isolated-docker on Linux with a fresh fixture");
+  process.exitCode = 2;
+} else {
+  verify().catch(error => {
+    console.error("TAD_PAYMENT_PRISMA_INTEGRATION_FAIL:", error.message);
+    process.exitCode = 1;
+  });
+}
+),
+        size_bytes integer NOT NULL CHECK (size_bytes > 0),
+        committed_at timestamp(3)
+      )`);
+      const { measureReceiptBytes } = require("../src/modules/payments/services/receipt-byte-integrity.ts");
+      const { createReceiptObjectIdentity } = require("../src/modules/payments/services/receipt-evidence-binding.ts");
+      const digest = await measureReceiptBytes((async function* () {
+        yield Buffer.from("synthetic receipt");
+      })(), 1024);
+
+      function reservationFor(payment) {
+        return {
+          operation_id: randomUUID(),
+          object_key: createReceiptObjectIdentity().key,
+          actor_id: "fixture-operator",
+          intent_id: payment.intent.id,
+          evidence_id: payment.evidence.id,
+          evidence_version: payment.evidence.submittedAt,
+          digest: digest.sha256,
+          size_bytes: digest.size,
+        };
+      }
+
+      function checkReservation(row, expected) {
+        assert.ok(row, "FIXTURE_RESERVATION_MISSING");
+        for (const key of ["operation_id", "object_key", "actor_id",
+          "intent_id", "evidence_id", "evidence_version", "digest", "size_bytes"]) {
+          if (!require("node:util").isDeepStrictEqual(row[key], expected[key])) {
+            throw new Error("FIXTURE_RESERVATION_CONFLICT");
+          }
+        }
+      }
+
+      async function reserve(client, input) {
+        return client.$transaction(async tx => {
+          const inserted = await tx.$executeRaw`
+            INSERT INTO fixture_receipt_reservations
+              (operation_id, object_key, actor_id, intent_id, evidence_id,
+               evidence_version, digest, size_bytes)
+            VALUES (${input.operation_id}, ${input.object_key}, ${input.actor_id},
+              ${input.intent_id}, ${input.evidence_id}, ${input.evidence_version},
+              ${input.digest}, ${input.size_bytes}::integer)
+            ON CONFLICT (operation_id) DO NOTHING
+          `;
+          const [row] = await tx.$queryRaw`
+            SELECT * FROM fixture_receipt_reservations
+            WHERE operation_id = ${input.operation_id}
+          `;
+          checkReservation(row, input);
+          return { replay: inserted === 0 };
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+      }
+
+      // The synthetic measurement is assumed verified before this transaction.
+      // Never hold a payment intent lock while waiting for its evidence row.
+      // Existing review/submit writers do not acquire a reservation lock.
+      async function finalize(client, input, failBeforeCommit = false) {
+        return client.$transaction(async tx => {
+          const [row] = await tx.$queryRaw`
+            SELECT * FROM fixture_receipt_reservations
+            WHERE operation_id = ${input.operation_id} FOR UPDATE
+          `;
+          checkReservation(row, input);
+          if (row.committed_at) return { replay: true, committedAt: row.committed_at };
+
+          const [evidence] = await tx.$queryRaw`
+            SELECT payment_intent_id, submitted_at, review_status
+            FROM payment_evidence WHERE id = ${input.evidence_id} FOR UPDATE
+          `;
+          if (!evidence || evidence.payment_intent_id !== input.intent_id ||
+              evidence.submitted_at.getTime() !== input.evidence_version.getTime() ||
+              !["SUBMITTED", "UNDER_REVIEW"].includes(evidence.review_status)) {
+            throw new Error("FIXTURE_EVIDENCE_CHANGED");
+          }
+          const [intent] = await tx.$queryRaw`
+            SELECT status FROM payment_intents WHERE id = ${input.intent_id} FOR UPDATE
+          `;
+          if (!intent || intent.status !== "UNDER_REVIEW") {
+            throw new Error("FIXTURE_INTENT_CHANGED");
+          }
+          const [committed] = await tx.$queryRaw`
+            UPDATE fixture_receipt_reservations SET committed_at = CURRENT_TIMESTAMP
+            WHERE operation_id = ${input.operation_id} AND committed_at IS NULL
+            RETURNING committed_at
+          `;
+          assert.ok(committed);
+          if (failBeforeCommit) throw new Error("FIXTURE_BEFORE_COMMIT");
+          return { replay: false, committedAt: committed.committed_at };
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+      }
+
+      const receiptPayment = await payment(await lead());
+      const reservation = reservationFor(receiptPayment);
+      const reserved = await Promise.all([reserve(first, reservation), reserve(second, reservation)]);
+      assert.deepEqual(reserved.map(row => row.replay).sort(), [false, true]);
+      await assert.rejects(reserve(first, { ...reservation, actor_id: "other-actor" }),
+        /FIXTURE_RESERVATION_CONFLICT/);
+      await assert.rejects(reserve(first, { ...reservation, operation_id: randomUUID() }),
+        error => error.code === "P2010" && error.meta?.code === "23505");
+
+      await assert.rejects(finalize(first, reservation, true), /FIXTURE_BEFORE_COMMIT/);
+      const [rolledBack] = await second.$queryRaw`
+        SELECT committed_at FROM fixture_receipt_reservations
+        WHERE operation_id = ${reservation.operation_id}
+      `;
+      assert.equal(rolledBack.committed_at, null);
+      const finalized = await Promise.all([
+        finalize(first, reservation), finalize(second, reservation),
+      ]);
+      assert.deepEqual(finalized.map(row => row.replay).sort(), [false, true]);
+      assert.equal(finalized[0].committedAt.getTime(), finalized[1].committedAt.getTime());
+      const replay = await finalize(second, reservation);
+      assert.equal(replay.replay, true);
+      assert.equal(replay.committedAt.getTime(), finalized[0].committedAt.getTime());
+      await assert.rejects(finalize(first, { ...reservation, digest: "b".repeat(64) }),
+        /FIXTURE_RESERVATION_CONFLICT/);
+      assert.equal((await first.paymentIntent.findUniqueOrThrow({
+        where: { id: receiptPayment.intent.id },
+      })).status, "UNDER_REVIEW");
+      assert.equal(await first.paymentVerification.count({
+        where: { paymentIntentId: receiptPayment.intent.id },
+      }), 0);
+
+      const stalePayment = await payment(await lead());
+      const staleReservation = reservationFor(stalePayment);
+      await reserve(first, staleReservation);
+      await service.submitEvidence({
+        paymentIntentId: stalePayment.intent.id,
+        fileUrl: "https://fixture.invalid/replacement",
+        submittedBy: "fixture-submitter",
+      });
+      await assert.rejects(finalize(second, staleReservation), /FIXTURE_EVIDENCE_CHANGED/);
+      const terminalPayment = await payment(await lead());
+      const terminalReservation = reservationFor(terminalPayment);
+      await reserve(first, terminalReservation);
+      await service.reviewEvidence(decision(terminalPayment, "PAYMENT_CONFIRMED", "fixture-reviewer"));
+      await assert.rejects(finalize(second, terminalReservation), /FIXTURE_EVIDENCE_CHANGED/);
+      await verifyPayment(terminalPayment, "PAYMENT_CONFIRMED");
+      assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "3");
+      assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "1");
+      console.log("PASS fixture receipt reservation: uniqueness, rollback, concurrent finalization and stale evidence");
+    }
+
   } finally {
     stage("cleanup-disconnect-start");
     const disconnected = await Promise.allSettled(clients.map(client => client.$disconnect()));

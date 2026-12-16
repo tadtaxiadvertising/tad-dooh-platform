@@ -115,7 +115,7 @@ test("publication requires executed and successful exact-SHA CI, not a green-loo
   assert.match(workflow, /!step\.started_at/);
 });
 
-test("promotion requires finance reconciliation and offline alert containment gates", () => {
+test("promotion requires finance reconciliation, Docker metadata and offline alert containment gates", () => {
   const start = workflow.indexOf("const requiredWorkflows =");
   const end = workflow.indexOf("// Refuse a different workflow", start);
   assert.ok(start >= 0 && end > start);
@@ -125,6 +125,7 @@ test("promotion requires finance reconciliation and offline alert containment ga
   const ci = fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8");
   for (const name of [
     "Subscription billing identity candidate PostgreSQL contract",
+    "API image verifier real Docker metadata (hosted fixture)",
     "Alert SMTP containment and monitor continuity (offline fixtures)",
   ]) {
     assert.ok(manifest["CI Quality Gates"]["Tests"].includes(name));

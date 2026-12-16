@@ -1348,6 +1348,139 @@ async function verify() {
     assert.equal((await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString(), backendPeriod);
     console.log("TAD_BILLING_AUTH_SESSION_BINDING_FIXTURE_PASS");
 
+    // Exercise the actual TypeScript bridge and Auth adapter with a real pg
+    // pool. The Auth HTTP transport remains synthetic; no live Auth calls.
+    const { Pool } = require("pg");
+    const { createClient } = require("@supabase/supabase-js");
+    const jwt = require("jsonwebtoken");
+    const { randomBytes } = require("node:crypto");
+    const { ReconciliationAdminIdentityAdapter } = require("../src/modules/auth/reconciliation-admin-identity.adapter.ts");
+    const { ReconciliationRequestBridge, RECONCILE_FIXTURE_SQL } =
+      require("../src/modules/auth/reconciliation-request-bridge.ts");
+    const poolSession = id(930);
+    const poolSessionB = id(931);
+    const poolExpiry = await sql("SELECT (clock_timestamp()+interval '10 minutes')::text");
+    assert.equal(await sqlAs(sessionEnroller, enrollSession(poolSession, operator,
+      actorGeneration, poolExpiry)), "ENROLLED");
+    assert.equal(await sqlAs(sessionEnroller, enrollSession(poolSessionB, id(72),
+      otherActorGeneration, poolExpiry)), "ENROLLED");
+    await sql(seedAuthAuthority(poolSession, authUserA));
+    await sql(seedAuthAuthority(poolSessionB, authUserB));
+    const poolGrantRequest = await sqlAs(managerRole, proposeGrant());
+    assert.equal(await sqlAs(checker, approveGrant(poolGrantRequest)), "APPROVED");
+    assert.equal(await scopeAuditCount(), "17");
+
+    // Explicit generated socket/database/user, never a production DSN.
+    // One physical connection proves reuse without SET ROLE or session GUCs.
+    const restrictedPool = new Pool({
+      host: socket, port: 5432, database: db, user: backend,
+      password: "", ssl: false, max: 1,
+      connectionTimeoutMillis: 5000, statement_timeout: 5000,
+      application_name: "tad_727_bridge_fixture",
+    });
+    try {
+      const who = await restrictedPool.query("SELECT current_user, session_user, current_database() AS database, pg_backend_pid() AS pid");
+      assert.equal(who.rows.length, 1);
+      assert.equal(who.rows[0].current_user, backend);
+      assert.equal(who.rows[0].session_user, backend);
+      assert.equal(who.rows[0].database, db);
+      const poolPid = who.rows[0].pid;
+      for (const forbidden of [
+        "SELECT * FROM public.invoices",
+        "SELECT * FROM " + financialSessionTable,
+        "SELECT * FROM " + authAuthorityTable,
+        "SET ROLE tad_reconcile_owner_fixture",
+        viaFinancialSession(poolSession),
+      ]) {
+        await assert.rejects(restrictedPool.query(forbidden), error => error.code === "42501");
+      }
+
+      const signingKey = randomBytes(32);
+      const tokenA = jwt.sign({ sub: authUserA, session_id: poolSession, role: "authenticated" },
+        signingKey, { audience: "authenticated", expiresIn: "5m" });
+      const tokenB = jwt.sign({ sub: authUserB, session_id: poolSessionB, role: "authenticated" },
+        signingKey, { audience: "authenticated", expiresIn: "5m" });
+      let authCalls = 0, databaseCalls = 0, currentRole = "ADMIN";
+      const authClient = createClient("https://reconciliation.invalid", "fixture-public-key", {
+        auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
+        global: { fetch: async (input, init) => {
+          assert.equal(String(input), "https://reconciliation.invalid/auth/v1/user");
+          authCalls++;
+          const authorization = new Headers(init?.headers).get("Authorization");
+          const authId = authorization === "Bearer " + tokenA ? authUserA :
+            authorization === "Bearer " + tokenB ? authUserB : null;
+          if (!authId) return new Response(JSON.stringify({ code: "bad_jwt", message: "fixture denial" }),
+            { status: 401, headers: { "Content-Type": "application/json" } });
+          return new Response(JSON.stringify({
+            id: authId, aud: "authenticated", role: "authenticated", is_anonymous: false,
+            app_metadata: { role: currentRole }, user_metadata: {}, created_at: "2026-01-01T00:00:00Z",
+          }), { status: 200, headers: { "Content-Type": "application/json" } });
+        } },
+      });
+      const identityAdapter = new ReconciliationAdminIdentityAdapter({
+        getAnonClient: () => authClient,
+        getClient: () => { throw new Error("Privileged Auth client forbidden"); },
+      });
+      const bridge = new ReconciliationRequestBridge(identityAdapter, {
+        query: async (statement, parameters) => {
+          assert.equal(statement, RECONCILE_FIXTURE_SQL);
+          databaseCalls++;
+          return restrictedPool.query(statement, parameters);
+        },
+      });
+      const bridgeRequest = (token, authId) => ({
+        headers: { authorization: "Bearer " + token },
+        rawHeaders: ["Authorization", "Bearer " + token],
+        user: { id: authId, role: "ADMIN", email: "", entityId: id(999) },
+      });
+      const requestA = bridgeRequest(tokenA, authUserA);
+      const requestB = bridgeRequest(tokenB, authUserB);
+      const bridgeBody = { advertiserId: a, attempt: 1, evidenceRef: backendEvidence };
+      const replayDecision = { kind: "replayed", status: 200 };
+      const unavailableDecision = { kind: "denied", status: 404 };
+      assert.deepEqual(await bridge.reconcile(requestA, backendInvoice, bridgeBody), replayDecision);
+      assert.deepEqual(await bridge.reconcile(requestB, backendInvoice, bridgeBody), unavailableDecision);
+      assert.deepEqual(await bridge.reconcile(requestA, backendInvoice, bridgeBody), replayDecision);
+      const afterReuse = await restrictedPool.query("SELECT pg_backend_pid() AS pid, current_user");
+      assert.equal(afterReuse.rows[0].pid, poolPid);
+      assert.equal(afterReuse.rows[0].current_user, backend);
+
+      // An authorized tenant cannot distinguish a missing foreign resource.
+      assert.deepEqual(await bridge.reconcile(requestA, id(999), bridgeBody), unavailableDecision);
+      assert.deepEqual(await bridge.reconcile(requestA, backendInvoice,
+        { ...bridgeBody, advertiserId: b }), unavailableDecision);
+      assert.deepEqual(await bridge.reconcile(requestA, backendInvoice,
+        { ...bridgeBody, evidenceRef: "fixture-missing" }), { kind: "denied", status: 409 });
+      const beforeDenials = databaseCalls;
+      assert.deepEqual(await bridge.reconcile(requestA, backendInvoice,
+        { ...bridgeBody, actor: operator }), { kind: "denied", status: 400 });
+      currentRole = "ADVERTISER";
+      assert.deepEqual(await bridge.reconcile(requestA, backendInvoice, bridgeBody),
+        { kind: "denied", status: 403 });
+      currentRole = "ADMIN";
+      assert.equal(databaseCalls, beforeDenials);
+      // Simulate an Auth service that still returns ADMIN for an old JWT:
+      // the authoritative source session is removed before the real SQL call.
+      await sql("DELETE FROM " + authAuthorityTable + " WHERE session_id='" + poolSession + "'");
+      assert.deepEqual(await bridge.reconcile(requestA, backendInvoice, bridgeBody), unavailableDecision);
+      assert.equal(authCalls, 9);
+      assert.equal(databaseCalls, 7);
+    } finally {
+      await restrictedPool.end();
+    }
+    assert.equal(await sqlAs(managerRole, revokeGrant()), "REVOKED");
+    assert.equal(await scopeCount(), "0");
+    assert.equal(await scopeAuditCount(), "18");
+    assert.equal(await auditCount(backendInvoice), "1");
+    assert.equal(await state(backendInvoice), "SENT:1");
+    assert.equal(await deliverBillingFixture(first, request(67), ports), "NOT_CLAIMED");
+    assert.equal(sends, 4);
+    assert.equal(await sql("SELECT count(*) FROM public.invoices"), backendCount);
+    assert.equal((await first.invoice.findUniqueOrThrow({ where: { id: backendInvoice } })).totalAmount, 10620);
+    assert.equal((await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString(), backendPeriod);
+    console.log("TAD_BILLING_RESTRICTED_PG_BRIDGE_FIXTURE_PASS");
+
+
 
 
 

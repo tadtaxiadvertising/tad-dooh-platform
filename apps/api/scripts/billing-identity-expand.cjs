@@ -1378,8 +1378,12 @@ async function verify() {
       connectionTimeoutMillis: 5000, statement_timeout: 5000,
       application_name: "tad_727_bridge_fixture",
     });
+    let restrictedClient;
     try {
-      const who = await restrictedPool.query("SELECT current_user, session_user, current_database() AS database, pg_backend_pid() AS pid");
+      // Keep the same physical session even after a rejected statement.
+      // All bridge queries are single autocommit statements, never BEGIN.
+      restrictedClient = await restrictedPool.connect();
+      const who = await restrictedClient.query("SELECT current_user, session_user, current_database() AS database, pg_backend_pid() AS pid");
       assert.equal(who.rows.length, 1);
       assert.equal(who.rows[0].current_user, backend);
       assert.equal(who.rows[0].session_user, backend);
@@ -1392,7 +1396,7 @@ async function verify() {
         "SET ROLE tad_reconcile_owner_fixture",
         viaFinancialSession(poolSession),
       ]) {
-        await assert.rejects(restrictedPool.query(forbidden), error => error.code === "42501");
+        await assert.rejects(restrictedClient.query(forbidden), error => error.code === "42501");
       }
 
       const signingKey = randomBytes(32);
@@ -1425,7 +1429,7 @@ async function verify() {
         query: async (statement, parameters) => {
           assert.equal(statement, RECONCILE_FIXTURE_SQL);
           databaseCalls++;
-          return restrictedPool.query(statement, parameters);
+          return restrictedClient.query(statement, parameters);
         },
       });
       const bridgeRequest = (token, authId) => ({
@@ -1441,7 +1445,7 @@ async function verify() {
       assert.deepEqual(await bridge.reconcile(requestA, backendInvoice, bridgeBody), replayDecision);
       assert.deepEqual(await bridge.reconcile(requestB, backendInvoice, bridgeBody), unavailableDecision);
       assert.deepEqual(await bridge.reconcile(requestA, backendInvoice, bridgeBody), replayDecision);
-      const afterReuse = await restrictedPool.query("SELECT pg_backend_pid() AS pid, current_user");
+      const afterReuse = await restrictedClient.query("SELECT pg_backend_pid() AS pid, current_user");
       assert.equal(afterReuse.rows[0].pid, poolPid);
       assert.equal(afterReuse.rows[0].current_user, backend);
 
@@ -1466,6 +1470,7 @@ async function verify() {
       assert.equal(authCalls, 9);
       assert.equal(databaseCalls, 7);
     } finally {
+      if (restrictedClient) restrictedClient.release(true);
       await restrictedPool.end();
     }
     assert.equal(await sqlAs(managerRole, revokeGrant()), "REVOKED");

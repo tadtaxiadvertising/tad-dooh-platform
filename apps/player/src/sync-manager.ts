@@ -18,6 +18,7 @@ import { attachDeferredSubscription } from "./deferred-subscription";
 import { isWakeUpForDevice } from "./wake-up-targeting";
 import { activateOfflinePlaylist } from "./offline-playlist-ready";
 import { SyncCoordinator } from "./sync-coordinator";
+import { readOfflineLicense } from "./offline-license";
 import { withSyncDeadline } from "./sync-deadline";
 
 // ─── Browser Battery API (W3C) ───
@@ -82,9 +83,12 @@ export class SyncManager {
     this.destroy();
     this.isOnline = navigator.onLine;
     this.deviceId = deviceId;
+    this.lastSyncHash = "";
+    this.restoreOfflineLicense();
     this.playbackQueue.init(deviceId);
     this.setupNetworkListeners();
-    this.startOfflineLicenseValidator(); // Fix #4: Restore offline license state from localStorage on boot
+    this.startOfflineLicenseValidator();
+    if (!this.isOnline) this.checkOfflineLicense();
     this.executeFullSync();
     this.startHeartbeatLoop();
     this.startSyncLoop();
@@ -394,6 +398,8 @@ export class SyncManager {
       }),
       attachNetworkListener(window, "offline", () => {
         this.isOnline = false;
+        this.syncCoordinator.invalidate();
+        this.checkOfflineLicense();
         console.log("[SyncManager] Network offline — entering offline mode");
       }),
     ];
@@ -478,67 +484,66 @@ export class SyncManager {
     }
   }
 
-  private persistOfflineLicense(token: string, expiresAt: string): void {
+  private restoreOfflineLicense(): void {
+    // Never carry the previous session's in-memory expiry into a new device.
+    this.offlineLicenseExpiresAt = null;
     try {
-      const expiresAtMs = new Date(expiresAt).getTime();
-      localStorage.setItem(
-        "TAD_OFFLINE_LICENSE",
-        JSON.stringify({
-          token,
-          expiresAt: expiresAtMs,
-          persistedAt: Date.now(),
-        }),
+      const record = readOfflineLicense(
+        localStorage.getItem("TAD_OFFLINE_LICENSE"),
+        this.deviceId,
       );
-      this.offlineLicenseExpiresAt = expiresAtMs;
-      this.startOfflineLicenseValidator();
-      console.log(
-        `[SyncManager] Offline license persisted. Expires at: ${new Date(expiresAtMs).toISOString()}`,
-      );
-    } catch (err) {
-      console.warn("[SyncManager] Failed to persist offline license:", err);
+      this.offlineLicenseExpiresAt = record?.expiresAt ?? null;
+    } catch {
+      console.warn("[SyncManager] Offline license storage unavailable.");
     }
   }
 
-  // Evalúa cada 5 min si el JWT offline ha expirado.
-  // Si expira y la tablet está offline → activa KillSwitch (SELF_DESTRUCT anti-ghosting).
-  // Si expira y la tablet está online → fuerza un sync inmediato para refrescar la licencia.
+  private persistOfflineLicense(token: string, expiresAt: string): void {
+    const record = readOfflineLicense(
+      JSON.stringify({
+        token,
+        deviceId: this.deviceId,
+        expiresAt: new Date(expiresAt).getTime(),
+      }),
+      this.deviceId,
+    );
+    if (!record) {
+      console.warn("[SyncManager] Invalid offline license metadata.");
+      return;
+    }
+    try {
+      localStorage.setItem(
+        "TAD_OFFLINE_LICENSE",
+        JSON.stringify({ ...record, persistedAt: Date.now() }),
+      );
+      this.offlineLicenseExpiresAt = record.expiresAt;
+      this.startOfflineLicenseValidator();
+    } catch {
+      console.warn("[SyncManager] Failed to persist offline license.");
+    }
+  }
+
+  private checkOfflineLicense(): void {
+    const expiresAt = this.offlineLicenseExpiresAt;
+    if (expiresAt !== null && Date.now() < expiresAt) return;
+    if (this.isOnline) {
+      // Online authorization is still decided by the server handshake.
+      if (expiresAt !== null) void this.executeFullSync();
+      return;
+    }
+    this.lastSyncHash = "";
+    this.onKillSwitch(
+      expiresAt === null ? "OFFLINE_LICENSE_MISSING" : "OFFLINE_LICENSE_EXPIRED",
+    );
+  }
+
   private startOfflineLicenseValidator(): void {
     if (this.offlineLicenseCheckTimer)
       clearInterval(this.offlineLicenseCheckTimer);
-
-    // Cargar estado persistido al iniciar (si la tablet se reinicia offline)
-    if (this.offlineLicenseExpiresAt === null) {
-      try {
-        const stored = localStorage.getItem("TAD_OFFLINE_LICENSE");
-        if (stored) {
-          const data = JSON.parse(stored);
-          this.offlineLicenseExpiresAt = data.expiresAt || null;
-        }
-      } catch {
-        /* non-critical */
-      }
-    }
-
-    this.offlineLicenseCheckTimer = setInterval(() => {
-      if (this.offlineLicenseExpiresAt === null) return;
-
-      const now = Date.now();
-      if (now >= this.offlineLicenseExpiresAt) {
-        // Licencia expirada — determinar acción según conectividad
-        if (this.isOnline) {
-          console.warn(
-            "[SyncManager] Offline license EXPIRED but online — refreshing sync",
-          );
-          this.executeFullSync();
-        } else {
-          // SELF_DESTRUCT: El conductor no puede reproducir contenido sin validar
-          console.error(
-            "[SyncManager] ⛔ Offline license EXPIRED and offline — activating SELF_DESTRUCT",
-          );
-          this.onKillSwitch("OFFLINE_LICENSE_EXPIRED");
-        }
-      }
-    }, 300_000); // 5 min check interval
+    this.offlineLicenseCheckTimer = setInterval(
+      () => this.checkOfflineLicense(),
+      300_000,
+    );
   }
 
   private async getBatteryLevel(): Promise<number | undefined> {

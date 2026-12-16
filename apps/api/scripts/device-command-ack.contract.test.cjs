@@ -31,10 +31,12 @@ test("callback returns measured execution results, not a fire-and-forget void", 
 test("only successful delivered command IDs are acknowledged", () => {
   const method = between(syncManager, "async executeFullSync()", "async executeManifestSync()");
   const results = method.indexOf("await this.onCommands(payload.commands)");
-  const acknowledgments = method.indexOf("await this.acknowledgeCommand(outcome.id)");
+  const acknowledgments = method.indexOf("this.acknowledgeCommand(outcome.id, requestSignal)");
   assert.ok(results >= 0 && acknowledgments > results);
-  assert.match(method, /if \(outcome\.success && delivered\.has\(outcome\.id\)\)/);
-  assert.doesNotMatch(method, /this\.acknowledgeCommand\(cmd\.id\)/);
+  assert.match(method, /if \(outcome\.success && delivered\.has\(outcome\.id\)\)\s*\{\s*await withSyncDeadline\(signal,\s*\(requestSignal\) =>\s*this\.acknowledgeCommand\(outcome\.id, requestSignal\),\s*\);/);
+  assert.match(method, /await this\.onCommands\(payload\.commands\);\s*if \(signal\.aborted\) return;/);
+  assert.match(method, /for \(const outcome of outcomes\) \{\s*if \(signal\.aborted\) return;/);
+  assert.doesNotMatch(method, /this\.acknowledgeCommand\(cmd\.id(?:\s*,|\s*\))/);
 });
 
 test("restart/reboot unknown outcomes cannot be ACKed as EXECUTED", () => {

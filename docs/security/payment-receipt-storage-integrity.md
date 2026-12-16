@@ -56,3 +56,26 @@ atomically compare the reviewed binding and financial state before accepting
 a decision. Retain original binding/audit history. UUID generation alone
 does not enforce immutability, and the proposed namespace is not provisioned
 or approved for production. No runtime call sites or storage changes here.
+
+## Local create-only storage rehearsal
+
+The receipt-storage-contract Jest suite uses a disposable local directory and
+real exclusive file creation (wx). Concurrent creation of the same key must
+have exactly one winner; replacement at the same key fails and preserves the
+original bytes. A new evidence version uses a new object. The fixture checks
+authorization and reviewed binding before reading, and checks actual bytes
+against the recorded measurement before returning them.
+
+The actor and binding records are synthetic and assumed trusted. The local
+filesystem does not simulate Supabase Storage RLS, signed URLs, object
+versions, retention or provider error semantics. Small fixture bytes may be
+buffered; production must use bounded streaming. This test does not prove
+that old versions may be read in production or establish a historical access
+policy. It only proves preservation in the fixture. No adapter is wired to
+runtime, and no provider resources or migration are created.
+
+Before production activation, repeat the contract against an isolated
+provider instance with actual actor credentials, deny cross-account reads,
+overwrites and deletes, enforce non-reusable keys, reconcile unknown write
+outcomes, and validate authorized access to the current or explicitly
+permitted historical evidence. Keep the existing release hold intact.

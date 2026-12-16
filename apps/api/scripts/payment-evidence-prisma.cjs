@@ -799,6 +799,89 @@ async function verify() {
         where: { id: sameOwner.intent.id },
       })).status, "UNDER_REVIEW");
       console.log("PASS fixture ownership assignment: type checks, replay and conflicting concurrent owners");
+
+      // Read-isolation rehearsal only: the caller is a synthetic, previously
+      // verified principal. Never derive it from request-supplied owner fields.
+      async function readFixtureOwnedIntent(client, reference, principal) {
+        if (!principal || typeof principal.id !== "string" || !principal.id.trim()) {
+          return null;
+        }
+        let rows;
+        if (principal.role === "DRIVER") {
+          rows = await client.$queryRaw`
+            SELECT p.id, p.reference, p.type, p.amount, p.currency, p.status
+            FROM payment_intents p
+            JOIN payment_intent_owners o ON o.payment_intent_id = p.id
+            WHERE p.reference = ${reference}
+              AND p.type = 'DRIVER_SUBSCRIPTION'
+              AND o.driver_id = ${principal.id}
+          `;
+        } else if (principal.role === "ADVERTISER") {
+          rows = await client.$queryRaw`
+            SELECT p.id, p.reference, p.type, p.amount, p.currency, p.status
+            FROM payment_intents p
+            JOIN payment_intent_owners o ON o.payment_intent_id = p.id
+            WHERE p.reference = ${reference}
+              AND p.type = 'ADVERTISER_CAMPAIGN'
+              AND o.advertiser_id = ${principal.id}::uuid
+          `;
+        } else {
+          return null;
+        }
+        return rows[0] ?? null;
+      }
+
+      const secondAdvertiser = await first.advertiser.create({ data: {
+        companyName: "Synthetic Second Advertiser", contactName: "Fixture",
+        email: "owner-b@example.invalid",
+      } });
+      const candidateAdvertiserB = { role: "ADVERTISER", id: secondAdvertiser.id };
+      const otherAdvertiserPayment = await payment(await lead());
+      await assignFixtureOwner(first, otherAdvertiserPayment.intent.id,
+        candidateAdvertiserB, "fixture-actor-a");
+
+      const unboundPayment = await payment(await lead("DRIVER"), "DRIVER_SUBSCRIPTION");
+      const inconsistentPayment = await payment(await lead());
+      // Intentionally invalid historical linkage in a disposable database:
+      // the existing XOR/FK constraints do not enforce matching payment type.
+      await insertOwner(inconsistentPayment.intent.id, driver.id, null, "fixture-operator");
+      const countBeforeReads = await ownerCount();
+
+      const visible = await readFixtureOwnedIntent(second, sameOwner.intent.reference, candidateA);
+      assert.deepEqual(visible, {
+        id: sameOwner.intent.id,
+        reference: sameOwner.intent.reference,
+        type: "DRIVER_SUBSCRIPTION",
+        amount: sameOwner.intent.amount,
+        currency: sameOwner.intent.currency,
+        status: "UNDER_REVIEW",
+      });
+      assert.equal(await readFixtureOwnedIntent(second, sameOwner.intent.reference, candidateB), null);
+      assert.equal(await readFixtureOwnedIntent(second, sameOwner.intent.reference, candidateAdvertiser), null);
+      assert.equal(await readFixtureOwnedIntent(second, advertiserPayment.intent.reference, candidateA), null);
+      assert.equal((await readFixtureOwnedIntent(second, advertiserPayment.intent.reference,
+        candidateAdvertiser)).id, advertiserPayment.intent.id);
+      assert.equal(await readFixtureOwnedIntent(second, advertiserPayment.intent.reference,
+        candidateAdvertiserB), null);
+      assert.equal((await readFixtureOwnedIntent(second, otherAdvertiserPayment.intent.reference,
+        candidateAdvertiserB)).id, otherAdvertiserPayment.intent.id);
+      assert.equal(await readFixtureOwnedIntent(second, otherAdvertiserPayment.intent.reference,
+        candidateAdvertiser), null);
+
+      for (const principal of [null, { role: "DRIVER", id: "" }, { role: "GUEST", id: driver.id }]) {
+        assert.equal(await readFixtureOwnedIntent(second, sameOwner.intent.reference, principal), null);
+      }
+      assert.equal(await readFixtureOwnedIntent(second, unboundPayment.intent.reference, candidateA), null);
+      assert.equal(await readFixtureOwnedIntent(second, inconsistentPayment.intent.reference, candidateA), null);
+      assert.equal(await readFixtureOwnedIntent(second, randomUUID(), candidateA), null);
+      const winningPrincipal = assignmentWinner.driver_id === candidateA.id ? candidateA : candidateB;
+      const losingPrincipal = winningPrincipal === candidateA ? candidateB : candidateA;
+      assert.equal((await readFixtureOwnedIntent(second, conflictOwner.intent.reference,
+        winningPrincipal)).id, conflictOwner.intent.id);
+      assert.equal(await readFixtureOwnedIntent(second, conflictOwner.intent.reference, losingPrincipal), null);
+      assert.equal(await ownerCount(), countBeforeReads);
+      console.log("PASS fixture ownership reads: same-role isolation, unknown owner, type and safe projection");
+
     }
 
   } finally {

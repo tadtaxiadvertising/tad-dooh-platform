@@ -125,7 +125,8 @@ export class ReconciliationRequestBridge {
         return denied(503);
       const row: unknown = result.rows[0];
       if (!isRecord(row)) return denied(503);
-      if (row.outcome === "CONFIRMED") return { kind: "confirmed", status: 200 };
+      if (row.outcome === "CONFIRMED")
+        return { kind: "confirmed", status: 200 };
       if (row.outcome === "REPLAYED") return { kind: "replayed", status: 200 };
       return denied(503);
     } catch (error) {

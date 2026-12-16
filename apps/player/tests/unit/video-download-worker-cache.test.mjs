@@ -319,3 +319,36 @@ test("concurrent download wake-ups share one actual fetch", async () => {
   await Promise.all([first, ...wakes]);
   assert.equal(downloads, 1);
 });
+
+test("a retired key requested again survives the canceled attempt without an error overwrite", async () => {
+  let finishOld;
+  let entered;
+  const started = new Promise((resolve) => { entered = resolve; });
+  const gate = new Promise((resolve) => { finishOld = resolve; });
+  let downloads = 0;
+  const ctx = makeWorker({ fetchOverride: async () => {
+    if (++downloads === 1) {
+      entered();
+      await gate;
+      throw Error("old request canceled");
+    }
+    return { ok: true, headers: { get: () => null }, blob: async () => new Blob(["new attempt"]) };
+  } });
+  await ctx.send("SYNC_ASSETS", "s1", [asset]);
+  const old = ctx.send("DOWNLOAD_ASSETS", "d1");
+  await started;
+  let next;
+  try {
+    await ctx.send("SYNC_ASSETS", "s2", []);
+    await ctx.send("SYNC_ASSETS", "s3", [asset]);
+    const rows = ctx.databases.get("tad_player_download_queue").stores.get("tasks");
+    assert.equal(rows.get(mediaCacheKey(asset)).status, "pending");
+    next = ctx.send("DOWNLOAD_ASSETS", "d2");
+  } finally { finishOld(); }
+  await Promise.all([old, next]);
+  const rows = ctx.databases.get("tad_player_download_queue").stores.get("tasks");
+  assert.equal(rows.get(mediaCacheKey(asset)).status, "done");
+  assert.equal(downloads, 2);
+  assert.equal(await ctx.databases.get("tad_video_cache").stores.get("videos")
+    .get(mediaCacheKey(asset)).blob.text(), "new attempt");
+});

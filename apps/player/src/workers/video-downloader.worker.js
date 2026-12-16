@@ -158,7 +158,7 @@ async function reconcileTasks(tasks, keys, generation) {
       }
       for (const task of tasks) {
         // A running attempt still owns its task state.
-        if (activeDownload && activeDownload.id === task.id) continue;
+        if (activeDownload && !activeDownload.retired && activeDownload.id === task.id) continue;
         store.put(task);
       }
       applied = true;
@@ -224,6 +224,7 @@ async function handleSyncAssets(message) {
   const generation = ++manifestGeneration;
   desiredKeys = keys;
   if (activeDownload && !keys.has(activeDownload.id)) {
+    activeDownload.retired = true;
     activeDownload.controller.abort();
   }
 
@@ -261,7 +262,8 @@ async function handleSyncAssets(message) {
 async function downloadOne(task, requestId) {
   if (!desiredKeys.has(task.id)) return;
   const controller = new AbortController();
-  activeDownload = { id: task.id, controller: controller };
+  const attempt = { id: task.id, controller: controller, retired: false };
+  activeDownload = attempt;
   const signal = controller.signal;
   const current = function () {
     return !signal.aborted && desiredKeys.has(task.id);
@@ -292,12 +294,14 @@ async function downloadOne(task, requestId) {
     if (committed && current()) await updateTaskStatus(task.id, 'done');
   } catch (_) {
     // A retired task may already be deleted; never recreate it on failure.
-    if (desiredKeys.has(task.id)) await updateTaskStatus(task.id, 'error');
+    if (!attempt.retired && desiredKeys.has(task.id)) {
+      await updateTaskStatus(task.id, 'error');
+    }
     console.warn('[video-downloader-worker] media download/cache failed');
   } finally {
     clearTimeout(timer);
     // Keep exclusivity through actual fetch/body/storage settlement.
-    if (desiredKeys.has(task.id) && signal.aborted) {
+    if (!attempt.retired && desiredKeys.has(task.id) && signal.aborted) {
       await updateTaskStatus(task.id, 'error').catch(function () {});
     }
     activeDownload = null;

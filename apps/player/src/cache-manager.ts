@@ -94,6 +94,22 @@ export class CacheManager {
     throw new Error(`No video source available for ${asset.filename}`);
   }
 
+  retirePendingDownloads(): void {
+    // A cancellation retires queue metadata only; committed media stays local.
+    try {
+      if (typeof window === "undefined") return;
+      const worker = (window as unknown as Record<string, Worker | undefined>)
+        .__tadVideoWorker;
+      worker?.postMessage({
+        type: "SYNC_ASSETS",
+        requestId: `retire-${Date.now()}`,
+        payload: { assets: [] },
+      });
+    } catch {
+      console.warn("[CacheManager] Media worker retirement unavailable.");
+    }
+  }
+
   async cacheVideos(
     assets: MediaAsset[],
   ): Promise<{ cached: number; failed: number }> {

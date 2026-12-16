@@ -97,6 +97,7 @@ export class SyncManager {
 
   destroy(): void {
     this.syncCoordinator.invalidate();
+    this.cacheManager.retirePendingDownloads();
     this.isOnline = false;
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     if (this.syncTimer) clearInterval(this.syncTimer);
@@ -176,6 +177,7 @@ export class SyncManager {
       // file is cached. Preserve the current offline playlist and hash until
       // every replacement file is durably available on the tablet.
       const assets = payload.media_assets || payload.videos || [];
+      if (assets.length === 0) this.cacheManager.retirePendingDownloads();
       if (!(await activateOfflinePlaylist(
         this.cacheManager,
         assets,
@@ -249,6 +251,7 @@ export class SyncManager {
       }
 
       const assets = manifest.playlist || [];
+      if (assets.length === 0) this.cacheManager.retirePendingDownloads();
       if (!(await activateOfflinePlaylist(
         this.cacheManager,
         assets,
@@ -273,6 +276,7 @@ export class SyncManager {
     if (blocked === true) {
       this.lastSyncHash = "";
       this.revokeOfflineLicense();
+      this.cacheManager.retirePendingDownloads();
       this.onKillSwitch(reason);
       return false;
     }
@@ -399,6 +403,7 @@ export class SyncManager {
       attachNetworkListener(window, "offline", () => {
         this.isOnline = false;
         this.syncCoordinator.invalidate();
+        this.cacheManager.retirePendingDownloads();
         this.checkOfflineLicense();
         console.log("[SyncManager] Network offline — entering offline mode");
       }),
@@ -532,6 +537,7 @@ export class SyncManager {
       return;
     }
     this.lastSyncHash = "";
+    this.cacheManager.retirePendingDownloads();
     this.onKillSwitch(
       expiresAt === null ? "OFFLINE_LICENSE_MISSING" : "OFFLINE_LICENSE_EXPIRED",
     );

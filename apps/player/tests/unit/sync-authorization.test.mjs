@@ -20,6 +20,7 @@ function fixture() {
   Object.assign(engine, {
     lastSyncHash: "old",
     revokeOfflineLicense() { calls.push("revoke"); },
+    cacheManager: { retirePendingDownloads() { calls.push("retire"); } },
     onKillSwitch(reason) { blocked = true; calls.push(reason); },
     onSyncAuthorized() {
       calls.push("authorized");
@@ -56,7 +57,7 @@ test("missing or malformed full-sync directive cannot unlock playback", () => {
 test("current denial revokes license and resets the delta hash", () => {
   const { engine, calls } = fixture();
   assert.equal(engine.applySyncAuthorization(new AbortController().signal, true, "fixture"), false);
-  assert.deepEqual(calls, ["revoke", "fixture"]);
+  assert.deepEqual(calls, ["revoke", "retire", "fixture"]);
   assert.equal(engine.lastSyncHash, "");
 });
 

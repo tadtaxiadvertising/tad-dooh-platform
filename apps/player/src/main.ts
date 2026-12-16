@@ -139,6 +139,11 @@ async function initPlayer(): Promise<void> {
       killSwitch.activate(reason);
       kioskBridge.lockKiosk().catch(() => {});
     },
+    onSyncAuthorized: () => {
+      if (!killSwitch.isActive()) return false;
+      killSwitch.deactivate();
+      return true;
+    },
     onCommands: async (
       commands: DeviceCommand[],
     ): Promise<DeviceCommandResult[]> => {

@@ -50,6 +50,7 @@ export class SyncManager {
     signal: AbortSignal,
   ) => Promise<boolean>;
   private onKillSwitch: (reason: string) => void;
+  private onSyncAuthorized: () => boolean;
   private onCommands: (
     commands: DeviceCommand[],
   ) => Promise<DeviceCommandResult[]>;
@@ -64,6 +65,7 @@ export class SyncManager {
         signal: AbortSignal,
       ) => Promise<boolean>;
       onKillSwitch: (reason: string) => void;
+      onSyncAuthorized: () => boolean;
       onCommands: (commands: DeviceCommand[]) => Promise<DeviceCommandResult[]>;
     },
   ) {
@@ -71,6 +73,7 @@ export class SyncManager {
     this.playbackQueue = playbackQueue;
     this.onPlaylistUpdate = callbacks.onPlaylistUpdate;
     this.onKillSwitch = callbacks.onKillSwitch;
+    this.onSyncAuthorized = callbacks.onSyncAuthorized;
     this.onCommands = callbacks.onCommands;
   }
 
@@ -121,13 +124,11 @@ export class SyncManager {
       );
       if (signal.aborted) return;
 
-      // Kill-switch check
-      if (payload.blocked) {
-        const reason = payload.reason || "awaiting_approval";
-        this.revokeOfflineLicense();
-        this.onKillSwitch(reason);
-        return;
-      }
+      if (!this.applySyncAuthorization(
+        signal,
+        payload.blocked,
+        payload.reason || "awaiting_approval",
+      )) return;
 
       // A matching media hash still requires a renewed offline license.
       // Remote commands are also independent of whether creatives changed.
@@ -217,19 +218,19 @@ export class SyncManager {
             : response.status === 403
               ? "DEVICE_DEACTIVATED"
               : "DEVICE_NOT_FOUND_IN_CLUSTER";
-        this.revokeOfflineLicense();
-        this.onKillSwitch(reason);
+        this.applySyncAuthorization(signal, true, reason);
         return;
       }
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       if (!manifest) throw new Error("INVALID_SYNC_MANIFEST");
 
-      // Kill-switch from manifest
-      if (manifest.killSwitch) {
-        this.revokeOfflineLicense();
-        this.onKillSwitch(manifest.killSwitchReason || "SUBSCRIPTION_UNPAID");
-        return;
-      }
+      // The existing normal manifest omits killSwitch. Omission must never
+      // lift a persisted block; only an explicit false may do that.
+      if (manifest.killSwitch !== undefined && !this.applySyncAuthorization(
+        signal,
+        manifest.killSwitch,
+        manifest.killSwitchReason || "SUBSCRIPTION_UNPAID",
+      )) return;
 
       // The server issues a fresh license even when the media ETag matches.
       // Persist that license before skipping the expensive media update.
@@ -257,6 +258,26 @@ export class SyncManager {
       if (!signal.aborted)
         console.error("[SyncManager] Manifest sync failed:", err);
     }
+  }
+
+  private applySyncAuthorization(
+    signal: AbortSignal,
+    blocked: unknown,
+    reason: string,
+  ): boolean {
+    if (signal.aborted) return false;
+    if (blocked === true) {
+      this.lastSyncHash = "";
+      this.revokeOfflineLicense();
+      this.onKillSwitch(reason);
+      return false;
+    }
+    // Missing or malformed full-sync directives cannot grant authorization.
+    if (blocked !== false) return false;
+    // After a persisted block is lifted, require a fresh playlist rather
+    // than retaining the hash of a previously interrupted playback.
+    if (this.onSyncAuthorized()) this.lastSyncHash = "";
+    return true;
   }
 
   private async postDeviceSync(signal: AbortSignal): Promise<DeviceSyncPayload> {

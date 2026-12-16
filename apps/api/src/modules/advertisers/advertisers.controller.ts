@@ -3,6 +3,7 @@ import {
   Get,
   Post,
   Put,
+  Patch,
   Delete,
   Param,
   Body,
@@ -193,6 +194,17 @@ export class AdvertisersController {
   @Roles(UserRole.ADMIN, UserRole.ADVERTISER)
   @UseGuards(TenantGuard)
   async update(
+    @Param("id") id: string,
+    @Body() body: Parameters<AdvertisersService["update"]>[1],
+  ) {
+    return this.advertisersService.update(id, body);
+  }
+
+  // Keep the existing PUT contract and support deployed PATCH clients.
+  @Patch(":id")
+  @Roles(UserRole.ADMIN, UserRole.ADVERTISER)
+  @UseGuards(TenantGuard)
+  async patch(
     @Param("id") id: string,
     @Body() body: Parameters<AdvertisersService["update"]>[1],
   ) {

@@ -38,3 +38,21 @@ A private bucket with denied overwrites and short-lived access remains the
 proposed baseline. Do not depend on Storage versioning preview features for
 immutability. No bucket, signed URL, RLS policy, credential, runtime endpoint
 or production migration is introduced by this candidate.
+
+## Candidate evidence binding
+
+The isolated binding utility uses a proposed payment-receipts namespace and
+opaque server-generated receipts/<UUIDv4> keys. A review must match the exact
+intent ID, evidence ID, canonical submittedAt version, object identity, byte
+size and SHA-256 digest from trusted server records. A replacement must use a
+new object key and new evidence version; never refresh the reviewed binding
+silently. A matching binding does not itself prove that the bytes still exist
+or establish ownership.
+
+The future adapter must enforce create-only writes (including collision
+rejection), prohibit mutation/deletion by untrusted callers, scope reads to
+the verified actor, and independently measure bytes. The database must
+atomically compare the reviewed binding and financial state before accepting
+a decision. Retain original binding/audit history. UUID generation alone
+does not enforce immutability, and the proposed namespace is not provisioned
+or approved for production. No runtime call sites or storage changes here.

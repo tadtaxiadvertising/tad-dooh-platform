@@ -66,3 +66,45 @@ Required for the future assignment implementation (not implemented here):
 
 No runtime authorization, migration, data, or release manifest change is
 authorized by this acceptance contract.
+
+## Payer evidence boundary — design for review
+
+Payment confirmation and ownership verification are independent decisions.
+PaymentEvidence records a receipt submission, PaymentVerification records a
+financial decision, and HumanReviewTask records review workflow. A submitter,
+reviewer, referral beneficiary, contact field or confirmed payment is not a
+verified payer identity. PaymentEvidence may be replaced while pending;
+submittedAt identifies the reviewed row version, not immutable bytes.
+Caller-supplied fileHash and metadata are not verified evidence.
+
+Before introducing a production assignment writer, require a durable
+ownership attestation with the following logical fields (not an approved
+physical schema):
+
+- Exact payment intent and verified entity (role plus authoritative entity ID).
+- Trusted evidence source, stable source record/version and verification
+  outcome, with provenance sufficient for a reviewer to reproduce the decision.
+- Authenticated operator and verification time; independent review for
+  ambiguous, disputed or exceptional matches. The operator must not infer
+  ownership from a referral, receipt uploader or client assertions.
+- Where a receipt is part of the evidence, bind its server-verified private
+  object identity and digest to the reviewed version; a receipt digest alone
+  still does not establish the payer. See payment-receipt-storage-integrity.md.
+- Immutable assignment audit linked to the accepted attestation. Store only
+  necessary evidence references, not raw credentials or unrestricted receipt
+  URLs. Corrections/disputes require a separately reviewed process; no silent
+  owner replacement.
+
+A missing, untrusted, stale, conflicting or ambiguous attestation must deny
+assignment. In a future transaction, verify that the attestation remains
+valid for the exact intent and entity, serialize competing assignments and
+persist the accepted evidence reference with the ownership decision. Replays
+must not replace the original audit. The existing EXPAND registry has no
+durable attestation reference and cannot satisfy this contract by itself.
+Review a separate additive schema design only after recovery gates; do not
+edit the immutable migration or activate the Prisma model prematurely.
+
+The isolated fixture exercises the negative boundary: even a confirmed
+payment with commission attribution, a matching referrer and spoofed
+ownership metadata cannot grant access to an unbound payment. This is not a
+test of a real evidence source or a production assignment service.

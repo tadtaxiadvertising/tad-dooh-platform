@@ -882,6 +882,45 @@ async function verify() {
       assert.equal(await ownerCount(), countBeforeReads);
       console.log("PASS fixture ownership reads: same-role isolation, unknown owner, type and safe projection");
 
+      // Payment review, referral credit and caller-controlled metadata do not
+      // establish the independent identity binding required for ownership.
+      {
+        const baselineOwners = await ownerCount();
+        await verifyPayment(rollbackPayment, "PAYMENT_CONFIRMED");
+        await verifyCommission(rollbackLead, 1);
+        for (const principal of [candidateAdvertiser, candidateAdvertiserB, candidateA]) {
+          assert.equal(await readFixtureOwnedIntent(second,
+            rollbackPayment.intent.reference, principal), null);
+        }
+
+        await first.paymentIntent.update({
+          where: { id: unboundPayment.intent.id },
+          data: { metadata: {
+            ownerId: candidateA.id,
+            ownerRole: candidateA.role,
+            verified: true,
+            customerInfo: { phone: "8095550101" },
+          } },
+        });
+        const linkedLead = await first.lead.findUniqueOrThrow({
+          where: { id: unboundPayment.intent.leadId },
+        });
+        assert.equal(linkedLead.referrerId, candidateA.id);
+        assert.equal(await readFixtureOwnedIntent(second,
+          unboundPayment.intent.reference, candidateA), null);
+
+        await service.reviewEvidence(decision(unboundPayment,
+          "PAYMENT_CONFIRMED", "fixture-reviewer"));
+        await verifyPayment(unboundPayment, "PAYMENT_CONFIRMED");
+        for (const principal of [candidateA, candidateB, candidateAdvertiser]) {
+          assert.equal(await readFixtureOwnedIntent(second,
+            unboundPayment.intent.reference, principal), null);
+        }
+        assert.equal(await ownerCount(), baselineOwners);
+        console.log("PASS fixture payment confirmation and metadata do not establish ownership");
+      }
+
+
     }
 
   } finally {

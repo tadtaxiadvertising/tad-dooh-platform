@@ -704,6 +704,103 @@ async function verify() {
     await verifyPayment(rollbackPayment, "PAYMENT_CONFIRMED");
     console.log("PASS additive ownership registry: one explicit owner, foreign keys, actor and RLS");
 
+    {
+      // Experimental assignment contract, fixture-only. A trusted operator and
+      // reviewed payer evidence are assumed here; this is NOT an authorization
+      // service. The registry does not yet store a durable evidence reference.
+      // All writers in a future implementation must use the same lock protocol.
+      async function assignFixtureOwner(client, intentId, owner, actor) {
+        assert.ok(typeof actor === "string" && actor.trim(), "missing actor");
+        assert.ok(["DRIVER", "ADVERTISER"].includes(owner.role), "unknown owner role");
+        return client.$transaction(async tx => {
+          const [intent] = await tx.$queryRaw`
+            SELECT type FROM payment_intents WHERE id = ${intentId} FOR UPDATE
+          `;
+          if (!intent) throw new Error("OWNER_INTENT_MISSING");
+          const expected = owner.role === "DRIVER"
+            ? "DRIVER_SUBSCRIPTION" : "ADVERTISER_CAMPAIGN";
+          if (intent.type !== expected) throw new Error("OWNER_TYPE_MISMATCH");
+
+          const driverId = owner.role === "DRIVER" ? owner.id : null;
+          const advertiserId = owner.role === "ADVERTISER" ? owner.id : null;
+          const [existing] = await tx.$queryRaw`
+            SELECT driver_id, advertiser_id, assigned_by, assigned_at
+            FROM payment_intent_owners WHERE payment_intent_id = ${intentId}
+          `;
+          if (existing) {
+            if (existing.driver_id !== driverId || existing.advertiser_id !== advertiserId) {
+              throw new Error("OWNER_CONFLICT");
+            }
+            return { replay: true, ...existing };
+          }
+          // FK constraints verify existence; the intent lock serializes writers.
+          const [created] = await tx.$queryRaw`
+            INSERT INTO payment_intent_owners
+              (payment_intent_id, driver_id, advertiser_id, assigned_by)
+            VALUES (${intentId}, ${driverId}, ${advertiserId}::uuid, ${actor})
+            RETURNING driver_id, advertiser_id, assigned_by, assigned_at
+          `;
+          return { replay: false, ...created };
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+      }
+
+      const secondDriver = await first.driver.create({ data: {
+        fullName: "Synthetic Second Owner", phone: "8095550199",
+      } });
+      const candidateA = { role: "DRIVER", id: driver.id };
+      const candidateB = { role: "DRIVER", id: secondDriver.id };
+      const candidateAdvertiser = { role: "ADVERTISER", id: advertiser.id };
+      const sameOwner = await payment(await lead("DRIVER"), "DRIVER_SUBSCRIPTION");
+      const conflictOwner = await payment(await lead("DRIVER"), "DRIVER_SUBSCRIPTION");
+      const beforeAssignment = await ownerCount();
+
+      await assert.rejects(assignFixtureOwner(first, sameOwner.intent.id,
+        candidateAdvertiser, "fixture-actor-a"), /OWNER_TYPE_MISMATCH/);
+      await assert.rejects(assignFixtureOwner(first, advertiserPayment.intent.id,
+        candidateA, "fixture-actor-a"), /OWNER_TYPE_MISMATCH/);
+      await assert.rejects(assignFixtureOwner(first, randomUUID(),
+        candidateA, "fixture-actor-a"), /OWNER_INTENT_MISSING/);
+      await assert.rejects(assignFixtureOwner(first, sameOwner.intent.id,
+        { role: "DRIVER", id: randomUUID() }, "fixture-actor-a"), pgError("23503"));
+      assert.equal(await ownerCount(), beforeAssignment);
+
+      const assignments = await Promise.all([
+        assignFixtureOwner(first, sameOwner.intent.id, candidateA, "fixture-actor-a"),
+        assignFixtureOwner(second, sameOwner.intent.id, candidateA, "fixture-actor-b"),
+      ]);
+      const original = assignments.find(row => !row.replay);
+      const replay = assignments.find(row => row.replay);
+      assert.ok(original && replay);
+      assert.equal(original.assigned_by, replay.assigned_by);
+      assert.equal(original.assigned_at.getTime(), replay.assigned_at.getTime());
+      assert.equal(original.driver_id, candidateA.id);
+      assert.equal(await ownerCount(), beforeAssignment + 1);
+
+      const races = await Promise.allSettled([
+        assignFixtureOwner(first, conflictOwner.intent.id, candidateA, "fixture-actor-a"),
+        assignFixtureOwner(second, conflictOwner.intent.id, candidateB, "fixture-actor-b"),
+      ]);
+      const winners = races.filter(row => row.status === "fulfilled");
+      const losers = races.filter(row => row.status === "rejected");
+      assert.equal(winners.length, 1);
+      assert.equal(losers.length, 1);
+      assert.match(losers[0].reason.message, /OWNER_CONFLICT/);
+      const assignmentWinner = winners[0].value;
+      assert.equal(assignmentWinner.replay, false);
+      const [persisted] = await second.$queryRaw`
+        SELECT driver_id, assigned_by, assigned_at
+        FROM payment_intent_owners WHERE payment_intent_id = ${conflictOwner.intent.id}
+      `;
+      assert.equal(persisted.driver_id, assignmentWinner.driver_id);
+      assert.equal(persisted.assigned_by, assignmentWinner.assigned_by);
+      assert.equal(persisted.assigned_at.getTime(), assignmentWinner.assigned_at.getTime());
+      assert.equal(await ownerCount(), beforeAssignment + 2);
+      assert.equal((await first.paymentIntent.findUniqueOrThrow({
+        where: { id: sameOwner.intent.id },
+      })).status, "UNDER_REVIEW");
+      console.log("PASS fixture ownership assignment: type checks, replay and conflicting concurrent owners");
+    }
+
   } finally {
     stage("cleanup-disconnect-start");
     const disconnected = await Promise.allSettled(clients.map(client => client.$disconnect()));

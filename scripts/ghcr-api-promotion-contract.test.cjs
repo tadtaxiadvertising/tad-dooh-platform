@@ -115,6 +115,23 @@ test("publication requires executed and successful exact-SHA CI, not a green-loo
   assert.match(workflow, /!step\.started_at/);
 });
 
+test("promotion requires finance reconciliation and offline alert containment gates", () => {
+  const start = workflow.indexOf("const requiredWorkflows =");
+  const end = workflow.indexOf("// Refuse a different workflow", start);
+  assert.ok(start >= 0 && end > start);
+  const manifest = new Function(
+    workflow.slice(start, end) + "; return requiredWorkflows;",
+  )();
+  const ci = fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8");
+  for (const name of [
+    "Subscription billing identity candidate PostgreSQL contract",
+    "Alert SMTP containment and monitor continuity (offline fixtures)",
+  ]) {
+    assert.ok(manifest["CI Quality Gates"]["Tests"].includes(name));
+    assert.ok(ci.includes("- name: " + name));
+  }
+});
+
 test("image publishing uses registry-only token, never app secret or build argument", () => {
   assert.match(workflow, /packages: write/);
   assert.match(workflow, /persist-credentials: false/);

@@ -69,6 +69,8 @@ jobs:
                   'Advertiser registration PostgreSQL isolation contract',
                   'Advertiser onboarding Prisma integration',
                   'Payment evidence PostgreSQL concurrency and rollback',
+                  'Subscription billing identity candidate PostgreSQL contract',
+                  'Alert SMTP containment and monitor continuity (offline fixtures)',
                   'Driver offline queue retry safety (Node 22)',
                   'Run safe cross-portal integration contracts',
                 ],

@@ -230,7 +230,7 @@ describe("Receipt create-only storage contract (local fixture)", () => {
       expect(committed.size).toBe(0);
     });
 
-    it("recovers a verified orphan after persistence fails without rewriting", async () => {
+    it("recovers a verified orphan without rewriting", async () => {
       await create("fixture-actor-a", binding, original);
       const failed = persist(binding, "BEFORE_COMMIT");
       await expect(failed).rejects.toThrow("fixture-persistence-failure");
@@ -242,7 +242,7 @@ describe("Receipt create-only storage contract (local fixture)", () => {
       expect(committed.size).toBe(1);
     });
 
-    it("recognizes a committed binding when the commit response is lost", async () => {
+    it("recognizes a commit with a lost response", async () => {
       await create("fixture-actor-a", binding, original);
       const failed = persist(binding, "AFTER_COMMIT");
       await expect(failed).rejects.toThrow("fixture-lost-commit-response");
@@ -273,7 +273,7 @@ describe("Receipt create-only storage contract (local fixture)", () => {
       expect(writes).toBe(1);
     });
 
-    it("denies conflicting reservations before reading or rebinding", async () => {
+    it("denies conflicting reservations before access", async () => {
       await create("fixture-actor-a", binding, original);
       await persist(binding, "NONE");
       const conflicting = {
@@ -281,7 +281,9 @@ describe("Receipt create-only storage contract (local fixture)", () => {
         object: createReceiptObjectIdentity(),
       };
       const outcome = reconcile("fixture-actor-a", conflicting);
-      await expect(outcome).rejects.toThrow("RECEIPT_EVIDENCE_BINDING_CONFLICT");
+      await expect(outcome).rejects.toThrow(
+        "RECEIPT_EVIDENCE_BINDING_CONFLICT",
+      );
       expect(reads).toBe(0);
       expect(committed.get(binding.evidenceId)).toEqual(binding);
     });

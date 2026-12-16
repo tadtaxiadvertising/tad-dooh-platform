@@ -18,6 +18,7 @@ import { attachDeferredSubscription } from "./deferred-subscription";
 import { isWakeUpForDevice } from "./wake-up-targeting";
 import { prepareOfflinePlaylist } from "./offline-playlist-ready";
 import { SyncCoordinator } from "./sync-coordinator";
+import { withSyncDeadline } from "./sync-deadline";
 
 // ─── Browser Battery API (W3C) ───
 // The W3C Battery Status API is not part of the installed lib.dom.d.ts.
@@ -113,7 +114,9 @@ export class SyncManager {
     if (signal.aborted || !this.isOnline || !this.deviceId) return;
 
     try {
-      const payload: DeviceSyncPayload = await this.postDeviceSync(signal);
+      const payload = await withSyncDeadline(signal, (requestSignal) =>
+        this.postDeviceSync(requestSignal),
+      );
       if (signal.aborted) return;
 
       // Kill-switch check
@@ -140,7 +143,9 @@ export class SyncManager {
           for (const outcome of outcomes) {
             if (signal.aborted) return;
             if (outcome.success && delivered.has(outcome.id)) {
-              await this.acknowledgeCommand(outcome.id, signal);
+              await withSyncDeadline(signal, (requestSignal) =>
+                this.acknowledgeCommand(outcome.id, requestSignal),
+              );
             }
           }
         } catch {
@@ -191,10 +196,19 @@ export class SyncManager {
     if (signal.aborted || !this.isOnline || !this.deviceId) return;
 
     try {
-      const response = await fetch(`${env.API_URL}/sync/${this.deviceId}`, {
-        cache: "no-store",
+      const { response, manifest } = await withSyncDeadline(
         signal,
-      });
+        async (requestSignal) => {
+          const response = await fetch(`${env.API_URL}/sync/${this.deviceId}`, {
+            cache: "no-store",
+            signal: requestSignal,
+          });
+          const manifest: SyncManifest | null = response.ok
+            ? await response.json()
+            : null;
+          return { response, manifest };
+        },
+      );
       if (signal.aborted) return;
       if ([402, 403, 404].includes(response.status)) {
         const reason =
@@ -208,9 +222,7 @@ export class SyncManager {
         return;
       }
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-
-      const manifest: SyncManifest = await response.json();
-      if (signal.aborted) return;
+      if (!manifest) throw new Error("INVALID_SYNC_MANIFEST");
 
       // Kill-switch from manifest
       if (manifest.killSwitch) {

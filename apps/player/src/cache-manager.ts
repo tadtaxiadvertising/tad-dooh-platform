@@ -4,6 +4,7 @@
 
 import type { MediaAsset, CachedVideo } from "./types";
 import env from "./config";
+import { commitCacheEntry } from "./cache-transaction";
 
 const DB_NAME = "tad_video_cache";
 const DB_VERSION = 1;
@@ -196,20 +197,14 @@ export class CacheManager {
 
   private async saveToIndexedDB(asset: MediaAsset, blob: Blob): Promise<void> {
     const db = await this.dbReady;
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, "readwrite");
-      const store = tx.objectStore(STORE_NAME);
-      const entry: CachedVideo = {
-        url: asset.url,
-        blob,
-        checksum: asset.checksum || asset.hashMd5 || "no-checksum",
-        cachedAt: Date.now(),
-        size: blob.size,
-      };
-      const req = store.put(entry);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
-    });
+    const entry: CachedVideo = {
+      url: asset.url,
+      blob,
+      checksum: asset.checksum || asset.hashMd5 || "no-checksum",
+      cachedAt: Date.now(),
+      size: blob.size,
+    };
+    await commitCacheEntry(db, STORE_NAME, entry);
   }
 
   private async evict(url: string): Promise<void> {

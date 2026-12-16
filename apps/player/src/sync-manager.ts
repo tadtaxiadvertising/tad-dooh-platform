@@ -17,6 +17,7 @@ import { attachNetworkListener } from "./network-listeners";
 import { attachDeferredSubscription } from "./deferred-subscription";
 import { isWakeUpForDevice } from "./wake-up-targeting";
 import { prepareOfflinePlaylist } from "./offline-playlist-ready";
+import { SyncCoordinator } from "./sync-coordinator";
 
 // ─── Browser Battery API (W3C) ───
 // The W3C Battery Status API is not part of the installed lib.dom.d.ts.
@@ -29,6 +30,7 @@ interface NavigatorWithBattery extends Navigator {
 export class SyncManager {
   private deviceId: string = "";
   private lastSyncHash: string = "";
+  private readonly syncCoordinator = new SyncCoordinator();
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private syncTimer: ReturnType<typeof setInterval> | null = null;
   private wakeUpDebounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -84,6 +86,8 @@ export class SyncManager {
   }
 
   destroy(): void {
+    this.syncCoordinator.invalidate();
+    this.isOnline = false;
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     if (this.syncTimer) clearInterval(this.syncTimer);
     if (this.wakeUpDebounceTimer) clearTimeout(this.wakeUpDebounceTimer);
@@ -100,9 +104,17 @@ export class SyncManager {
 
   async executeFullSync(): Promise<void> {
     if (!this.isOnline || !this.deviceId) return;
+    return this.syncCoordinator.enqueue("full", (signal) =>
+      this.runFullSync(signal),
+    );
+  }
+
+  private async runFullSync(signal: AbortSignal): Promise<void> {
+    if (signal.aborted || !this.isOnline || !this.deviceId) return;
 
     try {
-      const payload: DeviceSyncPayload = await this.postDeviceSync();
+      const payload: DeviceSyncPayload = await this.postDeviceSync(signal);
+      if (signal.aborted) return;
 
       // Kill-switch check
       if (payload.blocked) {
@@ -123,10 +135,12 @@ export class SyncManager {
         // result before ACK, and never ACK failures or unknown outcomes.
         try {
           const outcomes = await this.onCommands(payload.commands);
+          if (signal.aborted) return;
           const delivered = new Set(payload.commands.map((cmd) => cmd.id));
           for (const outcome of outcomes) {
+            if (signal.aborted) return;
             if (outcome.success && delivered.has(outcome.id)) {
-              await this.acknowledgeCommand(outcome.id);
+              await this.acknowledgeCommand(outcome.id, signal);
             }
           }
         } catch {
@@ -138,6 +152,8 @@ export class SyncManager {
         }
       }
 
+      if (signal.aborted) return;
+
       // Delta check — no update needed
       if (!payload.update) {
         console.log("[SyncManager] Delta sync matches. No update needed.");
@@ -148,28 +164,38 @@ export class SyncManager {
       // file is cached. Preserve the current offline playlist and hash until
       // every replacement file is durably available on the tablet.
       const assets = payload.media_assets || payload.videos || [];
-      if (!(await prepareOfflinePlaylist(this.cacheManager, assets))) {
+      if (!(await prepareOfflinePlaylist(this.cacheManager, assets, signal))) {
         console.warn(
           "[SyncManager] New playlist not fully cached; keeping current offline playlist.",
         );
         return;
       }
 
+      if (signal.aborted) return;
       this.lastSyncHash = payload.sync_hash;
 
       this.onPlaylistUpdate(assets, []);
     } catch (err) {
-      console.error("[SyncManager] Full sync failed:", err);
+      if (!signal.aborted) console.error("[SyncManager] Full sync failed:", err);
     }
   }
 
   async executeManifestSync(): Promise<void> {
     if (!this.isOnline || !this.deviceId) return;
+    return this.syncCoordinator.enqueue("manifest", (signal) =>
+      this.runManifestSync(signal),
+    );
+  }
+
+  private async runManifestSync(signal: AbortSignal): Promise<void> {
+    if (signal.aborted || !this.isOnline || !this.deviceId) return;
 
     try {
       const response = await fetch(`${env.API_URL}/sync/${this.deviceId}`, {
         cache: "no-store",
+        signal,
       });
+      if (signal.aborted) return;
       if ([402, 403, 404].includes(response.status)) {
         const reason =
           response.status === 402
@@ -184,6 +210,7 @@ export class SyncManager {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
       const manifest: SyncManifest = await response.json();
+      if (signal.aborted) return;
 
       // Kill-switch from manifest
       if (manifest.killSwitch) {
@@ -205,25 +232,28 @@ export class SyncManager {
       }
 
       const assets = manifest.playlist || [];
-      if (!(await prepareOfflinePlaylist(this.cacheManager, assets))) {
+      if (!(await prepareOfflinePlaylist(this.cacheManager, assets, signal))) {
         console.warn(
           "[SyncManager] Manifest videos not fully cached; keeping current offline playlist.",
         );
         return;
       }
 
+      if (signal.aborted) return;
       this.lastSyncHash = manifest.etag;
 
       this.onPlaylistUpdate(assets, manifest.schedules || []);
     } catch (err) {
-      console.error("[SyncManager] Manifest sync failed:", err);
+      if (!signal.aborted)
+        console.error("[SyncManager] Manifest sync failed:", err);
     }
   }
 
-  private async postDeviceSync(): Promise<DeviceSyncPayload> {
+  private async postDeviceSync(signal: AbortSignal): Promise<DeviceSyncPayload> {
     const response = await fetch(`${env.API_URL}/device/sync`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal,
       body: JSON.stringify({
         deviceId: this.deviceId,
         lastHash: this.lastSyncHash,
@@ -286,7 +316,10 @@ export class SyncManager {
     }
   }
 
-  private async acknowledgeCommand(commandId: string): Promise<void> {
+  private async acknowledgeCommand(
+    commandId: string,
+    signal: AbortSignal,
+  ): Promise<void> {
     try {
       // Do not treat an unverified HTTP response (including 401/403) as ACK.
       // Device credentials must be provisioned via the secure pairing flow
@@ -296,6 +329,7 @@ export class SyncManager {
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal,
           body: JSON.stringify({ success: true }),
         },
       );

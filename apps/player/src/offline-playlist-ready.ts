@@ -14,16 +14,19 @@ export async function prepareOfflinePlaylist(
     "cacheVideos" | "hasMissingAssets" | "evictStaleAssets"
   >,
   assets: MediaAsset[],
+  signal?: AbortSignal,
 ): Promise<boolean> {
+  if (signal?.aborted) return false;
   if (assets.length === 0) return true;
 
   const result = await cache.cacheVideos(assets);
-  if (result.failed > 0) return false;
+  if (signal?.aborted || result.failed > 0) return false;
 
   // Verify the durable local cache, not the asynchronous worker queue.
   if (await cache.hasMissingAssets(assets)) return false;
+  if (signal?.aborted) return false;
 
   // Only a fully staged playlist can replace the offline fallback.
   await cache.evictStaleAssets(assets);
-  return true;
+  return !signal?.aborted;
 }

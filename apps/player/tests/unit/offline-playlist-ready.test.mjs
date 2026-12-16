@@ -82,3 +82,35 @@ test("a later cache-ready retry can promote the manifest without changing its as
   assert.equal(await prepareOfflinePlaylist(cache, assets), true);
   assert.equal(evictions, 1);
 });
+
+test("an invalidated session cannot start cache preparation", async () => {
+  const { cache, calls } = fakeCache();
+  const controller = new AbortController();
+  controller.abort();
+  assert.equal(await prepareOfflinePlaylist(cache, assets, controller.signal), false);
+  assert.deepEqual(calls, []);
+});
+
+test("invalidation during verification prevents stale eviction", async () => {
+  const controller = new AbortController();
+  const { cache, calls } = fakeCache();
+  cache.hasMissingAssets = async () => {
+    calls.push("verify");
+    controller.abort();
+    return false;
+  };
+  assert.equal(await prepareOfflinePlaylist(cache, assets, controller.signal), false);
+  assert.deepEqual(calls, ["schedule", "verify"]);
+});
+
+test("invalidation during eviction never reports a ready playlist", async () => {
+  const controller = new AbortController();
+  const { cache, calls } = fakeCache();
+  cache.evictStaleAssets = async () => {
+    calls.push("evict");
+    controller.abort();
+    return 1;
+  };
+  assert.equal(await prepareOfflinePlaylist(cache, assets, controller.signal), false);
+  assert.deepEqual(calls, ["schedule", "verify", "evict"]);
+});

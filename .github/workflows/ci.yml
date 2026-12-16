@@ -166,6 +166,10 @@ jobs:
           set -euo pipefail
           node apps/api/scripts/billing-identity-expand.cjs --isolated-docker
 
+      - name: API image verifier real Docker metadata (hosted fixture)
+        timeout-minutes: 2
+        run: node scripts/check-api-image-provenance-docker-fixture.cjs --hosted-ci-fixture
+
       - name: Alert SMTP containment and monitor continuity (offline fixtures)
         timeout-minutes: 2
         run: |

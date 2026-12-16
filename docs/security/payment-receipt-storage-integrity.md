@@ -79,3 +79,33 @@ provider instance with actual actor credentials, deny cross-account reads,
 overwrites and deletes, enforce non-reusable keys, reconcile unknown write
 outcomes, and validate authorized access to the current or explicitly
 permitted historical evidence. Keep the existing release hold intact.
+
+## Unknown upload and persistence outcomes
+
+A future upload workflow needs a durable, server-created reservation before
+the object write, scoped to the authorized actor, intent, evidence version,
+non-reusable key and logical idempotency key. The reservation is not itself
+proof of completed bytes. Expected digest and size must be independently
+established by the server, not accepted as trusted from request metadata.
+
+For recovery, reauthorize and resolve the same reservation. Inspect the
+exact committed binding and verify stored bytes; never use a reference alone.
+A missing object without a committed binding is only a missing observation,
+not permission to retry while another upload may be in flight. A complete
+verified object without a committed binding is eligible for reconciliation,
+not automatic payment confirmation. A matching committed binding can replay.
+Partial bytes, a conflicting binding, missing committed bytes or uncertain
+provider errors require containment and reconciliation; never overwrite,
+silently replace, or automatically delete the object.
+
+The local fixture tests these observations sequentially with real temporary
+files and an in-memory simulated commitment record, including failures
+before and after that record is stored. This is not durable persistence,
+distributed atomicity or a provider-specific recovery implementation.
+A future writer must serialize competing finalizers with a database
+compare-and-set, retain a stable reservation across retries, distinguish
+authoritative not-found from transient errors, and verify the parent payment
+state and exact evidence version. Object I/O stays outside the financial
+transaction. Retention and cleanup of orphaned or partial objects require a
+separately reviewed policy and reconciliation with all live references.
+No runtime, migration, storage provisioning or release hold changes here.

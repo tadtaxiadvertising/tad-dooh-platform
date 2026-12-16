@@ -6,6 +6,7 @@ import type { MediaAsset, CachedVideo } from "./types";
 import env from "./config";
 import { commitCacheEntry } from "./cache-transaction";
 import { MediaSourceRegistry } from "./media-source-registry";
+import { legacyMediaCacheKey, mediaCacheKey, mediaChecksum } from "./media-cache-key";
 
 const DB_NAME = "tad_video_cache";
 const DB_VERSION = 1;
@@ -43,14 +44,15 @@ export class CacheManager {
 
   private async getVideoBlob(asset: MediaAsset): Promise<Blob> {
     // 1. Check IndexedDB
-    const cached = await this.getFromIndexedDB(asset.url);
-    if (this.matchesCachedAsset(cached, asset)) return cached.blob;
+    const cached = await this.findCachedAsset(asset);
+    if (cached) return cached.blob;
 
     // An unversioned Cache API response cannot prove that its bytes belong
     // to the requested checksum. Do not re-label old bytes as a new version.
-    // Keep the previous IndexedDB row until a replacement write commits.
-    const expected = asset.checksum || asset.hashMd5;
-    if (!expected || expected === "no-checksum") {
+    // Keep earlier versions in independent rows until a confirmed handoff.
+    const unversioned = mediaChecksum(asset) === "no-checksum" &&
+      legacyMediaCacheKey(asset) !== null;
+    if (unversioned) {
       try {
         const cache = await caches.open("tad-player-videos");
         const response = await cache.match(asset.url);
@@ -74,7 +76,7 @@ export class CacheManager {
       if (blob.size > 0 && blob.size <= env.MAX_VIDEO_SIZE_BYTES) {
         await this.saveToIndexedDB(asset, blob);
         // Retain the legacy secondary fallback only for unversioned media.
-        if (!expected || expected === "no-checksum") {
+        if (unversioned) {
           try {
             const cache = await caches.open("tad-player-videos");
             await cache.put(asset.url, new Response(blob));
@@ -109,7 +111,8 @@ export class CacheManager {
             id: asset.id,
             url: asset.url,
             filename: asset.filename,
-            checksum: asset.checksum || asset.hashMd5 || null,
+            checksum: mediaChecksum(asset),
+            version: asset.version,
             duration: asset.duration,
             campaignId: asset.campaignId,
           })),
@@ -123,8 +126,8 @@ export class CacheManager {
 
     for (const asset of assets) {
       try {
-        const existing = await this.getFromIndexedDB(asset.url);
-        if (this.matchesCachedAsset(existing, asset)) {
+        const existing = await this.findCachedAsset(asset);
+        if (existing) {
           cached++;
           continue;
         }
@@ -142,23 +145,31 @@ export class CacheManager {
     cached: CachedVideo | null,
     asset: MediaAsset,
   ): cached is CachedVideo {
-    const expected = asset.checksum || asset.hashMd5;
+    const expected = mediaChecksum(asset);
     return Boolean(
       cached && cached.blob && cached.blob.size > 0 &&
       cached.blob.size <= env.MAX_VIDEO_SIZE_BYTES &&
-      (!expected || cached.checksum === expected),
+      (cached.checksum === expected ||
+        (expected === "no-checksum" && cached.checksum === "manual-upload")),
     );
   }
 
+  private async findCachedAsset(asset: MediaAsset): Promise<CachedVideo | null> {
+    const current = await this.getFromIndexedDB(mediaCacheKey(asset));
+    if (this.matchesCachedAsset(current, asset)) return current;
+    const legacyKey = legacyMediaCacheKey(asset);
+    if (legacyKey === null) return null;
+    const legacy = await this.getFromIndexedDB(legacyKey);
+    return this.matchesCachedAsset(legacy, asset) ? legacy : null;
+  }
+
   async hasAssetAvailable(asset: MediaAsset): Promise<boolean> {
-    const cached = await this.getFromIndexedDB(asset.url);
-    return this.matchesCachedAsset(cached, asset);
+    return (await this.findCachedAsset(asset)) !== null;
   }
 
   async hasMissingAssets(assets: MediaAsset[]): Promise<boolean> {
     for (const asset of assets) {
-      const cached = await this.getFromIndexedDB(asset.url);
-      if (!this.matchesCachedAsset(cached, asset)) {
+      if (!(await this.findCachedAsset(asset))) {
         return true;
       }
     }
@@ -179,7 +190,8 @@ export class CacheManager {
       req.onerror = () => reject(req.error ?? new Error("CACHE_KEYS_FAILED"));
     });
 
-    const currentUrls = new Set(currentAssets.map((a) => a.url));
+    // Retain legacy rows for current URLs to permit a compatible rollback.
+    const currentUrls = new Set(currentAssets.flatMap((asset) => [asset.url, mediaCacheKey(asset)]));
     let evicted = 0;
 
     for (const key of allKeys) {
@@ -205,9 +217,9 @@ export class CacheManager {
   private async saveToIndexedDB(asset: MediaAsset, blob: Blob): Promise<void> {
     const db = await this.dbReady;
     const entry: CachedVideo = {
-      url: asset.url,
+      url: mediaCacheKey(asset),
       blob,
-      checksum: asset.checksum || asset.hashMd5 || "no-checksum",
+      checksum: mediaChecksum(asset),
       cachedAt: Date.now(),
       size: blob.size,
     };

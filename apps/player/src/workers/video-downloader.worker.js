@@ -2,6 +2,8 @@
 // Offloads video asset downloads off the main UI thread.
 // Vite copies this to dist/ as a raw module worker (tsc is bypassed for .js).
 
+import { legacyMediaCacheKey, mediaCacheKey, mediaChecksum } from '../media-cache-key.ts';
+
 const DB_NAME = 'tad_player_download_queue';
 const DB_VERSION = 1;
 const STORE = 'tasks';
@@ -18,6 +20,7 @@ const MAX_VIDEO_SIZE_BYTES = 57_671_680;
 let database = null;
 /** @type {IDBDatabase | null} */
 let videoCacheDatabase = null;
+const inFlight = new Set();
 
 /** The player only considers a video offline-ready after this commit. */
 function openVideoCacheDatabase() {
@@ -46,9 +49,9 @@ async function storeVideoBlob(task, blob) {
     tx.onabort = function () { reject(tx.error || new Error('VIDEO_CACHE_WRITE_ABORTED')); };
     tx.onerror = function () { reject(tx.error || new Error('VIDEO_CACHE_WRITE_FAILED')); };
     tx.objectStore(VIDEO_CACHE_STORE).put({
-      url: task.url,
+      url: mediaCacheKey(task),
       blob: blob,
-      checksum: task.checksum || 'no-checksum',
+      checksum: mediaChecksum(task),
       cachedAt: Date.now(),
       size: blob.size,
     });
@@ -58,16 +61,24 @@ async function storeVideoBlob(task, blob) {
 /** Existing 'done' task rows from older worker builds may lack a video blob. */
 async function hasStoredVideo(asset) {
   const db = await openVideoCacheDatabase();
-  return new Promise(function (resolve, reject) {
-    const tx = db.transaction(VIDEO_CACHE_STORE, 'readonly');
-    const req = tx.objectStore(VIDEO_CACHE_STORE).get(asset.url);
-    req.onsuccess = function () {
-      const value = req.result;
-      resolve(Boolean(value && value.blob && value.blob.size > 0 &&
-        (!asset.checksum || value.checksum === asset.checksum)));
-    };
-    req.onerror = function () { reject(req.error); };
-  });
+  const matches = function (value) {
+    const expected = mediaChecksum(asset);
+    return Boolean(value && value.blob && value.blob.size > 0 &&
+      value.blob.size <= MAX_VIDEO_SIZE_BYTES &&
+      (value.checksum === expected ||
+        (expected === 'no-checksum' && value.checksum === 'manual-upload')));
+  };
+  function read(key) {
+    return new Promise(function (resolve, reject) {
+      const tx = db.transaction(VIDEO_CACHE_STORE, 'readonly');
+      const req = tx.objectStore(VIDEO_CACHE_STORE).get(key);
+      req.onsuccess = function () { resolve(req.result); };
+      req.onerror = function () { reject(req.error); };
+    });
+  }
+  if (matches(await read(mediaCacheKey(asset)))) return true;
+  const legacyKey = legacyMediaCacheKey(asset);
+  return legacyKey !== null && matches(await read(legacyKey));
 }
 
 
@@ -197,7 +208,7 @@ async function handleSyncAssets(message) {
   try {
     const existingTasks = await allTasks();
     existingTasks.forEach(function (task) {
-      existingMap.set(task.url, task);
+      existingMap.set(task.id, task);
     });
   } catch (_) {
     // fresh DB — no existing tasks
@@ -206,35 +217,38 @@ async function handleSyncAssets(message) {
   let enqueued = 0;
   let skipped = 0;
   const tasks = [];
+  const seen = new Set();
 
   for (let i = 0; i < selectedAssets.length; i++) {
     const asset = selectedAssets[i];
-    const existingTask = existingMap.get(asset.url);
+    const key = mediaCacheKey(asset);
+    if (seen.has(key)) { skipped++; continue; }
+    seen.add(key);
+    const existingTask = existingMap.get(key);
 
-    // Old workers marked tasks 'done' without storing the video; do not
-    // trust that status unless the blob is actually cached and current.
-    if (existingTask && existingTask.status === 'done' &&
-      existingTask.checksum === (asset.checksum || null) &&
-      await hasStoredVideo(asset).catch(function () { return false; })) {
+    // A download already in progress owns this revision's task.
+    if (existingTask && inFlight.has(key)) {
       skipped++;
       tasks.push(existingTask);
       continue;
     }
-    // Re-queue stale downloading/error tasks after worker restart or retry.
+    const ready = await hasStoredVideo(asset).catch(function () { return false; });
 
     const task = {
-      id: asset.url,
+      id: key,
       deviceId: payload.deviceId || '',
       url: asset.url,
       filename: asset.filename,
-      checksum: asset.checksum || null,
-      status: 'pending',
+      checksum: mediaChecksum(asset),
+      version: asset.version,
+      status: ready ? 'done' : 'pending',
       createdAt: Date.now(),
     };
 
     await putTask(task);
     tasks.push(task);
-    enqueued++;
+    if (ready) skipped++;
+    else enqueued++;
   }
 
   postMessage({
@@ -269,14 +283,18 @@ async function handleDownloadAssets(message) {
 
   try {
     const pending = (await allTasks()).filter(function (task) {
-      return task.status === 'pending';
+      // Legacy URL-only tasks are not authoritative for a revision.
+      return task.status === 'pending' && task.id === mediaCacheKey(task);
     });
 
     for (let i = 0; i < pending.length; i++) {
       const task = pending[i];
-      await updateTaskStatus(task.id, 'downloading');
+      if (inFlight.has(task.id)) continue;
+      inFlight.add(task.id);
+      try {
+        await updateTaskStatus(task.id, 'downloading');
 
-      postMessage({
+        postMessage({
         type: 'PROGRESS',
         requestId: message.requestId,
         taskId: task.id,
@@ -284,7 +302,6 @@ async function handleDownloadAssets(message) {
         status: 'downloading',
       });
 
-      try {
         const response = await fetch(task.url, { cache: 'no-store' });
 
         if (!response.ok) {
@@ -322,10 +339,14 @@ async function handleDownloadAssets(message) {
         // URLs may contain signed media query tokens: never print errors
         // or full URL in device logs.
         console.warn('[video-downloader-worker] media download/cache failed');
+      } finally {
+        inFlight.delete(task.id);
       }
     }
 
-    const tasks = await allTasks();
+    const tasks = (await allTasks()).filter(function (task) {
+      return task.id === mediaCacheKey(task);
+    });
 
     postMessage({
       type: 'DOWNLOAD_STATUS',
@@ -354,7 +375,9 @@ async function handleDownloadAssets(message) {
  */
 async function handleGetStatus(message) {
   try {
-    const tasks = await allTasks();
+    const tasks = (await allTasks()).filter(function (task) {
+      return task.id === mediaCacheKey(task);
+    });
 
     postMessage({
       type: 'DOWNLOAD_STATUS',

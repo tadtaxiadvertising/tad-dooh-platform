@@ -8,7 +8,7 @@
     "build": "tsc && vite build",
     "test:pop": "node --experimental-strip-types --test tests/unit/playback-event-type.test.mjs",
     "test:pop-storage": "node --experimental-strip-types --test tests/unit/playback-queue-storage.test.mjs",
-    "test:offline-cache": "node --experimental-strip-types --test tests/unit/offline-playlist-ready.test.mjs tests/unit/video-download-worker-cache.test.mjs tests/unit/sync-coordinator.test.mjs tests/unit/sync-deadline.test.mjs tests/unit/cache-transaction.test.mjs tests/unit/playlist-handoff.test.mjs tests/unit/sync-authorization.test.mjs tests/unit/offline-license.test.mjs tests/unit/media-source-registry.test.mjs tests/unit/cache-version-boundary.test.mjs",
+    "test:offline-cache": "node --experimental-strip-types --test tests/unit/offline-playlist-ready.test.mjs tests/unit/video-download-worker-cache.test.mjs tests/unit/sync-coordinator.test.mjs tests/unit/sync-deadline.test.mjs tests/unit/cache-transaction.test.mjs tests/unit/playlist-handoff.test.mjs tests/unit/sync-authorization.test.mjs tests/unit/offline-license.test.mjs tests/unit/media-source-registry.test.mjs tests/unit/cache-version-boundary.test.mjs tests/unit/media-cache-key.test.mjs",
     "preview": "vite preview",
     "lint": "eslint src/"
   },

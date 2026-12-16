@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
+import { legacyMediaCacheKey, mediaCacheKey, mediaChecksum } from "../../src/media-cache-key.ts";
 
 const source = readFileSync(new URL("../../src/cache-manager.ts", import.meta.url), "utf8");
 const worker = readFileSync(new URL("../../src/workers/video-downloader.worker.js", import.meta.url), "utf8");
@@ -15,15 +16,16 @@ const fresh = new Blob(["fresh"]);
 function fixture({ cached = { checksum: "v1", blob: old }, fail = false, download = fresh, writeFail = false } = {}) {
   const calls = [];
   const Engine = new Function("caches", "env", "fetch", "Response", "console",
+    "legacyMediaCacheKey", "mediaCacheKey", "mediaChecksum",
     stripTypeScriptTypes("class Engine {\n" + methods + "}\nreturn Engine;"))(
     { async open() { calls.push("secondary"); return { async match() { return new Response(old); }, async put() { calls.push("secondary-write"); } }; } },
     { MAX_VIDEO_SIZE_BYTES: 57_671_680 },
     async (url, options) => { calls.push(options.cache); if (fail) throw Error("offline"); return new Response(download); },
-    Response, { error() {} },
+    Response, { error() {} }, legacyMediaCacheKey, mediaCacheKey, mediaChecksum,
   );
   const engine = new Engine();
   Object.assign(engine, {
-    async getFromIndexedDB() { return cached; },
+    async findCachedAsset(a) { return engine.matchesCachedAsset(cached, a) ? cached : null; },
     async evict() { calls.push("delete"); },
     async saveToIndexedDB(_asset, blob) { calls.push("write-" + await blob.text()); if (writeFail) throw Error("quota"); },
   });

@@ -166,6 +166,16 @@ jobs:
           set -euo pipefail
           node apps/api/scripts/billing-identity-expand.cjs --isolated-docker
 
+      - name: Alert SMTP containment and monitor continuity (offline fixtures)
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          bash -n alert-email.sh
+          bash -n alert-monitor.sh
+          bash -n scripts/alert-monitor-test.sh
+          python3 -B scripts/alert-email-test.py -v
+          bash scripts/alert-monitor-test.sh
+
       - name: Fast verification runner regressions (offline fixtures)
         run: python3 -B -m unittest discover -s scripts -p test_run_fast_gates.py -v
 

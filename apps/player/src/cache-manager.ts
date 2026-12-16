@@ -163,21 +163,26 @@ export class CacheManager {
     return false;
   }
 
-  async evictStaleAssets(currentAssets: MediaAsset[]): Promise<number> {
+  async evictStaleAssets(
+    currentAssets: MediaAsset[],
+    signal?: AbortSignal,
+  ): Promise<number> {
     const db = await this.dbReady;
+    if (signal?.aborted) return 0;
     const tx = db.transaction(STORE_NAME, "readonly");
     const store = tx.objectStore(STORE_NAME);
-    const allKeys = await new Promise<string[]>((resolve) => {
+    const allKeys = await new Promise<string[]>((resolve, reject) => {
       const req = store.getAllKeys();
       req.onsuccess = () => resolve(req.result as string[]);
+      req.onerror = () => reject(req.error ?? new Error("CACHE_KEYS_FAILED"));
     });
 
     const currentUrls = new Set(currentAssets.map((a) => a.url));
     let evicted = 0;
 
     for (const key of allKeys) {
-      if (!currentUrls.has(key as string)) {
-        await this.evict(key as string);
+      if (signal?.aborted) break;
+      if (!currentUrls.has(key) && (await this.evict(key, signal))) {
         evicted++;
       }
     }
@@ -207,23 +212,24 @@ export class CacheManager {
     await commitCacheEntry(db, STORE_NAME, entry);
   }
 
-  private async evict(url: string): Promise<void> {
+  private async evict(url: string, signal?: AbortSignal): Promise<boolean> {
     const db = await this.dbReady;
-
-    // Fix #6: Liberar el objeto URL del blob antes de borrar el registro.
-    // Sin esto, el blob permanece en RAM hasta que se descargue el documento.
+    if (signal?.aborted) return false;
     const activeUrl = this.activeObjectUrls.get(url);
-    if (activeUrl) {
+
+    // Retain exclusive sync ownership until the deletion transaction settles.
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error ?? new Error("CACHE_DELETE_ABORTED"));
+      tx.objectStore(STORE_NAME).delete(url);
+    });
+
+    // A concurrent source acquisition may have installed a different URL.
+    if (activeUrl && this.activeObjectUrls.get(url) === activeUrl) {
       URL.revokeObjectURL(activeUrl);
       this.activeObjectUrls.delete(url);
     }
-
-    return new Promise((resolve) => {
-      const tx = db.transaction(STORE_NAME, "readwrite");
-      const store = tx.objectStore(STORE_NAME);
-      const req = store.delete(url);
-      req.onsuccess = () => resolve();
-      req.onerror = () => resolve(); // Non-critical
-    });
+    return true;
   }
 }

@@ -16,7 +16,7 @@ import env from "./config";
 import { attachNetworkListener } from "./network-listeners";
 import { attachDeferredSubscription } from "./deferred-subscription";
 import { isWakeUpForDevice } from "./wake-up-targeting";
-import { prepareOfflinePlaylist } from "./offline-playlist-ready";
+import { activateOfflinePlaylist } from "./offline-playlist-ready";
 import { SyncCoordinator } from "./sync-coordinator";
 import { withSyncDeadline } from "./sync-deadline";
 
@@ -47,7 +47,8 @@ export class SyncManager {
   private onPlaylistUpdate: (
     assets: MediaAsset[],
     schedules: CampaignSchedule[],
-  ) => void;
+    signal: AbortSignal,
+  ) => Promise<boolean>;
   private onKillSwitch: (reason: string) => void;
   private onCommands: (
     commands: DeviceCommand[],
@@ -60,7 +61,8 @@ export class SyncManager {
       onPlaylistUpdate: (
         assets: MediaAsset[],
         schedules: CampaignSchedule[],
-      ) => void;
+        signal: AbortSignal,
+      ) => Promise<boolean>;
       onKillSwitch: (reason: string) => void;
       onCommands: (commands: DeviceCommand[]) => Promise<DeviceCommandResult[]>;
     },
@@ -169,17 +171,15 @@ export class SyncManager {
       // file is cached. Preserve the current offline playlist and hash until
       // every replacement file is durably available on the tablet.
       const assets = payload.media_assets || payload.videos || [];
-      if (!(await prepareOfflinePlaylist(this.cacheManager, assets, signal))) {
-        console.warn(
-          "[SyncManager] New playlist not fully cached; keeping current offline playlist.",
-        );
-        return;
+      if (!(await activateOfflinePlaylist(
+        this.cacheManager,
+        assets,
+        signal,
+        () => this.onPlaylistUpdate(assets, [], signal),
+        () => { this.lastSyncHash = payload.sync_hash; },
+      ))) {
+        console.warn("[SyncManager] Offline playlist handoff not confirmed.");
       }
-
-      if (signal.aborted) return;
-      this.lastSyncHash = payload.sync_hash;
-
-      this.onPlaylistUpdate(assets, []);
     } catch (err) {
       if (!signal.aborted) console.error("[SyncManager] Full sync failed:", err);
     }
@@ -244,17 +244,15 @@ export class SyncManager {
       }
 
       const assets = manifest.playlist || [];
-      if (!(await prepareOfflinePlaylist(this.cacheManager, assets, signal))) {
-        console.warn(
-          "[SyncManager] Manifest videos not fully cached; keeping current offline playlist.",
-        );
-        return;
+      if (!(await activateOfflinePlaylist(
+        this.cacheManager,
+        assets,
+        signal,
+        () => this.onPlaylistUpdate(assets, manifest.schedules || [], signal),
+        () => { this.lastSyncHash = manifest.etag; },
+      ))) {
+        console.warn("[SyncManager] Offline manifest handoff not confirmed.");
       }
-
-      if (signal.aborted) return;
-      this.lastSyncHash = manifest.etag;
-
-      this.onPlaylistUpdate(assets, manifest.schedules || []);
     } catch (err) {
       if (!signal.aborted)
         console.error("[SyncManager] Manifest sync failed:", err);

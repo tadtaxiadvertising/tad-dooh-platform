@@ -124,11 +124,15 @@ async function initPlayer(): Promise<void> {
   playlistEngine.init(deviceId);
 
   const syncManager = new SyncManager(cacheManager, playbackQueue, {
-    onPlaylistUpdate: (assets: MediaAsset[], schedules: CampaignSchedule[]) => {
+    onPlaylistUpdate: (
+      assets: MediaAsset[],
+      schedules: CampaignSchedule[],
+      signal: AbortSignal,
+    ) => {
       console.log(
         `[TAD Player] Playlist updated: ${assets.length} assets, ${schedules.length} schedules`,
       );
-      playlistEngine.setPlaylist(assets, schedules);
+      return playlistEngine.setPlaylist(assets, schedules, signal);
     },
     onKillSwitch: (reason: string) => {
       console.warn(`[TAD Player] Kill-switch activated: ${reason}`);

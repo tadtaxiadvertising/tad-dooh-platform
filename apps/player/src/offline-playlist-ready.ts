@@ -11,7 +11,7 @@ import type { MediaAsset } from "./types";
 export async function prepareOfflinePlaylist(
   cache: Pick<
     CacheManager,
-    "cacheVideos" | "hasMissingAssets" | "evictStaleAssets"
+    "cacheVideos" | "hasMissingAssets"
   >,
   assets: MediaAsset[],
   signal?: AbortSignal,
@@ -24,9 +24,25 @@ export async function prepareOfflinePlaylist(
 
   // Verify the durable local cache, not the asynchronous worker queue.
   if (await cache.hasMissingAssets(assets)) return false;
-  if (signal?.aborted) return false;
-
-  // Only a fully staged playlist can replace the offline fallback.
-  await cache.evictStaleAssets(assets);
   return !signal?.aborted;
+}
+
+/** Preserve the previous files until the current session confirms playback. */
+export async function activateOfflinePlaylist(
+  cache: Pick<CacheManager, "cacheVideos" | "hasMissingAssets" | "evictStaleAssets">,
+  assets: MediaAsset[],
+  signal: AbortSignal,
+  publish: () => Promise<boolean>,
+  confirm: () => void,
+): Promise<boolean> {
+  if (!(await prepareOfflinePlaylist(cache, assets, signal))) return false;
+  if (signal.aborted || !(await publish()) || signal.aborted) return false;
+
+  // Record the accepted hash before non-authoritative cache housekeeping.
+  confirm();
+  // Empty manifests clear playback, not the retained offline media.
+  if (assets.length > 0 && !signal.aborted) {
+    await cache.evictStaleAssets(assets, signal);
+  }
+  return !signal.aborted;
 }

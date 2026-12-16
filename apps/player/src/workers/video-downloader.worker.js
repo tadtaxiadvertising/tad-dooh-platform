@@ -285,7 +285,7 @@ async function handleDownloadAssets(message) {
       });
 
       try {
-        const response = await fetch(task.url);
+        const response = await fetch(task.url, { cache: 'no-store' });
 
         if (!response.ok) {
           throw new Error('HTTP ' + response.status);

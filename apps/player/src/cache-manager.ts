@@ -44,51 +44,48 @@ export class CacheManager {
   private async getVideoBlob(asset: MediaAsset): Promise<Blob> {
     // 1. Check IndexedDB
     const cached = await this.getFromIndexedDB(asset.url);
-    if (cached) {
-      if (asset.checksum && cached.checksum !== asset.checksum) {
-        // Integrity mismatch — evict stale entry
-        await this.evict(asset.url);
-      } else {
-        return cached.blob;
-      }
-    }
+    if (this.matchesCachedAsset(cached, asset)) return cached.blob;
 
-    // 2. Check Cache API (browser cache)
-    try {
-      const cache = await caches.open("tad-player-videos");
-      const response = await cache.match(asset.url);
-      if (response) {
-        const blob = await response.blob();
-        if (blob.size <= env.MAX_VIDEO_SIZE_BYTES) {
-          await this.saveToIndexedDB(asset, blob);
-          return blob;
+    // An unversioned Cache API response cannot prove that its bytes belong
+    // to the requested checksum. Do not re-label old bytes as a new version.
+    // Keep the previous IndexedDB row until a replacement write commits.
+    const expected = asset.checksum || asset.hashMd5;
+    if (!expected || expected === "no-checksum") {
+      try {
+        const cache = await caches.open("tad-player-videos");
+        const response = await cache.match(asset.url);
+        if (response) {
+          const blob = await response.blob();
+          if (blob.size > 0 && blob.size <= env.MAX_VIDEO_SIZE_BYTES) {
+            await this.saveToIndexedDB(asset, blob);
+            return blob;
+          }
         }
+      } catch {
+        // Cache API unavailable — proceed to network.
       }
-    } catch {
-      // Cache API unavailable — proceed to network
     }
 
     // 3. Network fetch (online-only path)
     try {
-      const response = await fetch(asset.url);
+      const response = await fetch(asset.url, { cache: "no-store" });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const blob = await response.blob();
-      if (blob.size <= env.MAX_VIDEO_SIZE_BYTES) {
+      if (blob.size > 0 && blob.size <= env.MAX_VIDEO_SIZE_BYTES) {
         await this.saveToIndexedDB(asset, blob);
-        // Also store in Cache API for dual-layer resilience
-        try {
-          const cache = await caches.open("tad-player-videos");
-          await cache.put(asset.url, new Response(blob));
-        } catch {
-          /* non-critical */
+        // Retain the legacy secondary fallback only for unversioned media.
+        if (!expected || expected === "no-checksum") {
+          try {
+            const cache = await caches.open("tad-player-videos");
+            await cache.put(asset.url, new Response(blob));
+          } catch {
+            /* non-critical */
+          }
         }
         return blob;
       }
     } catch (err) {
-      console.error(
-        `[CacheManager] Network fetch failed for ${asset.filename}:`,
-        err,
-      );
+      console.error("[CacheManager] Media fetch or cache write failed.");
       throw err;
     }
 
@@ -112,7 +109,7 @@ export class CacheManager {
             id: asset.id,
             url: asset.url,
             filename: asset.filename,
-            checksum: asset.checksum ?? null,
+            checksum: asset.checksum || asset.hashMd5 || null,
             duration: asset.duration,
             campaignId: asset.campaignId,
           })),
@@ -127,7 +124,7 @@ export class CacheManager {
     for (const asset of assets) {
       try {
         const existing = await this.getFromIndexedDB(asset.url);
-        if (existing && existing.checksum === asset.checksum) {
+        if (this.matchesCachedAsset(existing, asset)) {
           cached++;
           continue;
         }
@@ -141,17 +138,27 @@ export class CacheManager {
     return { cached, failed };
   }
 
+  private matchesCachedAsset(
+    cached: CachedVideo | null,
+    asset: MediaAsset,
+  ): cached is CachedVideo {
+    const expected = asset.checksum || asset.hashMd5;
+    return Boolean(
+      cached && cached.blob && cached.blob.size > 0 &&
+      cached.blob.size <= env.MAX_VIDEO_SIZE_BYTES &&
+      (!expected || cached.checksum === expected),
+    );
+  }
+
   async hasAssetAvailable(asset: MediaAsset): Promise<boolean> {
     const cached = await this.getFromIndexedDB(asset.url);
-    if (!cached) return false;
-    if (asset.checksum && cached.checksum !== asset.checksum) return false;
-    return true;
+    return this.matchesCachedAsset(cached, asset);
   }
 
   async hasMissingAssets(assets: MediaAsset[]): Promise<boolean> {
     for (const asset of assets) {
       const cached = await this.getFromIndexedDB(asset.url);
-      if (!cached || (asset.checksum && cached.checksum !== asset.checksum)) {
+      if (!this.matchesCachedAsset(cached, asset)) {
         return true;
       }
     }

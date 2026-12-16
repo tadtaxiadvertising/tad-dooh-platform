@@ -75,3 +75,13 @@ node --test scripts/ghcr-api-promotion-contract.test.cjs scripts/ci-docker-matri
 ```
 
 The security contract is also included in the existing `CI Quality Gates` Node test step. This branch contains no migration, payment mutation, secret values, forced deployment or registration of a new production runtime.
+
+## Local running-image identity check (2026-12-15)
+
+After an independently approved publication and cutover, the authorized VPS operator can run the local read-only check with the actual container name, reviewed full commit SHA and approved registry digest:
+
+```bash
+node scripts/check-api-image-provenance.cjs CONTAINER_NAME FULL_COMMIT_SHA sha256:REVIEWED_DIGEST
+```
+
+The command uses only the local Docker Unix socket and selected metadata: container image ID, configured immutable reference, running state, image RepoDigests, source/revision labels and image user. It does not pull images, read environment variables, execute inside a container, change configuration or deploy. It reports a fixed result category only. A pass corroborates local identity, not signed provenance, credential rotation, runtime user overrides, readiness or migration recovery. Missing or platform-specific digest metadata fails closed; do not substitute mutable tags. Run only with authorized Docker access. Review registry attestations independently and maintain #244/#890/#922 and #217/#627 holds until their own evidence is approved.

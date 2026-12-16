@@ -33,3 +33,36 @@ Production deployment is an operator-controlled recovery action, not authorized 
 The required Prisma Validation job pins the runtime schema to the exact Git blob reviewed in recovery #641. Any byte change (including additions to existing models) fails CI before Prisma validation and generation. This is deliberately conservative during recovery: even a formatting-only schema change requires review. To advance the pin, first obtain current backup/restore and verified target compatibility through the separate recovery review, then update the pin explicitly in the reviewed schema activation PR. Never change the pin merely to make CI green. This is a repository control for accidental drift, not proof of live schema parity, a signature, or a replacement for branch protection. EasyPanel auto-build settings remain operator-controlled; the runtime parity guard and production migration/release holds stay intact.
 
 The API Dockerfile runs the same pin check before installing dependencies, including when an external orchestrator builds directly from Git without executing CI. This covers the repository's standard Dockerfile, not already-built images, alternative Dockerfiles or an intentionally changed pin. Deployment source, immutable image identity, credential separation and readiness remain operator responsibilities. The guard has no production credentials or network calls.
+
+## Assignment and activation acceptance contract
+
+The existing migration is immutable. The current runtime and all seven
+PaymentIntentController routes remain ADMIN-only until the ownership
+activation review. The route-level containment regression deliberately fails
+when an endpoint is added or its required roles change; update it only as part
+of a reviewed authorization change.
+
+Required for the future assignment implementation (not implemented here):
+
+1. Resolve the operator from a verified session; resolve the payer from an
+   authoritative account and independently reviewed evidence. Client metadata,
+   lead category, referral identity and payment reference are not ownership.
+2. In a transaction, validate the existing intent, recognized payment type,
+   matching owner type and actual entity. Require a durable evidence reference
+   and actor audit. An existing identical assignment may replay; a conflicting
+   owner must fail without replacing the original. The existing FK/XOR
+   constraints alone do not enforce payment-type consistency.
+3. Leave unknown historical intents unbound. Do not infer or backfill from
+   contact data. Review counts, ambiguous cases and financial reconciliation
+   before permitting any migration or assignment in production.
+4. Before scoped reads or evidence submission, test missing owner, mismatched
+   type, missing identity, same-role accounts A/B, revoked accounts, spoofed
+   metadata, concurrent conflicting assignment and retry behavior. Creation
+   remains administrative until pricing and lead ownership are authoritative.
+5. Obtain target-bound backup/restore evidence, verify physical FK types and
+   privileges, rehearse the migration on an isolated restored database, and
+   approve the schema pin change separately. Keep #217/#627 release hold
+   BLOCKED until reviewed evidence satisfies the existing release gate.
+
+No runtime authorization, migration, data, or release manifest change is
+authorized by this acceptance contract.

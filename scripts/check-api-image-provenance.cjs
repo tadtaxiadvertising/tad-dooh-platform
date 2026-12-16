@@ -10,7 +10,7 @@ const digestPattern = /^sha256:[0-9a-f]{64}$/;
 const shaPattern = /^[0-9a-f]{40}$/;
 const containerPattern = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
 const containerFormat = '{{json .Image}}\n{{json .Config.Image}}\n{{json .State.Running}}\n{{json .Id}}\n{{json .State.StartedAt}}\n{{json .Config.User}}';
-const imageFormat = '{{json .Id}}\n{{json .RepoDigests}}\n{{json (index .Config.Labels "org.opencontainers.image.source")}}\n{{json (index .Config.Labels "org.opencontainers.image.revision")}}\n{{json .Config.User}}';
+const imageFormat = '{{json .Id}}\n{{json .RepoDigests}}\n{{if .Config.Labels}}{{json (index .Config.Labels "org.opencontainers.image.source")}}{{else}}null{{end}}\n{{if .Config.Labels}}{{json (index .Config.Labels "org.opencontainers.image.revision")}}{{else}}null{{end}}\n{{json .Config.User}}';
 
 function docker(args) {
   return execFileSync("docker", ["--host", "unix:///var/run/docker.sock", ...args], {

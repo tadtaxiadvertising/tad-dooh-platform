@@ -76,12 +76,15 @@ describe("Receipt evidence binding (isolated)", () => {
     "2026-12-16T08:00:00.001-04:00",
     "2026-02-30T12:00:00.001Z",
     "invalid",
-  ])("rejects noncanonical or invalid evidence versions (%s)", (submittedAt) => {
-    const candidate = { ...reviewed, submittedAt };
-    expect(() =>
-      assertReceiptEvidenceBindingMatches(candidate, candidate),
-    ).toThrow("RECEIPT_INVALID_EVIDENCE_VERSION");
-  });
+  ])(
+    "rejects noncanonical or invalid evidence versions (%s)",
+    (submittedAt) => {
+      const candidate = { ...reviewed, submittedAt };
+      expect(() =>
+        assertReceiptEvidenceBindingMatches(candidate, candidate),
+      ).toThrow("RECEIPT_INVALID_EVIDENCE_VERSION");
+    },
+  );
 
   it.each([{ paymentIntentId: "" }, { evidenceId: " " }])(
     "rejects missing evidence identity (%p)",

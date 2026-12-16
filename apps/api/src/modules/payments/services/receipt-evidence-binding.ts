@@ -6,7 +6,8 @@ import {
 
 // Proposed namespace only. This module does not provision storage.
 const RECEIPT_BUCKET = "payment-receipts";
-const RECEIPT_KEY = /^receipts\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const RECEIPT_KEY =
+  /^receipts\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 export interface ReceiptObjectIdentity {
   readonly bucket: string;

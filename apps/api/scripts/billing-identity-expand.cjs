@@ -1370,11 +1370,35 @@ async function verify() {
     assert.equal(await sqlAs(checker, approveGrant(poolGrantRequest)), "APPROVED");
     assert.equal(await scopeAuditCount(), "17");
 
+    // Preserve the replay-only baseline, then create one new synthetic
+    // invoice and verified attempt through the existing fixture contracts.
+    assert.equal(await sql("SELECT count(*) FROM public.invoices"), backendCount);
+    assert.equal((await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString(), backendPeriod);
+    const bridgeConfirmationInvoice = id(68);
+    const bridgeConfirmationToken = id(85);
+    const bridgeConfirmationEvidence = "fixture-bridge-confirmation-68";
+    assert.deepEqual(await invoke(first, 68, new Date(backendPeriod)), {
+      invoiceId: bridgeConfirmationInvoice, replayed: false,
+    });
+    assert.equal(await sql(claim(bridgeConfirmationInvoice, bridgeConfirmationToken, t0)), "t");
+    assert.equal(await sql(startSend(bridgeConfirmationInvoice, bridgeConfirmationToken, t1)), "t");
+    assert.equal(await sql(recover(bridgeConfirmationInvoice, t5)), "t");
+    await sqlAs(ingest, registerEvidence(bridgeConfirmationInvoice, 1,
+      bridgeConfirmationToken, bridgeConfirmationEvidence));
+    const bridgeConfirmationCount = await sql("SELECT count(*) FROM public.invoices");
+    assert.equal(Number(bridgeConfirmationCount), Number(backendCount) + 1);
+    const bridgeConfirmationPeriod = (await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString();
+    const bridgeInvoiceSnapshot = await first.invoice.findUniqueOrThrow({ where: { id: bridgeConfirmationInvoice } });
+    assert.equal(bridgeInvoiceSnapshot.totalAmount, 10620);
+    const bridgeDeliveryTerms = await terms(bridgeConfirmationInvoice);
+    assert.equal(await state(bridgeConfirmationInvoice), "UNCERTAIN:1");
+    assert.equal(await auditCount(bridgeConfirmationInvoice), "0");
+
     // Explicit generated socket/database/user, never a production DSN.
-    // One physical connection proves reuse without SET ROLE or session GUCs.
+    // One pinned connection proves reuse; a second is used only for the race.
     const restrictedPool = new Pool({
       host: socket, port: 5432, database: db, user: backend,
-      password: "", ssl: false, max: 1,
+      password: "", ssl: false, max: 2,
       connectionTimeoutMillis: 5000, statement_timeout: 5000,
       application_name: "tad_727_bridge_fixture",
     });
@@ -1463,12 +1487,90 @@ async function verify() {
         { kind: "denied", status: 403 });
       currentRole = "ADMIN";
       assert.equal(databaseCalls, beforeDenials);
+      // First confirmation must be atomic, not just an authorized replay.
+      const firstConfirmationBody = { ...bridgeBody, evidenceRef: bridgeConfirmationEvidence };
+      const authBeforeConfirmation = authCalls;
+      const dbBeforeConfirmation = databaseCalls;
+      assert.deepEqual(await bridge.reconcile(requestB, bridgeConfirmationInvoice,
+        firstConfirmationBody), unavailableDecision);
+      assert.deepEqual(await bridge.reconcile(requestA, bridgeConfirmationInvoice,
+        { ...firstConfirmationBody, evidenceRef: "fixture-missing" }), { kind: "denied", status: 409 });
+      assert.equal(await state(bridgeConfirmationInvoice), "UNCERTAIN:1");
+      assert.equal(await auditCount(bridgeConfirmationInvoice), "0");
+
+      // The existing SQL inserts the audit BEFORE updating delivery status.
+      // Force that update to fail and verify that neither write commits.
+      await sql("ALTER TABLE public.billing_delivery_fixture ADD CONSTRAINT synthetic_bridge_confirmation_failure " +
+        "CHECK (invoice_id <> '" + bridgeConfirmationInvoice + "'::uuid OR status <> 'SENT')");
+      try {
+        assert.deepEqual(await bridge.reconcile(requestA, bridgeConfirmationInvoice,
+          firstConfirmationBody), { kind: "denied", status: 503 });
+        assert.equal(await state(bridgeConfirmationInvoice), "UNCERTAIN:1");
+        assert.equal(await auditCount(bridgeConfirmationInvoice), "0");
+      } finally {
+        await sql("ALTER TABLE public.billing_delivery_fixture DROP CONSTRAINT synthetic_bridge_confirmation_failure");
+      }
+
+      // Two physical sessions and one observed lock barrier, not a sleep.
+      const contenderClient = await restrictedPool.connect();
+      let confirmationWaiters = [];
+      try {
+        const contenderWho = await contenderClient.query("SELECT current_user, session_user, pg_backend_pid() AS pid");
+        assert.equal(contenderWho.rows[0].current_user, backend);
+        assert.equal(contenderWho.rows[0].session_user, backend);
+        const contenderPid = contenderWho.rows[0].pid;
+        assert.notEqual(contenderPid, poolPid);
+        const contenderBridge = new ReconciliationRequestBridge(identityAdapter, {
+          query: async (statement, parameters) => {
+            assert.equal(statement, RECONCILE_FIXTURE_SQL);
+            databaseCalls++;
+            return contenderClient.query(statement, parameters);
+          },
+        });
+        await first.$transaction(async tx => {
+          // Trusted fixture-only transaction holds the delivery row until
+          // both real bridge requests have reached the PostgreSQL lock.
+          await tx.$queryRaw`SELECT invoice_id FROM public.billing_delivery_fixture WHERE invoice_id = ${bridgeConfirmationInvoice}::uuid FOR UPDATE`;
+          confirmationWaiters = [
+            settled(bridge.reconcile(requestA, bridgeConfirmationInvoice, firstConfirmationBody)),
+            settled(contenderBridge.reconcile(requestA, bridgeConfirmationInvoice, firstConfirmationBody)),
+          ];
+          await waitUntil("SELECT count(*)=2 FROM pg_stat_activity WHERE pid IN (" +
+            poolPid + "," + contenderPid + ") AND cardinality(pg_blocking_pids(pid)) > 0",
+          "Both bridge confirmations did not contend on the held delivery row");
+        }, { timeout: 10000 });
+        const confirmationResults = await Promise.all(confirmationWaiters);
+        assert.deepEqual(confirmationResults.map(result => result.ok && result.value.kind).sort(),
+          ["confirmed", "replayed"]);
+        for (const result of confirmationResults) {
+          assert.ok(result.ok);
+          assert.equal(result.value.status, 200);
+        }
+      } finally {
+        await Promise.all(confirmationWaiters);
+        contenderClient.release(true);
+      }
+      assert.equal(await state(bridgeConfirmationInvoice), "SENT:1");
+      assert.equal(await auditCount(bridgeConfirmationInvoice), "1");
+      assert.equal(await sql("SELECT attempt_count || ':' || operator_id || ':' || evidence_ref " +
+        "FROM public.billing_reconciliation_fixture WHERE invoice_id='" + bridgeConfirmationInvoice + "'"),
+      "1:" + operator + ":" + bridgeConfirmationEvidence);
+      const confirmedAudit = await sql("SELECT confirmed_at::text FROM public.billing_reconciliation_fixture WHERE invoice_id='" + bridgeConfirmationInvoice + "'");
+      assert.ok(confirmedAudit);
+      assert.deepEqual(await bridge.reconcile(requestA, bridgeConfirmationInvoice,
+        firstConfirmationBody), replayDecision);
+      assert.equal(await sql("SELECT confirmed_at::text FROM public.billing_reconciliation_fixture WHERE invoice_id='" + bridgeConfirmationInvoice + "'"), confirmedAudit);
+      assert.equal(authCalls - authBeforeConfirmation, 6);
+      assert.equal(databaseCalls - dbBeforeConfirmation, 6);
+
       // Simulate an Auth service that still returns ADMIN for an old JWT:
       // the authoritative source session is removed before the real SQL call.
       await sql("DELETE FROM " + authAuthorityTable + " WHERE session_id='" + poolSession + "'");
       assert.deepEqual(await bridge.reconcile(requestA, backendInvoice, bridgeBody), unavailableDecision);
-      assert.equal(authCalls, 9);
-      assert.equal(databaseCalls, 7);
+      assert.deepEqual(await bridge.reconcile(requestA, bridgeConfirmationInvoice,
+        firstConfirmationBody), unavailableDecision);
+      assert.equal(authCalls, 16);
+      assert.equal(databaseCalls, 14);
     } finally {
       if (restrictedClient) restrictedClient.release(true);
       await restrictedPool.end();
@@ -1480,10 +1582,18 @@ async function verify() {
     assert.equal(await state(backendInvoice), "SENT:1");
     assert.equal(await deliverBillingFixture(first, request(67), ports), "NOT_CLAIMED");
     assert.equal(sends, 4);
-    assert.equal(await sql("SELECT count(*) FROM public.invoices"), backendCount);
+    assert.equal(await deliverBillingFixture(first, request(68), ports), "NOT_CLAIMED");
+    assert.equal(sends, 4);
+    assert.equal(await sql("SELECT count(*) FROM public.invoices"), bridgeConfirmationCount);
     assert.equal((await first.invoice.findUniqueOrThrow({ where: { id: backendInvoice } })).totalAmount, 10620);
-    assert.equal((await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString(), backendPeriod);
+    assert.deepEqual(await first.invoice.findUniqueOrThrow({ where: { id: bridgeConfirmationInvoice } }), bridgeInvoiceSnapshot);
+    assert.equal(await terms(bridgeConfirmationInvoice), bridgeDeliveryTerms);
+    assert.equal(await attempts(bridgeConfirmationInvoice), "1");
+    assert.equal(await auditCount(bridgeConfirmationInvoice), "1");
+    assert.equal(await state(bridgeConfirmationInvoice), "SENT:1");
+    assert.equal((await first.advertiserSubscription.findUniqueOrThrow({ where: { id: prismaSub } })).nextBillingDate.toISOString(), bridgeConfirmationPeriod);
     console.log("TAD_BILLING_RESTRICTED_PG_BRIDGE_FIXTURE_PASS");
+    console.log("TAD_BILLING_FIRST_CONFIRMATION_E2E_FIXTURE_PASS");
 
 
 

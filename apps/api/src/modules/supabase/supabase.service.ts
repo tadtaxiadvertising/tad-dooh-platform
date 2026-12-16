@@ -167,6 +167,23 @@ export class SupabaseService {
     return this.anonSupabase;
   }
 
+  // Password verification creates a session; never share that state across
+  // requests or use the privileged service-role client.
+  createIsolatedAnonClient(): SupabaseClient | undefined {
+    const url = this.configService.get<string>("SUPABASE_URL");
+    const key =
+      this.configService.get<string>("SUPABASE_ANON_KEY") ||
+      this.configService.get<string>("SUPABASE_PUBLISHABLE_KEY");
+    if (!url || !key) return undefined;
+    return createClient(url, key, {
+      auth: {
+        autoRefreshToken: false,
+        persistSession: false,
+        detectSessionInUrl: false,
+      },
+    });
+  }
+
   /**
    * REGLA SRE 04: Realtime Sync — Emite un comando por un canal de Supabase.
    * Usado para WAKE_UP_CALL y comandos instantáneos a la flota.

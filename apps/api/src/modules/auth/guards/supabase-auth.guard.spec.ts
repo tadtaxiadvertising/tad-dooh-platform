@@ -54,6 +54,7 @@ describe("SupabaseAuthGuard token purpose isolation", () => {
     const request: {
       headers: { authorization: string };
       url: string;
+      supabaseSessionVerified?: boolean;
       user?: { id: string; role: string; entityId?: string | null };
     } = {
       headers: { authorization: `Bearer ${token}` },
@@ -135,6 +136,7 @@ describe("SupabaseAuthGuard token purpose isolation", () => {
       role: "ADMIN",
       entityId: "admin-1",
     });
+    expect(request.supabaseSessionVerified).toBe(true);
     expect(getUser).not.toHaveBeenCalled();
   });
 
@@ -201,6 +203,7 @@ describe("SupabaseAuthGuard token purpose isolation", () => {
       role: "ADVERTISER",
       entityId: "advertiser-1",
     });
+    expect(request.supabaseSessionVerified).toBe(true);
     expect(getUser).toHaveBeenCalledWith(token);
   });
 
@@ -427,6 +430,7 @@ describe("SupabaseAuthGuard token purpose isolation", () => {
       role: "ADVERTISER",
       entityId: "advertiser-1",
     });
+    expect(request.supabaseSessionVerified).toBeUndefined();
     expect(getUser).not.toHaveBeenCalled();
   });
 

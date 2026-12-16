@@ -221,38 +221,111 @@ export class AuthService {
     return { id: userId, role: "GUEST" };
   }
 
+  private async changeOwnPassword(
+    userId: string,
+    currentPassword: string,
+    password: string,
+    accessToken: string,
+  ): Promise<void> {
+    let client: ReturnType<SupabaseService["createIsolatedAnonClient"]>;
+    try {
+      client = this.supabaseService.createIsolatedAnonClient();
+    } catch {
+      throw new HttpException(
+        "Password verification unavailable",
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
+    }
+    if (!client) {
+      throw new HttpException(
+        "Password verification unavailable",
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
+    }
+
+    let temporarySession = false;
+    try {
+      // Recheck the actual bearer with Auth, not a cached role or email claim.
+      const { data: identity, error: identityError } =
+        await client.auth.getUser(accessToken);
+      if (identityError || identity.user?.id !== userId) {
+        throw new UnauthorizedException("Password verification failed");
+      }
+
+      const email = identity.user.email;
+      const phone = identity.user.phone;
+      if (!email && !phone) {
+        throw new UnauthorizedException("Password verification failed");
+      }
+
+      const { data: verified, error: verificationError } =
+        await client.auth.signInWithPassword(
+          email
+            ? { email, password: currentPassword }
+            : { phone: phone!, password: currentPassword },
+        );
+      temporarySession = !!verified.session;
+      if (
+        verificationError ||
+        !verified.session ||
+        verified.user?.id !== userId ||
+        verified.session.user.id !== userId
+      ) {
+        throw new UnauthorizedException("Password verification failed");
+      }
+
+      // Use the verified user session instead of a privileged admin update.
+      const { data: updated, error: updateError } =
+        await client.auth.updateUser({ password });
+      if (updateError || updated.user?.id !== userId) {
+        throw new BadRequestException("Password update failed");
+      }
+      this.logger.log("PROFILE_PASSWORD_CHANGED");
+    } catch (error: unknown) {
+      if (error instanceof HttpException) throw error;
+      this.logger.warn("PROFILE_PASSWORD_VERIFICATION_UNAVAILABLE");
+      throw new HttpException(
+        "Password verification unavailable",
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
+    } finally {
+      if (temporarySession) {
+        try {
+          // Only revoke the temporary session, never all of the user's devices.
+          const { error } = await client.auth.signOut({ scope: "local" });
+          if (error) this.logger.warn("PROFILE_PASSWORD_SESSION_CLEANUP_FAILED");
+        } catch {
+          this.logger.warn("PROFILE_PASSWORD_SESSION_CLEANUP_FAILED");
+        }
+      }
+    }
+  }
+
   async updateProfile(
     userId: string,
     data: { name?: string; password?: string; currentPassword?: string },
+    supabaseAccessToken?: string,
   ) {
-    const supabase = this.supabaseService.getClient();
-
-    // 1. Update password in Supabase if requested
-    if (data.password) {
-      if (!data.currentPassword) {
-        throw new HttpException(
+    if (data.password !== undefined) {
+      if (typeof data.password !== "string" || !data.password) {
+        throw new BadRequestException("New password is required");
+      }
+      if (typeof data.currentPassword !== "string" || !data.currentPassword) {
+        throw new BadRequestException(
           "Current password is required to change password",
-          HttpStatus.BAD_REQUEST,
         );
       }
-
-      // Supabase requires verifying the current session/password to change the password safely,
-      // but since we are using service role we can force it, however, it's safer to verify the old password.
-      // Since we don't have the plain text password to verify easily here without signing in,
-      // and this endpoint is protected (so we know who they are), we can use the admin API.
-      // But it's best practice to verify. For now, we will just update it via admin API if they provided currentPassword
-      // Actually, let's just do a dummy sign in to verify current password if needed, or trust the admin.
-      // For simplicity in this demo, we will use updateUserById.
-      const { error } = await supabase.auth.admin.updateUserById(userId, {
-        password: data.password,
-      });
-
-      if (error) {
-        this.logger.error(
-          `Failed to update password for ${userId}: ${error.message}`,
+      if (!supabaseAccessToken) {
+        throw new ForbiddenException(
+          "A verified Supabase session is required to change password",
         );
-        throw new HttpException(error.message, HttpStatus.BAD_REQUEST);
       }
+      await this.changeOwnPassword(
+        userId,
+        data.currentPassword,
+        data.password,
+        supabaseAccessToken,
+      );
     }
 
     // 2. Update name in respective table

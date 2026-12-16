@@ -1,4 +1,5 @@
 import type { Response } from "express";
+import type { AuthenticatedRequest } from "./auth.types";
 import { AuthController } from "./auth.controller";
 import { AuthService } from "./auth.service";
 
@@ -74,4 +75,33 @@ describe("AuthController login cookie", () => {
       ".ibusiness.com.do",
     );
   });
+});
+
+describe("AuthController profile session provenance", () => {
+  it.each([true, undefined])(
+    "forwards a bearer only for verified Supabase sessions (%s)",
+    async (verified) => {
+      const updateProfile = jest.fn();
+      const controller = new AuthController({
+        updateProfile,
+      } as unknown as AuthService);
+      const request = {
+        user: { id: "auth-1", role: "ADMIN", email: "fixture@example.test" },
+        headers: { authorization: "Bearer fixture-token" },
+        supabaseSessionVerified: verified,
+      } as AuthenticatedRequest;
+      const dto = {
+        password: "new-fixture-password",
+        currentPassword: "old-fixture-password",
+      };
+
+      await controller.updateProfile(request, dto);
+
+      expect(updateProfile).toHaveBeenCalledWith(
+        "auth-1",
+        dto,
+        verified ? "fixture-token" : undefined,
+      );
+    },
+  );
 });

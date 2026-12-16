@@ -135,8 +135,9 @@ export class SyncManager {
           payload.blocked,
           payload.reason || "awaiting_approval",
         )
-      )
+      ) {
         return;
+      }
 
       // A matching media hash still requires a renewed offline license.
       // Remote commands are also independent of whether creatives changed.
@@ -210,18 +211,19 @@ export class SyncManager {
     if (signal.aborted || !this.isOnline || !this.deviceId) return;
 
     try {
+      const fetchManifest = async (requestSignal: AbortSignal) => {
+        const response = await fetch(`${env.API_URL}/sync/${this.deviceId}`, {
+          cache: "no-store",
+          signal: requestSignal,
+        });
+        const manifest: SyncManifest | null = response.ok
+          ? await response.json()
+          : null;
+        return { response, manifest };
+      };
       const { response, manifest } = await withSyncDeadline(
         signal,
-        async (requestSignal) => {
-          const response = await fetch(`${env.API_URL}/sync/${this.deviceId}`, {
-            cache: "no-store",
-            signal: requestSignal,
-          });
-          const manifest: SyncManifest | null = response.ok
-            ? await response.json()
-            : null;
-          return { response, manifest };
-        },
+        fetchManifest,
       );
       if (signal.aborted) return;
       if ([402, 403, 404].includes(response.status)) {
@@ -246,8 +248,9 @@ export class SyncManager {
           manifest.killSwitch,
           manifest.killSwitchReason || "SUBSCRIPTION_UNPAID",
         )
-      )
+      ) {
         return;
+      }
 
       // The server issues a fresh license even when the media ETag matches.
       // Persist that license before skipping the expensive media update.

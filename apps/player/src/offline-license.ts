@@ -17,7 +17,10 @@ export function readOfflineLicense(
     const data = JSON.parse(raw);
     if (!data || typeof data !== "object" || Array.isArray(data)) return null;
     if (data.deviceId !== undefined && data.deviceId !== deviceId) return null;
-    if (typeof data.token !== "string" || !Number.isSafeInteger(data.expiresAt)) {
+    if (
+      typeof data.token !== "string" ||
+      !Number.isSafeInteger(data.expiresAt)
+    ) {
       return null;
     }
     const parts = data.token.split(".");
@@ -38,8 +41,9 @@ export function readOfflineLicense(
       claims.type !== "OFFLINE_LICENSE" ||
       !Number.isSafeInteger(claims.exp) ||
       !Number.isSafeInteger(claims.exp * 1000)
-    )
+    ) {
       return null;
+    }
 
     // The local envelope must never extend the token's claimed expiry.
     const expiresAt = Math.min(data.expiresAt, claims.exp * 1000);

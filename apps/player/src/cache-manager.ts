@@ -15,6 +15,7 @@ import {
 const DB_NAME = "tad_video_cache";
 const DB_VERSION = 1;
 const STORE_NAME = "videos";
+type WorkerWindow = Record<string, Worker | undefined>;
 
 export class CacheManager {
   private dbReady: Promise<IDBDatabase>;
@@ -54,9 +55,8 @@ export class CacheManager {
     // An unversioned Cache API response cannot prove that its bytes belong
     // to the requested checksum. Do not re-label old bytes as a new version.
     // Keep earlier versions in independent rows until a confirmed handoff.
-    const unversioned =
-      mediaChecksum(asset) === "no-checksum" &&
-      legacyMediaCacheKey(asset) !== null;
+    const hasChecksum = mediaChecksum(asset) !== "no-checksum";
+    const unversioned = !hasChecksum && legacyMediaCacheKey(asset) !== null;
     if (unversioned) {
       try {
         const cache = await caches.open("tad-player-videos");
@@ -103,8 +103,7 @@ export class CacheManager {
     // A cancellation retires queue metadata only; committed media stays local.
     try {
       if (typeof window === "undefined") return;
-      const worker = (window as unknown as Record<string, Worker | undefined>)
-        .__tadVideoWorker;
+      const worker = (window as unknown as WorkerWindow).__tadVideoWorker;
       worker?.postMessage({
         type: "SYNC_ASSETS",
         requestId: `retire-${Date.now()}`,

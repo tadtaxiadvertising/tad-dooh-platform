@@ -35,9 +35,8 @@ export class SupabaseService {
 
       this.logger.log("SupabaseService initialized (credentials configured)");
     } catch (error) {
-      this.logger.error(
-        `Error fatal instanciando cliente Supabase: ${error.message}`,
-      );
+      const detail = error instanceof Error ? error.message : "Unknown error";
+      this.logger.error(`Error fatal instanciando cliente Supabase: ${detail}`);
       throw error;
     }
 
@@ -61,8 +60,9 @@ export class SupabaseService {
           },
         });
       } catch (error) {
+        const detail = error instanceof Error ? error.message : "Unknown error";
         this.logger.error(
-          `Error instanciando cliente anon de Supabase: ${error.message}`,
+          `Error instanciando cliente anon de Supabase: ${detail}`,
         );
       }
     }

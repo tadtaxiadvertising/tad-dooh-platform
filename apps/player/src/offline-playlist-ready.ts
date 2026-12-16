@@ -9,10 +9,7 @@ import type { MediaAsset } from "./types";
  * report optimistic counts. Therefore those counts are NOT a durability ACK.
  */
 export async function prepareOfflinePlaylist(
-  cache: Pick<
-    CacheManager,
-    "cacheVideos" | "hasMissingAssets"
-  >,
+  cache: Pick<CacheManager, "cacheVideos" | "hasMissingAssets">,
   assets: MediaAsset[],
   signal?: AbortSignal,
 ): Promise<boolean> {
@@ -29,7 +26,10 @@ export async function prepareOfflinePlaylist(
 
 /** Preserve the previous files until the current session confirms playback. */
 export async function activateOfflinePlaylist(
-  cache: Pick<CacheManager, "cacheVideos" | "hasMissingAssets" | "evictStaleAssets">,
+  cache: Pick<
+    CacheManager,
+    "cacheVideos" | "hasMissingAssets" | "evictStaleAssets"
+  >,
   assets: MediaAsset[],
   signal: AbortSignal,
   publish: () => Promise<boolean>,

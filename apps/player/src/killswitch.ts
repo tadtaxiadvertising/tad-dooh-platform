@@ -31,7 +31,6 @@ export class KillSwitchEnforcer {
         localStorage.removeItem("TAD_KILLSWITCH_ACTIVE");
       }
     }
-
   }
 
   isActive(): boolean {

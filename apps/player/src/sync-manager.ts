@@ -129,11 +129,14 @@ export class SyncManager {
       );
       if (signal.aborted) return;
 
-      if (!this.applySyncAuthorization(
-        signal,
-        payload.blocked,
-        payload.reason || "awaiting_approval",
-      )) return;
+      if (
+        !this.applySyncAuthorization(
+          signal,
+          payload.blocked,
+          payload.reason || "awaiting_approval",
+        )
+      )
+        return;
 
       // A matching media hash still requires a renewed offline license.
       // Remote commands are also independent of whether creatives changed.
@@ -178,13 +181,17 @@ export class SyncManager {
       // every replacement file is durably available on the tablet.
       const assets = payload.media_assets || payload.videos || [];
       if (assets.length === 0) this.cacheManager.retirePendingDownloads();
-      if (!(await activateOfflinePlaylist(
-        this.cacheManager,
-        assets,
-        signal,
-        () => this.onPlaylistUpdate(assets, [], signal),
-        () => { this.lastSyncHash = payload.sync_hash; },
-      ))) {
+      if (
+        !(await activateOfflinePlaylist(
+          this.cacheManager,
+          assets,
+          signal,
+          () => this.onPlaylistUpdate(assets, [], signal),
+          () => {
+            this.lastSyncHash = payload.sync_hash;
+          },
+        ))
+      ) {
         console.warn("[SyncManager] Offline playlist handoff not confirmed.");
       }
     } catch (err) {
@@ -232,11 +239,15 @@ export class SyncManager {
 
       // The existing normal manifest omits killSwitch. Omission must never
       // lift a persisted block; only an explicit false may do that.
-      if (manifest.killSwitch !== undefined && !this.applySyncAuthorization(
-        signal,
-        manifest.killSwitch,
-        manifest.killSwitchReason || "SUBSCRIPTION_UNPAID",
-      )) return;
+      if (
+        manifest.killSwitch !== undefined &&
+        !this.applySyncAuthorization(
+          signal,
+          manifest.killSwitch,
+          manifest.killSwitchReason || "SUBSCRIPTION_UNPAID",
+        )
+      )
+        return;
 
       // The server issues a fresh license even when the media ETag matches.
       // Persist that license before skipping the expensive media update.
@@ -252,13 +263,17 @@ export class SyncManager {
 
       const assets = manifest.playlist || [];
       if (assets.length === 0) this.cacheManager.retirePendingDownloads();
-      if (!(await activateOfflinePlaylist(
-        this.cacheManager,
-        assets,
-        signal,
-        () => this.onPlaylistUpdate(assets, manifest.schedules || [], signal),
-        () => { this.lastSyncHash = manifest.etag; },
-      ))) {
+      if (
+        !(await activateOfflinePlaylist(
+          this.cacheManager,
+          assets,
+          signal,
+          () => this.onPlaylistUpdate(assets, manifest.schedules || [], signal),
+          () => {
+            this.lastSyncHash = manifest.etag;
+          },
+        ))
+      ) {
         console.warn("[SyncManager] Offline manifest handoff not confirmed.");
       }
     } catch (err) {

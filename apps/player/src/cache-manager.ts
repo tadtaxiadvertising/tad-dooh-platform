@@ -6,7 +6,11 @@ import type { MediaAsset, CachedVideo } from "./types";
 import env from "./config";
 import { commitCacheEntry } from "./cache-transaction";
 import { MediaSourceRegistry } from "./media-source-registry";
-import { legacyMediaCacheKey, mediaCacheKey, mediaChecksum } from "./media-cache-key";
+import {
+  legacyMediaCacheKey,
+  mediaCacheKey,
+  mediaChecksum,
+} from "./media-cache-key";
 
 const DB_NAME = "tad_video_cache";
 const DB_VERSION = 1;
@@ -50,7 +54,8 @@ export class CacheManager {
     // An unversioned Cache API response cannot prove that its bytes belong
     // to the requested checksum. Do not re-label old bytes as a new version.
     // Keep earlier versions in independent rows until a confirmed handoff.
-    const unversioned = mediaChecksum(asset) === "no-checksum" &&
+    const unversioned =
+      mediaChecksum(asset) === "no-checksum" &&
       legacyMediaCacheKey(asset) !== null;
     if (unversioned) {
       try {
@@ -163,10 +168,12 @@ export class CacheManager {
   ): cached is CachedVideo {
     const expected = mediaChecksum(asset);
     return Boolean(
-      cached && cached.blob && cached.blob.size > 0 &&
-      cached.blob.size <= env.MAX_VIDEO_SIZE_BYTES &&
-      (cached.checksum === expected ||
-        (expected === "no-checksum" && cached.checksum === "manual-upload")),
+      cached &&
+        cached.blob &&
+        cached.blob.size > 0 &&
+        cached.blob.size <= env.MAX_VIDEO_SIZE_BYTES &&
+        (cached.checksum === expected ||
+          (expected === "no-checksum" && cached.checksum === "manual-upload")),
     );
   }
 
@@ -207,7 +214,9 @@ export class CacheManager {
     });
 
     // Retain legacy rows for current URLs to permit a compatible rollback.
-    const currentUrls = new Set(currentAssets.flatMap((asset) => [asset.url, mediaCacheKey(asset)]));
+    const currentUrls = new Set(
+      currentAssets.flatMap((asset) => [asset.url, mediaCacheKey(asset)]),
+    );
     let evicted = 0;
 
     for (const key of allKeys) {

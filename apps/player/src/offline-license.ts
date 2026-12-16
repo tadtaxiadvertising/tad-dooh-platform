@@ -21,18 +21,25 @@ export function readOfflineLicense(
       return null;
     }
     const parts = data.token.split(".");
-    if (parts.length !== 3 || parts.some((part: string) => !/^[A-Za-z0-9_-]+$/.test(part))) {
+    if (
+      parts.length !== 3 ||
+      parts.some((part: string) => !/^[A-Za-z0-9_-]+$/.test(part))
+    ) {
       return null;
     }
     const payload = parts[1].replace(/-/g, "+").replace(/_/g, "/");
     const bytes = Uint8Array.from(atob(payload), (char) => char.charCodeAt(0));
-    const claims = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    const claims = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+    );
     if (
-      !claims || claims.deviceId !== deviceId ||
+      !claims ||
+      claims.deviceId !== deviceId ||
       claims.type !== "OFFLINE_LICENSE" ||
       !Number.isSafeInteger(claims.exp) ||
       !Number.isSafeInteger(claims.exp * 1000)
-    ) return null;
+    )
+      return null;
 
     // The local envelope must never extend the token's claimed expiry.
     const expiresAt = Math.min(data.expiresAt, claims.exp * 1000);

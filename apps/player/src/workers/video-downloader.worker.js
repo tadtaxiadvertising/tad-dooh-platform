@@ -20,7 +20,12 @@ const MAX_VIDEO_SIZE_BYTES = 57_671_680;
 let database = null;
 /** @type {IDBDatabase | null} */
 let videoCacheDatabase = null;
-const inFlight = new Set();
+let desiredKeys = new Set();
+let manifestGeneration = 0;
+let activeDownload = null;
+let downloadRequested = false;
+let downloadRun = null;
+const DOWNLOAD_TIMEOUT_MS = 120_000;
 
 /** The player only considers a video offline-ready after this commit. */
 function openVideoCacheDatabase() {
@@ -41,9 +46,10 @@ function openVideoCacheDatabase() {
 }
 
 /** Store the *blob*, not just a task status, using the player's existing DB. */
-async function storeVideoBlob(task, blob) {
+async function storeVideoBlob(task, blob, signal) {
   const db = await openVideoCacheDatabase();
-  return new Promise(function (resolve, reject) {
+  if (signal.aborted || !desiredKeys.has(task.id)) return false;
+  await new Promise(function (resolve, reject) {
     const tx = db.transaction(VIDEO_CACHE_STORE, 'readwrite');
     tx.oncomplete = function () { resolve(); };
     tx.onabort = function () { reject(tx.error || new Error('VIDEO_CACHE_WRITE_ABORTED')); };
@@ -56,6 +62,7 @@ async function storeVideoBlob(task, blob) {
       size: blob.size,
     });
   });
+  return true;
 }
 
 /** Existing 'done' task rows from older worker builds may lack a video blob. */
@@ -131,18 +138,31 @@ function allTasks() {
   });
 }
 
-/**
- * @param {Object} task
- */
-function putTask(task) {
-  return openDatabase().then(function (db) {
-    return new Promise(function (resolve, reject) {
-      const tx = db.transaction(STORE, 'readwrite');
-      tx.oncomplete = function () { resolve(); };
-      tx.onabort = function () { reject(tx.error || new Error('VIDEO_TASK_WRITE_ABORTED')); };
-      tx.onerror = function () { reject(tx.error || new Error('VIDEO_TASK_WRITE_FAILED')); };
-      tx.objectStore(STORE).put(task);
-    });
+/** Replace only revision-aware task metadata; do not delete media blobs. */
+async function reconcileTasks(tasks, keys, generation) {
+  const db = await openDatabase();
+  if (generation !== manifestGeneration) return false;
+  return new Promise(function (resolve, reject) {
+    const tx = db.transaction(STORE, 'readwrite');
+    const store = tx.objectStore(STORE);
+    let applied = false;
+    tx.oncomplete = function () { resolve(applied); };
+    tx.onabort = function () { reject(tx.error || new Error('VIDEO_TASK_RECONCILE_ABORTED')); };
+    const request = store.getAll();
+    request.onsuccess = function () {
+      if (generation !== manifestGeneration) return;
+      for (const old of request.result || []) {
+        if (old.id === mediaCacheKey(old) && !keys.has(old.id)) {
+          store.delete(old.id);
+        }
+      }
+      for (const task of tasks) {
+        // A running attempt still owns its task state.
+        if (activeDownload && activeDownload.id === task.id) continue;
+        store.put(task);
+      }
+      applied = true;
+    };
   });
 }
 
@@ -184,189 +204,144 @@ function postMessage(data) {
  */
 async function handleSyncAssets(message) {
   const payload = message.payload || {};
-  const candidateAssets = Array.isArray(payload.assets) ? payload.assets : [];
-
-  if (candidateAssets.length === 0) {
+  const candidateAssets = payload.assets;
+  if (!Array.isArray(candidateAssets) || candidateAssets.some(function (asset) {
+    return !asset || typeof asset.url !== 'string' || !asset.url ||
+      typeof asset.filename !== 'string' || !asset.filename;
+  })) {
     postMessage({
-      type: 'ERROR',
-      requestId: message.requestId,
-      ok: false,
-      message: 'Invalid SYNC_ASSETS payload: no assets',
+      type: 'ERROR', requestId: message.requestId, ok: false,
+      message: 'Invalid SYNC_ASSETS payload',
     });
     return;
   }
 
-  // Queue every manifest asset. Download processing is sequential and each
-  // response is bounded to 55 MB; silently slicing to 15 strands larger
-  // campaigns permanently offline.
-  const selectedAssets = candidateAssets.filter(function (asset) {
-    return Boolean(asset && asset.url && asset.filename);
-  });
-
-  /** @type {Map<string, Object>} */
-  const existingMap = new Map();
-  try {
-    const existingTasks = await allTasks();
-    existingTasks.forEach(function (task) {
-      existingMap.set(task.id, task);
-    });
-  } catch (_) {
-    // fresh DB — no existing tasks
+  // A complete snapshot supersedes earlier download requests, including empty.
+  const selected = new Map(candidateAssets.map(function (asset) {
+    return [mediaCacheKey(asset), asset];
+  }));
+  const keys = new Set(selected.keys());
+  const generation = ++manifestGeneration;
+  desiredKeys = keys;
+  if (activeDownload && !keys.has(activeDownload.id)) {
+    activeDownload.controller.abort();
   }
 
-  let enqueued = 0;
-  let skipped = 0;
   const tasks = [];
-  const seen = new Set();
-
-  for (let i = 0; i < selectedAssets.length; i++) {
-    const asset = selectedAssets[i];
-    const key = mediaCacheKey(asset);
-    if (seen.has(key)) { skipped++; continue; }
-    seen.add(key);
-    const existingTask = existingMap.get(key);
-
-    // A download already in progress owns this revision's task.
-    if (existingTask && inFlight.has(key)) {
-      skipped++;
-      tasks.push(existingTask);
-      continue;
+  let enqueued = 0;
+  let skipped = candidateAssets.length - selected.size;
+  try {
+    for (const [id, asset] of selected) {
+      if (generation !== manifestGeneration) break;
+      const ready = await hasStoredVideo(asset).catch(function () { return false; });
+      tasks.push({
+        id: id, deviceId: payload.deviceId || '', url: asset.url,
+        filename: asset.filename, checksum: mediaChecksum(asset),
+        version: asset.version, status: ready ? 'done' : 'pending',
+        createdAt: Date.now(),
+      });
+      if (ready) skipped++;
+      else enqueued++;
     }
-    const ready = await hasStoredVideo(asset).catch(function () { return false; });
-
-    const task = {
-      id: key,
-      deviceId: payload.deviceId || '',
-      url: asset.url,
-      filename: asset.filename,
-      checksum: mediaChecksum(asset),
-      version: asset.version,
-      status: ready ? 'done' : 'pending',
-      createdAt: Date.now(),
-    };
-
-    await putTask(task);
-    tasks.push(task);
-    if (ready) skipped++;
-    else enqueued++;
+    const applied = generation === manifestGeneration &&
+      await reconcileTasks(tasks, keys, generation);
+    if (!applied || generation !== manifestGeneration) {
+      postMessage({ type: 'SYNC_ASSETS_RESULT', requestId: message.requestId,
+        ok: true, superseded: true, tasks: [], enqueued: 0, skipped: 0 });
+      return;
+    }
+    postMessage({ type: 'SYNC_ASSETS_RESULT', requestId: message.requestId,
+      ok: true, tasks: tasks, enqueued: enqueued, skipped: skipped });
+  } catch (_) {
+    postMessage({ type: 'ERROR', requestId: message.requestId, ok: false,
+      message: 'VIDEO_TASK_RECONCILE_FAILED' });
   }
+}
 
-  postMessage({
-    type: 'SYNC_ASSETS_RESULT',
-    requestId: message.requestId,
-    ok: true,
-    tasks: tasks,
-    enqueued: enqueued,
-    skipped: skipped,
-  });
+async function downloadOne(task, requestId) {
+  if (!desiredKeys.has(task.id)) return;
+  const controller = new AbortController();
+  activeDownload = { id: task.id, controller: controller };
+  const signal = controller.signal;
+  const current = function () {
+    return !signal.aborted && desiredKeys.has(task.id);
+  };
+  const timer = setTimeout(function () { controller.abort(); }, DOWNLOAD_TIMEOUT_MS);
+  try {
+    if (await hasStoredVideo(task)) {
+      if (current()) await updateTaskStatus(task.id, 'done');
+      return;
+    }
+    if (!current()) return;
+    const claimed = await updateTaskStatus(task.id, 'downloading');
+    if (!claimed || !current()) return;
+    postMessage({ type: 'PROGRESS', requestId: requestId,
+      taskId: task.id, filename: task.filename, status: 'downloading' });
+
+    const response = await fetch(task.url, { cache: 'no-store', signal: signal });
+    if (!current()) return;
+    if (!response.ok) throw new Error('VIDEO_HTTP_FAILED');
+    const expectedSize = Number(response.headers.get('content-length') || 0);
+    if (expectedSize > MAX_VIDEO_SIZE_BYTES) throw new Error('VIDEO_TOO_LARGE');
+    const blob = await response.blob();
+    if (!current()) return;
+    if (blob.size === 0 || blob.size > MAX_VIDEO_SIZE_BYTES) {
+      throw new Error('INVALID_VIDEO_SIZE');
+    }
+    const committed = await storeVideoBlob(task, blob, signal);
+    if (committed && current()) await updateTaskStatus(task.id, 'done');
+  } catch (_) {
+    // A retired task may already be deleted; never recreate it on failure.
+    if (desiredKeys.has(task.id)) await updateTaskStatus(task.id, 'error');
+    console.warn('[video-downloader-worker] media download/cache failed');
+  } finally {
+    clearTimeout(timer);
+    // Keep exclusivity through actual fetch/body/storage settlement.
+    if (desiredKeys.has(task.id) && signal.aborted) {
+      await updateTaskStatus(task.id, 'error').catch(function () {});
+    }
+    activeDownload = null;
+  }
+}
+
+async function drainDownloads(requestId) {
+  try {
+    while (downloadRequested) {
+      downloadRequested = false;
+      const pending = (await allTasks()).filter(function (task) {
+        return task.status === 'pending' && task.id === mediaCacheKey(task) &&
+          desiredKeys.has(task.id);
+      });
+      for (const task of pending) {
+        if (desiredKeys.has(task.id)) await downloadOne(task, requestId);
+      }
+    }
+  } finally {
+    downloadRun = null;
+  }
 }
 
 /**
- * @param {Object} message
+ * DOWNLOAD_ASSETS calls share a single sequential drain. A later wake-up
+ * requests one more scan, not another simultaneous download loop.
  */
 async function handleDownloadAssets(message) {
   const payload = message.payload || {};
-
-  if (
-    typeof payload.concurrency !== 'number' ||
-    Number.isNaN(payload.concurrency) ||
-    payload.concurrency < 1
-  ) {
-    postMessage({
-      type: 'ERROR',
-      requestId: message.requestId,
-      ok: false,
-      message: 'Invalid concurrency for DOWNLOAD_ASSETS',
-    });
+  if (typeof payload.concurrency !== 'number' ||
+      !Number.isFinite(payload.concurrency) || payload.concurrency < 1) {
+    postMessage({ type: 'ERROR', requestId: message.requestId,
+      ok: false, message: 'Invalid concurrency for DOWNLOAD_ASSETS' });
     return;
   }
 
   try {
-    const pending = (await allTasks()).filter(function (task) {
-      // Legacy URL-only tasks are not authoritative for a revision.
-      return task.status === 'pending' && task.id === mediaCacheKey(task);
-    });
-
-    for (let i = 0; i < pending.length; i++) {
-      const task = pending[i];
-      if (inFlight.has(task.id)) continue;
-      inFlight.add(task.id);
-      try {
-        await updateTaskStatus(task.id, 'downloading');
-
-        postMessage({
-        type: 'PROGRESS',
-        requestId: message.requestId,
-        taskId: task.id,
-        filename: task.filename,
-        status: 'downloading',
-      });
-
-        const response = await fetch(task.url, { cache: 'no-store' });
-
-        if (!response.ok) {
-          throw new Error('HTTP ' + response.status);
-        }
-
-        const expectedSize = Number(response.headers.get('content-length') || 0);
-        if (expectedSize > MAX_VIDEO_SIZE_BYTES) {
-          throw new Error('Asset exceeds MAX_VIDEO_SIZE_BYTES (' + expectedSize + ' bytes)');
-        }
-
-        const blob = await response.blob();
-        if (blob.size === 0) {
-          throw new Error('Empty media response');
-        }
-        if (blob.size > MAX_VIDEO_SIZE_BYTES) {
-          throw new Error('Asset exceeds MAX_VIDEO_SIZE_BYTES (' + blob.size + ' bytes)');
-        }
-
-        // A successful fetch alone is not an offline download. Only report
-        // 'done' after the full IndexedDB video blob transaction commits.
-        await storeVideoBlob(task, blob);
-        await updateTaskStatus(task.id, 'done');
-      } catch (error) {
-        await updateTaskStatus(task.id, 'error');
-
-        postMessage({
-          type: 'PROGRESS',
-          requestId: message.requestId,
-          taskId: task.id,
-          filename: task.filename,
-          status: 'error',
-        });
-
-        // URLs may contain signed media query tokens: never print errors
-        // or full URL in device logs.
-        console.warn('[video-downloader-worker] media download/cache failed');
-      } finally {
-        inFlight.delete(task.id);
-      }
-    }
-
-    const tasks = (await allTasks()).filter(function (task) {
-      return task.id === mediaCacheKey(task);
-    });
-
-    postMessage({
-      type: 'DOWNLOAD_STATUS',
-      requestId: message.requestId,
-      ok: true,
-      tasks: tasks,
-      finished: tasks.filter(function (t) {
-        return t.status === 'done';
-      }).length,
-      failed: tasks.filter(function (t) {
-        return t.status === 'error';
-      }).length,
-    });
-  } catch (error) {
-    postMessage({
-      type: 'ERROR',
-      requestId: message.requestId,
-      ok: false,
-      message: error && error.message ? error.message : 'Unknown download failure',
-    });
+    downloadRequested = true;
+    if (!downloadRun) downloadRun = drainDownloads(message.requestId);
+    await downloadRun;
+    await handleGetStatus(message);
+  } catch (_) {
+    postMessage({ type: 'ERROR', requestId: message.requestId,
+      ok: false, message: 'VIDEO_DOWNLOAD_FAILED' });
   }
 }
 
@@ -376,7 +351,7 @@ async function handleDownloadAssets(message) {
 async function handleGetStatus(message) {
   try {
     const tasks = (await allTasks()).filter(function (task) {
-      return task.id === mediaCacheKey(task);
+      return task.id === mediaCacheKey(task) && desiredKeys.has(task.id);
     });
 
     postMessage({
@@ -396,7 +371,7 @@ async function handleGetStatus(message) {
       type: 'ERROR',
       requestId: message.requestId,
       ok: false,
-      message: error && error.message ? error.message : 'Unknown status failure',
+      message: 'VIDEO_TASK_STATUS_FAILED',
     });
   }
 }

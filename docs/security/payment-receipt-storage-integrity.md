@@ -16,3 +16,25 @@ PaymentIntentController accepts a URL and optional file descriptors; PaymentEvid
 - No production provisioning until #217/#627 recovery and authorized deployment gates are satisfied.
 
 At 10x, stream bounded bytes outside database transactions, store only identity/digest and metadata in PostgreSQL, and preserve version-based compare-and-set. No new distributed system is required.
+
+## Isolated byte measurement candidate
+
+The pure receipt-byte-integrity utility computes SHA-256 over an async stream
+with an explicit positive safe-integer byte ceiling, rejects empty streams and
+does not return a digest on partial or failed reads. A later comparison must use
+an independently trusted server-recorded size and digest, never the upload
+request's fileHash. No production call site is added.
+
+The future storage adapter must authorize an exact object and intent before
+opening a bounded stream, enforce a request deadline, cancel the upstream
+reader on failure, prevent object replacement, independently validate the
+file format, and persist the verified digest together with the immutable
+object identity and reviewed evidence version. The byte ceiling does not limit
+memory already allocated by a misbehaving source. Use a bounded-chunk streaming
+adapter and cap concurrency at the service boundary. A digest match is not
+proof of safe content, payer identity or financial settlement.
+
+A private bucket with denied overwrites and short-lived access remains the
+proposed baseline. Do not depend on Storage versioning preview features for
+immutability. No bucket, signed URL, RLS policy, credential, runtime endpoint
+or production migration is introduced by this candidate.

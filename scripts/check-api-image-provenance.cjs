@@ -76,7 +76,7 @@ function verify(container, sha, digest, inspect = docker) {
   return "TAD_API_LOCAL_IMAGE_IDENTITY_PASS";
 }
 
-module.exports = { verify };
+module.exports = { verify, containerFormat, imageFormat };
 
 if (require.main === module) {
   const args = process.argv.slice(2);

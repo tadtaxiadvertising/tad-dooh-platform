@@ -196,6 +196,15 @@ export class AuthService {
     }
   }
 
+  private withoutPassword<T extends { password: string | null }>(
+    record: T,
+  ): Omit<T, "password"> {
+    const { password, ...profile } = record;
+    // Never serialize legacy credentials, including password hashes.
+    void password;
+    return profile;
+  }
+
   async getProfile(userId: string) {
     // FIX A-4: También paralelizar getProfile
     const [user, advertiser, driver] = await Promise.all([
@@ -204,9 +213,10 @@ export class AuthService {
       this.prisma.driver.findFirst({ where: { id: userId } }),
     ]);
 
-    if (user) return { ...user, role: user.role };
-    if (advertiser) return { ...advertiser, role: "ADVERTISER" };
-    if (driver) return { ...driver, role: "DRIVER" };
+    if (user) return { ...this.withoutPassword(user), role: user.role };
+    if (advertiser)
+      return { ...this.withoutPassword(advertiser), role: "ADVERTISER" };
+    if (driver) return { ...this.withoutPassword(driver), role: "DRIVER" };
 
     return { id: userId, role: "GUEST" };
   }

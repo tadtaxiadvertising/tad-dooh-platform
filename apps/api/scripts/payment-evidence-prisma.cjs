@@ -933,46 +933,7 @@ async function verify() {
         intent_id text NOT NULL REFERENCES payment_intents(id),
         evidence_id text NOT NULL REFERENCES payment_evidence(id),
         evidence_version timestamp(3) NOT NULL,
-        digest text NOT NULL CHECK (digest ~ '^[a-f0-9]{64}
-    const disconnected = await Promise.allSettled(clients.map(client => client.$disconnect()));
-    stage("cleanup-disconnect-settled");
-    // PostgreSQL must shut down cleanly to unlink its own Unix socket and lock
-    // file. SIGKILL (docker rm -f) can leave those entries in the bind mount,
-    // whose permissions are managed by the postgres container user.
-    try {
-      stage("cleanup-container-stop-start");
-      await docker(["stop", "--time", "10", name], 20000);
-    } catch (error) {
-      if (!error.stderr?.includes("No such container")) {
-        // Contain a failed shutdown, but do not report a passing test.
-        await docker(["rm", "-f", name]);
-        throw error;
-      }
-    }
-    // An empty mounted directory can be removed through its writable parent
-    // regardless of container UID. Do not recursively traverse a Unix socket.
-    stage("cleanup-directory-start");
-    fs.rmdirSync(socket);
-    fs.rmdirSync(directory);
-    for (const result of disconnected) {
-      if (result.status === "rejected") throw result.reason;
-    }
-  }
-  // Success includes cleanup, not just the database assertions.
-  stage("cleanup-complete");
-  console.log("TAD_PAYMENT_PRISMA_INTEGRATION_PASS");
-}
-
-if (process.platform !== "linux" || process.argv.length !== 3 || process.argv[2] !== "--isolated-docker") {
-  console.error("Refused: use --isolated-docker on Linux with a fresh fixture");
-  process.exitCode = 2;
-} else {
-  verify().catch(error => {
-    console.error("TAD_PAYMENT_PRISMA_INTEGRATION_FAIL:", error.message);
-    process.exitCode = 1;
-  });
-}
-),
+        digest text NOT NULL CHECK (digest ~ '^[a-f0-9]{64}$'),
         size_bytes integer NOT NULL CHECK (size_bytes > 0),
         committed_at timestamp(3)
       )`);

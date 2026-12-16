@@ -2,7 +2,7 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { verify } = require("./check-api-image-provenance.cjs");
+const { verify, imageFormat } = require("./check-api-image-provenance.cjs");
 
 const sha = "a".repeat(40);
 const digest = "sha256:" + "b".repeat(64);
@@ -104,5 +104,19 @@ test("detects container replacement and restart even on the same image", () => {
   ]) {
     const f = fixture([container, image, changed]);
     assert.equal(verify("api", sha, digest, f.inspect), "CONTAINER_CHANGED");
+  }
+});
+
+test("handles absent OCI labels without treating unlabeled images as trusted", () => {
+  for (const label of ["org.opencontainers.image.source", "org.opencontainers.image.revision"]) {
+    assert.ok(imageFormat.includes(
+      '{{if .Config.Labels}}{{json (index .Config.Labels "' + label + '")}}{{else}}null{{end}}',
+    ));
+  }
+  for (const absent of [null, ""]) {
+    const missingSource = fixture([container, [imageId, [ref], absent, sha, "nestjs"]]);
+    assert.equal(verify("api", sha, digest, missingSource.inspect), "SOURCE_LABEL_MISMATCH");
+    const missingRevision = fixture([container, [imageId, [ref], source, absent, "nestjs"]]);
+    assert.equal(verify("api", sha, digest, missingRevision.inspect), "REVISION_LABEL_MISMATCH");
   }
 });

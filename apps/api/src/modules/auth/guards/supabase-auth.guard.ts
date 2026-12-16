@@ -150,7 +150,7 @@ export class SupabaseAuthGuard implements CanActivate {
   // Identity verification may be cached, but registration authorization
   // must consult the current durable receipt on every correlated request.
   private async acceptVerifiedSession(
-    request: { user?: AuthUser },
+    request: { user?: AuthUser; supabaseSessionVerified?: boolean },
     strict: boolean,
     session: VerifiedSession,
     token?: string,
@@ -172,6 +172,7 @@ export class SupabaseAuthGuard implements CanActivate {
       return;
     }
     request.user = user;
+    request.supabaseSessionVerified = true;
     if (token !== undefined) {
       this.cacheVerifiedSession(token, user, correlation);
     }
@@ -188,6 +189,8 @@ export class SupabaseAuthGuard implements CanActivate {
     strict: boolean,
   ): Promise<void> {
     const request = context.switchToHttp().getRequest();
+    // Never carry provenance into legacy sessions or the development bypass.
+    delete request.supabaseSessionVerified;
     const authHeader =
       request.headers.authorization || request.headers.Authorization;
 

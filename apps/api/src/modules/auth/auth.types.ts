@@ -11,4 +11,5 @@ export interface AuthUser {
 export type AuthenticatedRequest = Request & {
   user: AuthUser;
   authenticatedDeviceId?: string;
+  supabaseSessionVerified?: boolean;
 };

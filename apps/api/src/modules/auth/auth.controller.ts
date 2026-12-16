@@ -88,7 +88,14 @@ export class AuthController {
     @Request() req: AuthenticatedRequest,
     @Body() dto: { name?: string; password?: string; currentPassword?: string },
   ) {
-    return this.authService.updateProfile(req.user.id, dto);
+    const authorization = req.headers.authorization;
+    const supabaseToken =
+      req.supabaseSessionVerified === true &&
+      typeof authorization === "string" &&
+      authorization.startsWith("Bearer ")
+        ? authorization.slice("Bearer ".length)
+        : undefined;
+    return this.authService.updateProfile(req.user.id, dto, supabaseToken);
   }
 
   @Post("pairing-token")

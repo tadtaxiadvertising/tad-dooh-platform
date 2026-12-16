@@ -36,6 +36,21 @@ describe("Advertiser commercial response projection", () => {
     {} as never,
   );
 
+  it.each(["fixture-password", "", null, undefined])(
+    "rejects credential fields in commercial updates (%p)",
+    async (password) => {
+      update.mockClear();
+      const payload = { companyName: "Updated company", password };
+      const outcome = service.update(
+        row.id,
+        payload as Parameters<AdvertisersService["update"]>[1],
+      );
+
+      await expect(outcome).rejects.toMatchObject({ status: 400 });
+      expect(update).not.toHaveBeenCalled();
+    },
+  );
+
   it("keeps business fields and excludes the credential from commercial results", async () => {
     const responses = [
       ...(await service.findAll()),

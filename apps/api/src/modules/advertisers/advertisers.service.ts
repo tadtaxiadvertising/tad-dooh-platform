@@ -243,6 +243,13 @@ export class AdvertisersService {
 
   // FIX A-3: DTO explícito — solo permite actualizar campos seguros. Previene mass assignment.
   async update(id: string, data: UpdateAdvertiserDto) {
+    // Commercial editing is not a credential-management endpoint.
+    // Reject even empty/null values instead of silently accepting them.
+    if (Object.prototype.hasOwnProperty.call(data, "password")) {
+      throw new BadRequestException(
+        "Password changes require a dedicated credential flow",
+      );
+    }
     const updateData: Prisma.AdvertiserUpdateInput = {};
 
     if (data.companyName !== undefined)
@@ -251,10 +258,6 @@ export class AdvertisersService {
       updateData.contactName = data.contactName;
     if (data.phone !== undefined) updateData.phone = data.phone;
     if (data.category !== undefined) updateData.category = data.category;
-    if (data.password) {
-      // FIX B-2: Usar constante BCRYPT_ROUNDS
-      updateData.password = await bcrypt.hash(data.password, BCRYPT_ROUNDS);
-    }
 
     return this.prisma.advertiser.update({
       where: { id },

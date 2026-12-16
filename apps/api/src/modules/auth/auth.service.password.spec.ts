@@ -46,9 +46,8 @@ describe("AuthService password change reauthentication", () => {
   });
 
   it("reauthenticates the bearer owner and updates through the user session", async () => {
-    await expect(
-      service.updateProfile(user.id, input, token),
-    ).resolves.toEqual({ id: user.id, role: "ADMIN" });
+    const outcome = service.updateProfile(user.id, input, token);
+    await expect(outcome).resolves.toEqual({ id: user.id, role: "ADMIN" });
 
     expect(client.auth.getUser).toHaveBeenCalledWith(token);
     expect(client.auth.signInWithPassword).toHaveBeenCalledWith({
@@ -66,9 +65,8 @@ describe("AuthService password change reauthentication", () => {
     "rejects a missing or invalid current password (%s)",
     async (currentPassword) => {
       const payload = { ...input, currentPassword } as typeof input;
-      await expect(
-        service.updateProfile(user.id, payload, token),
-      ).rejects.toMatchObject({ status: 400 });
+      const outcome = service.updateProfile(user.id, payload, token);
+      await expect(outcome).rejects.toMatchObject({ status: 400 });
       expect(createIsolatedAnonClient).not.toHaveBeenCalled();
     },
   );
@@ -85,9 +83,8 @@ describe("AuthService password change reauthentication", () => {
       data: { user: { ...user, id: "other" } },
       error: null,
     });
-    await expect(
-      service.updateProfile(user.id, input, token),
-    ).rejects.toMatchObject({ status: 401 });
+    const outcome = service.updateProfile(user.id, input, token);
+    await expect(outcome).rejects.toMatchObject({ status: 401 });
     expect(client.auth.signInWithPassword).not.toHaveBeenCalled();
     expect(client.auth.updateUser).not.toHaveBeenCalled();
   });
@@ -97,9 +94,8 @@ describe("AuthService password change reauthentication", () => {
       data: { user: null, session: null },
       error: { message: "fixture-provider-error" },
     });
-    await expect(
-      service.updateProfile(user.id, input, token),
-    ).rejects.toMatchObject({ status: 401 });
+    const outcome = service.updateProfile(user.id, input, token);
+    await expect(outcome).rejects.toMatchObject({ status: 401 });
     expect(client.auth.updateUser).not.toHaveBeenCalled();
     expect(logger.log).not.toHaveBeenCalled();
   });
@@ -110,18 +106,16 @@ describe("AuthService password change reauthentication", () => {
       data: { user: other, session: { user: other } },
       error: null,
     });
-    await expect(
-      service.updateProfile(user.id, input, token),
-    ).rejects.toMatchObject({ status: 401 });
+    const outcome = service.updateProfile(user.id, input, token);
+    await expect(outcome).rejects.toMatchObject({ status: 401 });
     expect(client.auth.updateUser).not.toHaveBeenCalled();
     expect(client.auth.signOut).toHaveBeenCalledWith({ scope: "local" });
   });
 
   it("fails closed when the provider is unavailable without logging its error", async () => {
     client.auth.getUser.mockRejectedValue(new Error("fixture-sensitive-error"));
-    await expect(
-      service.updateProfile(user.id, input, token),
-    ).rejects.toMatchObject({ status: 503 });
+    const outcome = service.updateProfile(user.id, input, token);
+    await expect(outcome).rejects.toMatchObject({ status: 503 });
     expect(client.auth.updateUser).not.toHaveBeenCalled();
     expect(logger.warn).toHaveBeenCalledWith(
       "PROFILE_PASSWORD_VERIFICATION_UNAVAILABLE",
@@ -130,9 +124,8 @@ describe("AuthService password change reauthentication", () => {
 
   it("fails closed if the public client is not configured", async () => {
     createIsolatedAnonClient.mockReturnValue(undefined);
-    await expect(
-      service.updateProfile(user.id, input, token),
-    ).rejects.toMatchObject({ status: 503 });
+    const outcome = service.updateProfile(user.id, input, token);
+    await expect(outcome).rejects.toMatchObject({ status: 503 });
     expect(getClient).not.toHaveBeenCalled();
   });
 
@@ -141,9 +134,8 @@ describe("AuthService password change reauthentication", () => {
       data: { user: null },
       error: { message: "fixture-provider-error" },
     });
-    await expect(
-      service.updateProfile(user.id, input, token),
-    ).rejects.toMatchObject({ status: 400 });
+    const outcome = service.updateProfile(user.id, input, token);
+    await expect(outcome).rejects.toMatchObject({ status: 400 });
     expect(logger.log).not.toHaveBeenCalled();
     expect(client.auth.signOut).toHaveBeenCalledWith({ scope: "local" });
   });

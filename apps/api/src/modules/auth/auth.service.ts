@@ -293,7 +293,8 @@ export class AuthService {
         try {
           // Only revoke the temporary session, never all of the user's devices.
           const { error } = await client.auth.signOut({ scope: "local" });
-          if (error) this.logger.warn("PROFILE_PASSWORD_SESSION_CLEANUP_FAILED");
+          if (error)
+            this.logger.warn("PROFILE_PASSWORD_SESSION_CLEANUP_FAILED");
         } catch {
           this.logger.warn("PROFILE_PASSWORD_SESSION_CLEANUP_FAILED");
         }

@@ -975,12 +975,16 @@ async function verify() {
             VALUES (${input.operation_id}, ${input.object_key}, ${input.actor_id},
               ${input.intent_id}, ${input.evidence_id}, ${input.evidence_version},
               ${input.digest}, ${input.size_bytes}::integer)
-            ON CONFLICT (operation_id) DO NOTHING
+            ON CONFLICT DO NOTHING
           `;
           const [row] = await tx.$queryRaw`
             SELECT * FROM fixture_receipt_reservations
             WHERE operation_id = ${input.operation_id}
           `;
+          // Either unique index may win a concurrent insert. Only the exact
+          // logical operation can replay; a different operation cannot adopt
+          // a previously allocated object key.
+          if (!row) throw new Error("FIXTURE_OBJECT_KEY_CONFLICT");
           checkReservation(row, input);
           return { replay: inserted === 0 };
         }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
@@ -1031,7 +1035,8 @@ async function verify() {
       await assert.rejects(reserve(first, { ...reservation, actor_id: "other-actor" }),
         /FIXTURE_RESERVATION_CONFLICT/);
       await assert.rejects(reserve(first, { ...reservation, operation_id: randomUUID() }),
-        error => error.code === "P2010" && error.meta?.code === "23505");
+        /FIXTURE_OBJECT_KEY_CONFLICT/);
+      assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "1");
 
       await assert.rejects(finalize(first, reservation, true), /FIXTURE_BEFORE_COMMIT/);
       const [rolledBack] = await second.$queryRaw`

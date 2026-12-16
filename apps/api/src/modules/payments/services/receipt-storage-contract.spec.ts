@@ -165,4 +165,135 @@ describe("Receipt create-only storage contract (local fixture)", () => {
     expect(current).toEqual(replacement);
     expect(previous).toEqual(original);
   });
+
+  // Recovery is deliberately sequential in this fixture. The trusted
+  // reservation survives the simulated failed call; no provider is contacted.
+  describe("unknown upload and persistence outcomes", () => {
+    const committed = new Map<string, ReceiptEvidenceBinding>();
+
+    beforeEach(() => {
+      committed.clear();
+    });
+
+    async function reconcile(
+      actor: string | undefined,
+      reservation: ReceiptEvidenceBinding,
+    ): Promise<"MISSING" | "VERIFIED_UNBOUND" | "COMMITTED"> {
+      authorize(actor, reservation.paymentIntentId);
+      assertReceiptEvidenceBindingMatches(reservation, reservation);
+      const existing = committed.get(reservation.evidenceId);
+      if (existing) {
+        assertReceiptEvidenceBindingMatches(existing, reservation);
+      }
+
+      try {
+        await read(actor, reservation, reservation);
+      } catch (error) {
+        if (
+          typeof error === "object" &&
+          error !== null &&
+          "code" in error &&
+          error.code === "ENOENT" &&
+          !existing
+        ) {
+          return "MISSING";
+        }
+        throw error;
+      }
+      return existing ? "COMMITTED" : "VERIFIED_UNBOUND";
+    }
+
+    async function persist(
+      reservation: ReceiptEvidenceBinding,
+      failure: "BEFORE_COMMIT" | "AFTER_COMMIT" | "NONE",
+    ): Promise<void> {
+      if (failure === "BEFORE_COMMIT") {
+        throw new Error("fixture-persistence-failure");
+      }
+      const existing = committed.get(reservation.evidenceId);
+      if (existing) {
+        assertReceiptEvidenceBindingMatches(existing, reservation);
+        return;
+      }
+      committed.set(reservation.evidenceId, reservation);
+      if (failure === "AFTER_COMMIT") {
+        throw new Error("fixture-lost-commit-response");
+      }
+    }
+
+    it("distinguishes a missing object from a completed upload", async () => {
+      const missing = await reconcile("fixture-actor-a", binding);
+      expect(missing).toBe("MISSING");
+      await create("fixture-actor-a", binding, original);
+      const uploaded = await reconcile("fixture-actor-a", binding);
+      expect(uploaded).toBe("VERIFIED_UNBOUND");
+      expect(committed.size).toBe(0);
+    });
+
+    it("recovers a verified orphan without rewriting", async () => {
+      await create("fixture-actor-a", binding, original);
+      const failed = persist(binding, "BEFORE_COMMIT");
+      await expect(failed).rejects.toThrow("fixture-persistence-failure");
+      const observed = await reconcile("fixture-actor-a", binding);
+      expect(observed).toBe("VERIFIED_UNBOUND");
+      await persist(binding, "NONE");
+      expect(await reconcile("fixture-actor-a", binding)).toBe("COMMITTED");
+      expect(writes).toBe(1);
+      expect(committed.size).toBe(1);
+    });
+
+    it("recognizes a commit with a lost response", async () => {
+      await create("fixture-actor-a", binding, original);
+      const failed = persist(binding, "AFTER_COMMIT");
+      await expect(failed).rejects.toThrow("fixture-lost-commit-response");
+      expect(await reconcile("fixture-actor-a", binding)).toBe("COMMITTED");
+      await persist(binding, "NONE");
+      expect(writes).toBe(1);
+      expect(committed.size).toBe(1);
+    });
+
+    it("does not overwrite or bind a partially written object", async () => {
+      const partial = original.subarray(0, 4);
+      await writeFile(join(root, binding.object.key), partial, { flag: "wx" });
+      const outcome = reconcile("fixture-actor-a", binding);
+      await expect(outcome).rejects.toThrow("RECEIPT_BYTE_MISMATCH");
+      const retry = create("fixture-actor-a", binding, original);
+      await expect(retry).rejects.toMatchObject({ code: "EEXIST" });
+      expect(await readFile(join(root, binding.object.key))).toEqual(partial);
+      expect(committed.size).toBe(0);
+    });
+
+    it("does not treat missing committed bytes as a new upload", async () => {
+      await create("fixture-actor-a", binding, original);
+      await persist(binding, "NONE");
+      await rm(join(root, binding.object.key));
+      const outcome = reconcile("fixture-actor-a", binding);
+      await expect(outcome).rejects.toMatchObject({ code: "ENOENT" });
+      expect(committed.size).toBe(1);
+      expect(writes).toBe(1);
+    });
+
+    it("denies conflicting reservations before access", async () => {
+      await create("fixture-actor-a", binding, original);
+      await persist(binding, "NONE");
+      const conflicting = {
+        ...binding,
+        object: createReceiptObjectIdentity(),
+      };
+      const outcome = reconcile("fixture-actor-a", conflicting);
+      await expect(outcome).rejects.toThrow(
+        "RECEIPT_EVIDENCE_BINDING_CONFLICT",
+      );
+      expect(reads).toBe(0);
+      expect(committed.get(binding.evidenceId)).toEqual(binding);
+    });
+
+    it("denies recovery by another actor before reading bytes", async () => {
+      await create("fixture-actor-a", binding, original);
+      const outcome = reconcile("fixture-actor-b", binding);
+      await expect(outcome).rejects.toThrow("RECEIPT_ACCESS_DENIED");
+      expect(reads).toBe(0);
+      expect(committed.size).toBe(0);
+    });
+  });
 });

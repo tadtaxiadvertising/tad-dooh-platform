@@ -166,7 +166,6 @@ describe("Receipt create-only storage contract (local fixture)", () => {
     expect(previous).toEqual(original);
   });
 
-
   // Recovery is deliberately sequential in this fixture. The trusted
   // reservation survives the simulated failed call; no provider is contacted.
   describe("unknown upload and persistence outcomes", () => {
@@ -191,7 +190,8 @@ describe("Receipt create-only storage contract (local fixture)", () => {
         await read(actor, reservation, reservation);
       } catch (error) {
         if (
-          error instanceof Error &&
+          typeof error === "object" &&
+          error !== null &&
           "code" in error &&
           error.code === "ENOENT" &&
           !existing
@@ -281,9 +281,7 @@ describe("Receipt create-only storage contract (local fixture)", () => {
         object: createReceiptObjectIdentity(),
       };
       const outcome = reconcile("fixture-actor-a", conflicting);
-      await expect(outcome).rejects.toThrow(
-        "RECEIPT_EVIDENCE_BINDING_CONFLICT",
-      );
+      await expect(outcome).rejects.toThrow("RECEIPT_EVIDENCE_BINDING_CONFLICT");
       expect(reads).toBe(0);
       expect(committed.get(binding.evidenceId)).toEqual(binding);
     });

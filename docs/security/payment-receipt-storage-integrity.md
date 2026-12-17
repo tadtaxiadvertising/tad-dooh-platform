@@ -213,3 +213,30 @@ or actual provider object recovery. Invalidated evidence versions require a
 separate reconciliation/new-version policy; do not overwrite historical bindings.
 No production migration, runtime wiring, storage provisioning or release-hold
 change is authorized.
+
+## Disposable review-task CAS rehearsal
+
+The reservation additionally binds the exact pending payment review task ID.
+Fresh finalization locks reservation, evidence, matching pending review tasks
+and intent in that order; exactly one pending task must match the captured ID.
+After the financial tuple and revision checks, its payload must equal the
+canonical service snapshot (intent, file URL, amount, currency, type, nullable
+lead and evidence version). No task, evidence or financial row is modified by
+the finalizer. A historical committed replay is not fresh review authorization.
+
+The fixture checks absent, resolved, replaced and duplicate tasks; every
+canonical payload field, extra and null payloads, tampered retry IDs, and actual
+row-lock races in both orders. After the deliberate duplicate regressions have
+run, only their extra synthetic rows are removed, and a partial unique index
+on pending PAYMENT_VERIFICATION tasks for PaymentEvidence entities is added
+in the disposable database. It rejects duplicate inserts and reopening a second
+pending task, including contention between two independent clients. Historical
+resolved rows remain allowed. Existing runtime submit/review race regressions
+exercise the new task lock order.
+
+The index is not a production migration or a cleanup policy for real duplicates.
+Task identity and equality CAS do not detect task payload ABA, privileged bypass,
+or stale capture spanning multiple reads. Production requires authoritative
+ownership, trusted atomic capture, provider recovery, review-task history and
+an approved expand/backfill/constraint plan. No deployment, schema pin, runtime
+wiring, storage provisioning or release hold change is authorized.

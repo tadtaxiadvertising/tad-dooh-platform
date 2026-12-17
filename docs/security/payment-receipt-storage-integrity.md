@@ -109,3 +109,27 @@ state and exact evidence version. Object I/O stays outside the financial
 transaction. Retention and cleanup of orphaned or partial objects require a
 separately reviewed policy and reconciliation with all live references.
 No runtime, migration, storage provisioning or release hold changes here.
+
+## Disposable PostgreSQL reservation rehearsal
+
+The payment-evidence-prisma fixture now creates an experimental table only
+after the existing runtime and ownership regressions. It is not a migration
+or production model. Two independent clients exercise unique operation and
+object keys, same-operation replay, conflicting actor or digest, rollback
+before commitment, and exactly one finalization with a stable commit time.
+Replacement or terminal review of evidence denies a new finalization.
+A committed replay returns the prior reservation result, not authorization
+for fresh reads or a current financial decision.
+
+The experiment locks reservation, then evidence, then payment intent; it
+never acquires an intent lock before waiting on evidence. It leaves payment,
+review task and evidence unchanged. The current writers lock evidence,
+review task, then intent; any real writer updating the task must preserve
+that order. This experiment does not race the real submit/review writers
+against finalization and does not implement financial-term CAS or actual
+evidence publication. Before deployment, verify those races, full tuple
+comparison, unique evidence-version binding, authenticated reservation
+resolution, durable verified object provenance, and recovery of ambiguous
+provider outcomes. The synthetic digest is computed before the transaction;
+it is not evidence of a real private storage object. No schema pin, migration,
+runtime call site or release hold change is authorized.

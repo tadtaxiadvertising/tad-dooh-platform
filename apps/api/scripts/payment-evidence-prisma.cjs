@@ -2846,10 +2846,40 @@ async function verify() {
         assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "20");
         console.log("PASS fixture financial driver link: unique subject, rollback, reassignment and stale identity denial");
 
+        // Fixture-only generation on the real Driver row. No runtime schema change.
+        await sql(`ALTER TABLE drivers ADD COLUMN fixture_identity_generation
+          bigint NOT NULL DEFAULT 0 CHECK (fixture_identity_generation >= 0)`);
+        await sql(`CREATE FUNCTION fixture_advance_identity_generation()
+          RETURNS trigger LANGUAGE plpgsql AS $fixture_generation$
+          BEGIN
+            IF TG_OP = 'DELETE' THEN
+              RAISE EXCEPTION 'FIXTURE_IDENTITY_HISTORY_IMMUTABLE';
+            ELSIF TG_OP = 'INSERT' THEN
+              IF NEW.fixture_identity_generation <> 0 THEN
+                RAISE EXCEPTION 'FIXTURE_IDENTITY_HISTORY_IMMUTABLE';
+              END IF;
+              RETURN NEW;
+            END IF;
+            IF NEW.id IS DISTINCT FROM OLD.id OR
+              NEW.fixture_identity_generation IS DISTINCT FROM OLD.fixture_identity_generation THEN
+              RAISE EXCEPTION 'FIXTURE_IDENTITY_HISTORY_IMMUTABLE';
+            END IF;
+            IF NEW.auth_user_id IS DISTINCT FROM OLD.auth_user_id THEN
+              NEW.fixture_identity_generation := OLD.fixture_identity_generation + 1;
+            END IF;
+            RETURN NEW;
+          END;
+          $fixture_generation$`);
+        await sql(`CREATE TRIGGER fixture_identity_generation_guard
+          BEFORE INSERT OR UPDATE OR DELETE ON drivers FOR EACH ROW
+          EXECUTE FUNCTION fixture_advance_identity_generation()`);
+
         // Synthetic authority only: deliberately not a replica of auth.sessions.
         await sql(`CREATE TABLE fixture_financial_sessions (
           session_id uuid PRIMARY KEY,
           auth_user_id uuid NOT NULL,
+          driver_id text NOT NULL REFERENCES drivers(id) ON DELETE RESTRICT ON UPDATE RESTRICT,
+          identity_generation bigint NOT NULL CHECK (identity_generation >= 0),
           valid_until timestamptz NOT NULL,
           revoked_at timestamptz,
           revoked_by text,
@@ -2863,8 +2893,8 @@ async function verify() {
               RAISE EXCEPTION 'FIXTURE_SESSION_HISTORY_IMMUTABLE';
             END IF;
             IF OLD.revoked_at IS NOT NULL OR NEW.revoked_at IS NULL OR
-              ROW(OLD.session_id, OLD.auth_user_id, OLD.valid_until)
-              IS DISTINCT FROM ROW(NEW.session_id, NEW.auth_user_id, NEW.valid_until) THEN
+              ROW(OLD.session_id, OLD.auth_user_id, OLD.driver_id, OLD.identity_generation, OLD.valid_until)
+              IS DISTINCT FROM ROW(NEW.session_id, NEW.auth_user_id, NEW.driver_id, NEW.identity_generation, NEW.valid_until) THEN
               RAISE EXCEPTION 'FIXTURE_SESSION_HISTORY_IMMUTABLE';
             END IF;
             RETURN NEW;
@@ -2875,12 +2905,23 @@ async function verify() {
           EXECUTE FUNCTION fixture_guard_financial_session()`);
 
         async function enrollSession(client, subject, expiry = new Date(Date.now() + 600000)) {
+          // Trusted fixture enrollment only, always a new session ID. Never
+          // repair or re-enroll an old bearer using the current generation.
           const id = randomUUID();
-          await client.$executeRaw`
-            INSERT INTO fixture_financial_sessions (session_id, auth_user_id, valid_until)
-            VALUES (${id}::uuid, ${subject}::uuid, ${expiry}::timestamptz)
-          `;
-          return { authUserId: subject, sessionId: id };
+          return client.$transaction(async tx => {
+            const [driver] = await tx.$queryRaw`
+              SELECT id, fixture_identity_generation FROM drivers
+              WHERE auth_user_id = ${subject} FOR SHARE
+            `;
+            if (!driver) throw new Error("FIXTURE_SESSION_ACCESS_DENIED");
+            await tx.$executeRaw`
+              INSERT INTO fixture_financial_sessions
+                (session_id, auth_user_id, driver_id, identity_generation, valid_until)
+              VALUES (${id}::uuid, ${subject}::uuid, ${driver.id},
+                ${driver.fixture_identity_generation}::bigint, ${expiry}::timestamptz)
+            `;
+            return { authUserId: subject, sessionId: id };
+          }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
         }
 
         async function readSession(client, identity, lock = false) {
@@ -2894,10 +2935,12 @@ async function verify() {
           }
           // Evaluate expiry after any lock wait, using the database clock.
           const [row] = await client.$queryRaw`
-            SELECT auth_user_id AS "authUserId", session_id AS "sessionId",
-              (revoked_at IS NULL AND valid_until > clock_timestamp()) AS active
-            FROM fixture_financial_sessions
-            WHERE session_id = ${identity.sessionId}::uuid AND auth_user_id = ${identity.authUserId}::uuid
+            SELECT s.auth_user_id AS "authUserId", s.session_id AS "sessionId", s.driver_id AS "entityId",
+              (s.revoked_at IS NULL AND s.valid_until > clock_timestamp()
+                AND d.auth_user_id IS NOT DISTINCT FROM s.auth_user_id::text
+                AND d.fixture_identity_generation = s.identity_generation) AS active
+            FROM fixture_financial_sessions s JOIN drivers d ON d.id = s.driver_id
+            WHERE s.session_id = ${identity.sessionId}::uuid AND s.auth_user_id = ${identity.authUserId}::uuid
           `;
           if (!row || row.active !== true) throw new Error("FIXTURE_SESSION_ACCESS_DENIED");
           return row;
@@ -2932,7 +2975,7 @@ async function verify() {
         // remain separate; this is not a production endpoint.
         const sessionPrincipal = { role: "DRIVER", id: unlinked.id };
         await enrollFixtureAccess(first, sessionPrincipal);
-        const otherSession = await enrollSession(first, authA);
+        let otherSession = await enrollSession(first, authA);
         const expiredSession = await enrollSession(first, authA, new Date(Date.now() - 60000));
         const foreignSession = await enrollSession(first, authB);
         await assert.rejects(readSession(second, expiredSession), /FIXTURE_SESSION_ACCESS_DENIED/);
@@ -2952,6 +2995,7 @@ async function verify() {
               if (link.kind !== "driver-auth-link") return link;
               try {
                 const current = await readSession(client, identity);
+                if (current.entityId !== identity.entityId) return { kind: "denied" };
                 await assertActivePrincipal(client, sessionPrincipal);
                 return { kind: "verified", link, session: current, accessActive: true };
               } catch (error) {
@@ -2966,7 +3010,8 @@ async function verify() {
         function sessionHooks(identity, hooks = {}) {
           return { principal: sessionPrincipal, async beforeAccess(tx) {
             if (hooks.beforeEvidence) await hooks.beforeEvidence(tx);
-            await readSession(tx, identity, true);
+            const current = await readSession(tx, identity, true);
+            if (current.entityId !== sessionPrincipal.id) throw new Error("FIXTURE_SESSION_ACCESS_DENIED");
             // FOR SHARE conflicts with a real non-key or key-changing UPDATE.
             // Use the actual Driver row, not a separate synthetic link lock.
             const rows = await tx.$queryRaw`
@@ -2975,6 +3020,8 @@ async function verify() {
               FOR SHARE
             `;
             if (rows.length !== 1) throw new Error("FIXTURE_SESSION_ACCESS_DENIED");
+            // An A->B->A writer may have committed while we waited for Driver.
+            await readSession(tx, identity);
             const link = await resolveFinancialDriverLink(tx, identity.authUserId, sessionPrincipal.id);
             if (link.kind !== "driver-auth-link") throw new Error("FIXTURE_SESSION_ACCESS_DENIED");
             if (hooks.afterEvidence) await hooks.afterEvidence(tx);
@@ -3122,6 +3169,11 @@ async function verify() {
               await tx.driver.update({ where: { id: linkedA.id }, data: { authUserId: null } });
               await tx.driver.update({ where: { id: unlinked.id }, data: { authUserId: authA } });
             });
+            assert.deepEqual(await verifySessionIdentity(otherSession), { kind: "denied", status: 403 });
+            await assert.rejects(sessionCapture(second, otherSession, raceRequest), /FIXTURE_SESSION_ACCESS_DENIED/);
+            if (binding) await assert.rejects(sessionFinalize(second, otherSession, binding), /FIXTURE_SESSION_ACCESS_DENIED/);
+            // Only fresh trusted enrollment can bind the new generation.
+            otherSession = await enrollSession(first, authA);
             assert.equal((await verifySessionIdentity(otherSession)).kind, "identity-verified");
           }
         }
@@ -3182,10 +3234,81 @@ async function verify() {
           assert.deepEqual(await verifySessionIdentity(expiring), { kind: "denied", status: 403 });
         }
         console.log("PASS fixture financial identity revalidation: Driver row lock races, expiry after financial waits and replay rollback");
+        // Generation advances on every actual link change, not unrelated or
+        // no-op updates. Aborted changes must roll back the generation too.
+        const generation = async client => (await client.$queryRaw`
+          SELECT fixture_identity_generation AS generation FROM drivers WHERE id = ${unlinked.id}
+        `)[0].generation;
+        const initialGeneration = await generation(first);
+        await first.driver.update({ where: { id: unlinked.id }, data: {
+          authUserId: authA, fullName: "Fixture unchanged financial link",
+        } });
+        assert.equal(await generation(second), initialGeneration);
+        await assert.rejects(first.$transaction(async tx => {
+          await tx.driver.update({ where: { id: unlinked.id }, data: { authUserId: null } });
+          assert.equal(await generation(tx), initialGeneration + 1n);
+          assert.equal(await generation(second), initialGeneration);
+          await assert.rejects(readSession(tx, otherSession), /FIXTURE_SESSION_ACCESS_DENIED/);
+          throw new Error("FIXTURE_GENERATION_ROLLBACK");
+        }), /FIXTURE_GENERATION_ROLLBACK/);
+        assert.equal(await generation(second), initialGeneration);
+        assert.equal((await verifySessionIdentity(otherSession)).kind, "identity-verified");
+
+        // Explicit reset, forward tampering and row deletion are denied.
+        for (const value of [0n, initialGeneration + 1n]) {
+          await assert.rejects(second.$executeRaw`
+            UPDATE drivers SET fixture_identity_generation = ${value}::bigint WHERE id = ${unlinked.id}
+          `, /FIXTURE_IDENTITY_HISTORY_IMMUTABLE/);
+        }
+        await assert.rejects(second.$executeRaw`
+          DELETE FROM drivers WHERE id = ${unlinked.id}
+        `, /FIXTURE_IDENTITY_HISTORY_IMMUTABLE/);
+        await assert.rejects(second.$executeRaw`
+          UPDATE fixture_financial_sessions SET identity_generation = identity_generation + 1,
+            revoked_at = clock_timestamp(), revoked_by = 'fixture-tamper'
+          WHERE session_id = ${otherSession.sessionId}::uuid
+        `, /FIXTURE_SESSION_HISTORY_IMMUTABLE/);
+
+        // Two actual row changes in one transaction restore the exact link
+        // but must invalidate the old session even for a historical replay.
+        const abaLead = await lead("DRIVER");
+        const abaPayment = await payment(abaLead, "DRIVER_SUBSCRIPTION");
+        await assignAttestedOwner(first, abaPayment, sessionPrincipal, attestation);
+        const abaRequest = { ...captureRequest(abaPayment), actor_id: principalActor(sessionPrincipal) };
+        const abaBefore = await financialSnapshot(abaPayment);
+        const abaBinding = (await sessionCapture(first, otherSession, abaRequest)).binding;
+        const committed = await sessionFinalize(first, otherSession, abaBinding);
+        const staleSession = otherSession;
+        const writer = hooks => first.$transaction(async tx => {
+          if (hooks.beforeEvidence) await hooks.beforeEvidence(tx);
+          await tx.driver.update({ where: { id: unlinked.id }, data: { authUserId: null } });
+          await tx.driver.update({ where: { id: unlinked.id }, data: { authUserId: authA } });
+          assert.equal(await generation(tx), initialGeneration + 2n);
+          if (hooks.afterEvidence) await hooks.afterEvidence(tx);
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+        const operation = hooks => sessionFinalize(second, staleSession, abaBinding, hooks);
+        const [holder, waiter] = await raceOnRow(writer, operation);
+        assert.equal(holder.status, "fulfilled");
+        assert.equal(waiter.status, "rejected");
+        assert.equal(waiter.reason.message, "FIXTURE_SESSION_ACCESS_DENIED");
+        assert.equal(await generation(second), initialGeneration + 2n);
+        assert.deepEqual(await resolveFinancialDriverLink(second, authA, unlinked.id),
+          { kind: "driver-auth-link", authUserId: authA, entityId: unlinked.id });
+        assert.deepEqual(await verifySessionIdentity(staleSession), { kind: "denied", status: 403 });
+        await assert.rejects(sessionCapture(second, staleSession, abaRequest), /FIXTURE_SESSION_ACCESS_DENIED/);
+        await assert.rejects(sessionFinalize(second, staleSession, abaBinding), /FIXTURE_SESSION_ACCESS_DENIED/);
+        otherSession = await enrollSession(first, authA);
+        assert.notEqual(otherSession.sessionId, staleSession.sessionId);
+        assert.equal((await verifySessionIdentity(otherSession)).kind, "identity-verified");
+        assert.deepEqual(await sessionFinalize(second, otherSession, abaBinding),
+          { replay: true, committedAt: committed.committedAt });
+        assert.deepEqual(await financialSnapshot(abaPayment), abaBefore);
+        await verifyCommission(abaLead, 0);
+        console.log("PASS fixture financial identity generation: ABA denial, immutable generation, rollback and fresh-session replay");
         await revokeFixtureAccess(first, sessionPrincipal, "fixture-security-operator", "fixture-account-wide-revoke");
         assert.deepEqual(await verifySessionIdentity(otherSession), { kind: "denied", status: 403 });
-        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "75");
-        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "23");
+        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "76");
+        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "24");
         console.log("PASS fixture financial session authority: subject, expiry, independent sessions, revocation races and historical replay");
       } finally {
         await fs.promises.rm(recoveryRoot, { recursive: true });

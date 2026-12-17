@@ -475,3 +475,36 @@ not establish payment ownership from the onboarding receipt. Expiry while
 waiting on an Advertiser financial lock and the real writer lock order
 remain to be verified. No schema migration, runtime registration, route,
 production data, credential or release hold changes.
+
+### Disposable session-gated receipt file access
+
+The Driver and Advertiser financial fixtures now exercise local receipt
+creation, byte observation and recovery with their existing session and
+identity-generation gates. Short authorization transactions check the exact
+actor, reservation, attested owner, current session, source generations and
+account access before and after local I/O. No authorization or financial
+row locks are held during file reads or writes. The recovery finalizer
+receives the same session hooks, rather than reverting to an account-only
+check. Earlier account-only fixture cases remain separate; they are not an
+allowed production fallback.
+
+For each role the common regression checks absent-session and wrong-actor
+denial before any I/O, missing-file observation, revocation immediately
+after an actual create-only write and during a read stream, denied subsequent
+access from the revoked sessions, preservation of the exact immutable bytes,
+duplicate-create rejection, rollback of finalization and authorized recovery
+and replay from a different current session. Financial snapshots and
+commissions remain unchanged; the file-write result and read observation are
+not returned successfully after detected revocation.
+
+The post-write barrier deliberately models revocation after bytes have
+already been persisted, not cancellation of an in-flight remote upload.
+A successful physical write cannot be recalled; the object remains in the
+isolated directory for independently authorized recovery. No bytes are
+returned to a caller by the observation helper. Pre/post checks do not
+provide atomic authorization over external I/O or guarantee that a
+revocation cannot occur between the check and opening the file. Provider
+object/version identity, upload capability lifetime, interrupted transfer
+semantics, quarantine/retention, actual session authority and private
+production Storage policies remain unproven. No live Storage access,
+migration, endpoint registration or release hold change is introduced.

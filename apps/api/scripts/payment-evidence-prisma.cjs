@@ -2284,19 +2284,40 @@ async function verify() {
           return prior.binding;
         }
 
-        async function createLocal(client, actor, request, content, principal) {
-          const binding = await loadRecoveryBinding(client, actor, request, principal);
+        // Short authorization transaction only. No object I/O while holding
+        // identity, account or financial locks. Session hooks are mandatory
+        // for the new session-gated path; historical fixture calls stay separate.
+        async function checkLocalAccess(client, actor, request, principal, hooks) {
+          if (!hooks) return loadRecoveryBinding(client, actor, request, principal);
+          if (!principal || hooks.principal !== principal || !hooks.beforeAccess || !hooks.beforeResult)
+            throw new Error("FIXTURE_RECOVERY_ACCESS_DENIED");
+          return client.$transaction(async tx => {
+            await lockPrincipalAccess(tx, hooks);
+            const binding = await loadRecoveryBinding(tx, actor, request, principal);
+            await hooks.beforeResult(tx);
+            return binding;
+          }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+        }
+
+        async function createLocal(client, actor, request, content, principal, options = {}) {
+          const binding = await checkLocalAccess(client, actor, request, principal, options.hooks);
           const measured = await measureReceiptBytes((async function* () { yield content; })(), 1024);
           assertReceiptBytesMatch(measured, { size: binding.size_bytes, sha256: binding.digest });
           const filename = localObject(binding);
-          await assertOwnerBinding(client, principal, binding);
+          if (options.hooks) await checkLocalAccess(client, actor, request, principal, options.hooks);
+          else await assertOwnerBinding(client, principal, binding);
           writes += 1;
           await fs.promises.writeFile(filename, content, { flag: "wx" });
-          await assertOwnerBinding(client, principal, binding);
+          // Test-only barrier after the actual create-only write. Revocation
+          // cannot recall persisted bytes; deny the result and leave the
+          // immutable object for an independently authorized recovery.
+          if (options.afterWrite) await options.afterWrite();
+          if (options.hooks) await checkLocalAccess(client, actor, request, principal, options.hooks);
+          else await assertOwnerBinding(client, principal, binding);
         }
 
-        async function observeRecovery(client, actor, request, open = fs.createReadStream, principal) {
-          const binding = await loadRecoveryBinding(client, actor, request, principal);
+        async function observeRecovery(client, actor, request, open = fs.createReadStream, principal, hooks) {
+          const binding = await checkLocalAccess(client, actor, request, principal, hooks);
           const filename = localObject(binding);
           reads += 1;
           let missing = false;
@@ -2313,7 +2334,8 @@ async function verify() {
             SELECT * FROM fixture_receipt_reservations WHERE operation_id = ${binding.operation_id}
           `;
           checkReservation(stored, binding);
-          await assertOwnerBinding(client, principal, stored);
+          if (hooks) await checkLocalAccess(client, actor, request, principal, hooks);
+          else await assertOwnerBinding(client, principal, stored);
           if (missing) {
             if (stored.committed_at) throw new Error("FIXTURE_COMMITTED_BYTES_MISSING");
             return { state: "MISSING_OBSERVATION" };
@@ -2323,12 +2345,12 @@ async function verify() {
             : { state: "VERIFIED_UNBOUND", binding };
         }
 
-        async function recoverVerified(client, actor, request, failBeforeCommit = false, principal) {
-          const observation = await observeRecovery(client, actor, request, fs.createReadStream, principal);
+        async function recoverVerified(client, actor, request, failBeforeCommit = false, principal, options = {}) {
+          const observation = await observeRecovery(client, actor, request, options.open || fs.createReadStream, principal, options.hooks);
           if (observation.state === "MISSING_OBSERVATION") return observation;
           // The local fixture assumes create-only immutable bytes. The
           // finalizer revalidates the financial snapshot under its own locks.
-          return finalize(client, observation.binding, failBeforeCommit, { principal });
+          return finalize(client, observation.binding, failBeforeCommit, options.hooks || { principal });
         }
 
         // Lose the successful capture response; a fresh database client must
@@ -3305,10 +3327,92 @@ async function verify() {
         assert.deepEqual(await financialSnapshot(abaPayment), abaBefore);
         await verifyCommission(abaLead, 0);
         console.log("PASS fixture financial identity generation: ABA denial, immutable generation, rollback and fresh-session replay");
+        // Reuse the same local-byte authorization regression for both roles.
+        // All identities and bytes are synthetic, and the real file writes
+        // remain create-only in the disposable recovery directory.
+        async function exerciseSessionFiles({ principal, type, enroll, revoke, hooksFor, errorPattern }) {
+          const fileLead = await lead(type === "DRIVER_SUBSCRIPTION" ? "DRIVER" : "ADVERTISER");
+          const filePayment = await payment(fileLead, type);
+          await assignAttestedOwner(first, filePayment, principal, attestation);
+          const input = { ...captureRequest(filePayment), actor_id: principalActor(principal) };
+          const before = await financialSnapshot(filePayment);
+          const writer = await enroll(), reader = await enroll(), recovery = await enroll();
+          const writerHooks = hooksFor(writer), readerHooks = hooksFor(reader), recoveryHooks = hooksFor(recovery);
+          const binding = (await captureAndReserve(first, input, writerHooks)).binding;
+
+          // Revocation before opening bytes must not increment the I/O counters.
+          const absent = { ...writer, sessionId: randomUUID() };
+          const initial = { reads, writes };
+          await assert.rejects(createLocal(second, input.actor_id, input, bytes, principal, { hooks: hooksFor(absent) }), errorPattern);
+          await assert.rejects(observeRecovery(second, input.actor_id, input, fs.createReadStream, principal, hooksFor(absent)), errorPattern);
+          await assert.rejects(recoverVerified(second, input.actor_id, input, false, principal, { hooks: hooksFor(absent) }), errorPattern);
+          await assert.rejects(createLocal(second, "fixture-other-actor", input, bytes, principal, { hooks: writerHooks }), /FIXTURE_RECOVERY_ACCESS_DENIED/);
+          assert.deepEqual({ reads, writes }, initial);
+          assert.deepEqual(await observeRecovery(second, input.actor_id, input, fs.createReadStream, principal, writerHooks), { state: "MISSING_OBSERVATION" });
+
+          // An actual write can complete before the revoke is observed. No
+          // successful response or finalization is allowed in that session.
+          await assert.rejects(createLocal(first, input.actor_id, input, bytes, principal, {
+            hooks: writerHooks, afterWrite: async () => { await revoke(writer); },
+          }), errorPattern);
+          assert.equal(writes, initial.writes + 1);
+          assert.deepEqual(await fs.promises.readFile(localObject(binding)), bytes);
+          const [uncommitted] = await second.$queryRaw`
+            SELECT committed_at FROM fixture_receipt_reservations WHERE operation_id = ${input.operation_id}
+          `;
+          assert.equal(uncommitted.committed_at, null);
+          const afterWrite = { reads, writes };
+          await assert.rejects(recoverVerified(recoveredClient, input.actor_id, input, false, principal, { hooks: writerHooks }), errorPattern);
+          await assert.rejects(createLocal(recoveredClient, input.actor_id, input, bytes, principal, { hooks: writerHooks }), errorPattern);
+          assert.deepEqual({ reads, writes }, afterWrite);
+
+          // A different active session can read the immutable bytes, but
+          // revocation during the stream suppresses observation and commit.
+          await assert.rejects(recoverVerified(first, input.actor_id, input, false, principal, {
+            hooks: readerHooks, open: async function* (filename) {
+              const data = await fs.promises.readFile(filename);
+              await revoke(reader);
+              yield data;
+            },
+          }), errorPattern);
+          const [stillPending] = await recoveredClient.$queryRaw`
+            SELECT committed_at FROM fixture_receipt_reservations WHERE operation_id = ${input.operation_id}
+          `;
+          assert.equal(stillPending.committed_at, null);
+          const afterRead = { reads, writes };
+          await assert.rejects(observeRecovery(recoveredClient, input.actor_id, input, fs.createReadStream, principal, readerHooks), errorPattern);
+          await assert.rejects(recoverVerified(recoveredClient, input.actor_id, input, false, principal, { hooks: readerHooks }), errorPattern);
+          assert.deepEqual({ reads, writes }, afterRead);
+
+          // Recover only using a fresh authorized session and exact bytes.
+          // A duplicate create must never overwrite the retained object.
+          await assert.rejects(createLocal(recoveredClient, input.actor_id, input, bytes, principal, { hooks: recoveryHooks }),
+            error => error.code === "EEXIST");
+          assert.deepEqual(await fs.promises.readFile(localObject(binding)), bytes);
+          const observed = await observeRecovery(recoveredClient, input.actor_id, input, fs.createReadStream, principal, recoveryHooks);
+          assert.equal(observed.state, "VERIFIED_UNBOUND");
+          assert.deepEqual(observed.binding, binding);
+          await assert.rejects(recoverVerified(recoveredClient, input.actor_id, input, true, principal, { hooks: recoveryHooks }), /FIXTURE_BEFORE_COMMIT/);
+          const completed = await recoverVerified(recoveredClient, input.actor_id, input, false, principal, { hooks: recoveryHooks });
+          assert.equal(completed.replay, false);
+          assert.deepEqual(await recoverVerified(second, input.actor_id, input, false, principal, { hooks: recoveryHooks }),
+            { replay: true, committedAt: completed.committedAt });
+          await assert.rejects(recoverVerified(second, input.actor_id, input, false, principal, { hooks: writerHooks }), errorPattern);
+          assert.deepEqual(await financialSnapshot(filePayment), before);
+          await verifyCommission(fileLead, 0);
+        }
+
+        await exerciseSessionFiles({
+          principal: sessionPrincipal, type: "DRIVER_SUBSCRIPTION",
+          enroll: () => enrollSession(first, authA),
+          revoke: identity => revokeSession(second, identity, "fixture-file-session-operator"),
+          hooksFor: sessionHooks, errorPattern: /FIXTURE_SESSION_ACCESS_DENIED/,
+        });
+        console.log("PASS fixture driver session file access: pre-I/O denial, mid-write/read revocation and authorized recovery");
         await revokeFixtureAccess(first, sessionPrincipal, "fixture-security-operator", "fixture-account-wide-revoke");
         assert.deepEqual(await verifySessionIdentity(otherSession), { kind: "denied", status: 403 });
-        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "76");
-        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "24");
+        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "77");
+        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "25");
         console.log("PASS fixture financial session authority: subject, expiry, independent sessions, revocation races and historical replay");
 
         // Compose the real onboarding receipt and resolver with the same
@@ -3538,12 +3642,19 @@ async function verify() {
           }
           assert.deepEqual(await financialSnapshot(abaPayment), abaBefore);
           await verifyCommission(abaLead, 0);
+          await exerciseSessionFiles({
+            principal: composedPrincipal, type: "ADVERTISER_CAMPAIGN",
+            enroll: () => enrollAdvertiser(first),
+            revoke: identity => revokeAdvertiser(second, identity),
+            hooksFor: advertiserHooks, errorPattern: /FIXTURE_ADVERTISER_AUTHORITY_DENIED/,
+          });
+          console.log("PASS fixture advertiser session file access: pre-I/O denial, mid-write/read revocation and authorized recovery");
           await revokeFixtureAccess(first, composedPrincipal, "fixture-security-operator", "fixture-composed-account-revoked");
           assert.deepEqual(await verifyAdvertiser(current), { kind: "denied", status: 403 });
           await assert.rejects(capture(second, current, abaInput), /FIXTURE_OWNER_ACCESS_DENIED/);
           await assert.rejects(finish(second, current, abaBinding), /FIXTURE_OWNER_ACCESS_DENIED/);
-          assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "80");
-          assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "26");
+          assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "82");
+          assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "28");
           assert.deepEqual(JSON.parse((await first.idempotencyKey.findUniqueOrThrow({ where: { key: correlation } })).response), JSON.parse(receipt.response));
           console.log("PASS fixture advertiser financial composition: actual onboarding, session revocation races, source ABA and historical replay");
         }

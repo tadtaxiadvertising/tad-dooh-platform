@@ -302,6 +302,152 @@ async function verify() {
     assert.equal(await first.idempotencyKey.count(), 1009);
     console.log("PASS bounded read-only reconciliation report: missing links, malformed receipts, aged locks, scope and overflow");
 
+    // Use a real committed receipt from OnboardingService. The independent
+    // authority is a disposable reviewed-link registry, not a live backfill.
+    const { resolveFinancialAdvertiserLink } = require("../src/modules/auth/financial-advertiser-link.ts");
+    const { FinancialOwnerIdentityAdapter } = require("../src/modules/auth/financial-owner-identity.adapter.ts");
+    await sql(`CREATE TABLE fixture_advertiser_links (
+      auth_user_id uuid PRIMARY KEY,
+      advertiser_id uuid NOT NULL UNIQUE REFERENCES advertisers(id),
+      correlation text NOT NULL UNIQUE REFERENCES idempotency_keys(key)
+    )`);
+    const subject = provisioned[0], correlation = storageKey(attempt);
+    const expected = { authUserId: subject, entityId: advertiserId, correlation };
+    const denied = { kind: "denied" };
+    const linked = { kind: "advertiser-committed-link", ...expected };
+    const authority = client => ({
+      async readUniqueLink(link) {
+        const rows = await client.$queryRaw`
+          SELECT auth_user_id AS "authUserId", advertiser_id AS "entityId", correlation
+          FROM fixture_advertiser_links
+          WHERE auth_user_id = ${link.authUserId}::uuid
+             OR advertiser_id = ${link.entityId}::uuid OR correlation = ${link.correlation}
+          LIMIT 2
+        `;
+        return rows.length === 1 ? rows[0] : null;
+      },
+    });
+    const resolve = (client, input = expected) => resolveFinancialAdvertiserLink(
+      client, authority(client), input.authUserId, input.entityId, input.correlation);
+    assert.deepEqual(await resolve(second), denied);
+    await first.$executeRaw`
+      INSERT INTO fixture_advertiser_links (auth_user_id, advertiser_id, correlation)
+      VALUES (${subject}::uuid, ${advertiserId}::uuid, ${correlation})
+    `;
+    assert.deepEqual(await resolve(second), linked);
+    for (const input of [
+      { ...expected, authUserId: randomUUID() },
+      { ...expected, entityId: randomUUID() },
+      { ...expected, correlation: storageKey(randomUUID()) },
+      { ...expected, correlation: undefined },
+      { ...expected, correlation: "x".repeat(64) },
+    ]) assert.deepEqual(await resolve(second, input), denied);
+    assert.deepEqual(await resolveFinancialAdvertiserLink(second, {
+      readUniqueLink: async () => { throw new Error("fixture authority unavailable"); },
+    }, subject, advertiserId, correlation), { kind: "unavailable" });
+
+    // Same-role claims and a second plausible receipt cannot establish a new
+    // reviewed association. All three columns independently enforce uniqueness.
+    const other = await first.advertiser.create({ data: {
+      companyName: "Synthetic alternate advertiser", contactName: "Fixture",
+      email: "financial-link-other@example.invalid",
+    } });
+    const otherAuth = randomUUID(), otherKey = storageKey(randomUUID());
+    await first.idempotencyKey.create({ data: {
+      ...reservationData, key: otherKey, requestHash: marker.requestHash,
+      isLocked: false, response: JSON.stringify({
+        state: "COMMITTED", authUserId: otherAuth,
+        advertiserId: advertiserId, campaignId: campaign.id,
+      }),
+    } });
+    await assert.rejects(second.$executeRaw`
+      INSERT INTO fixture_advertiser_links (auth_user_id, advertiser_id, correlation)
+      VALUES (${otherAuth}::uuid, ${advertiserId}::uuid, ${otherKey})
+    `, error => error.code === "P2010" && error.meta?.code === "23505");
+    await assert.rejects(second.$executeRaw`
+      INSERT INTO fixture_advertiser_links (auth_user_id, advertiser_id, correlation)
+      VALUES (${subject}::uuid, ${other.id}::uuid, ${otherKey})
+    `, error => error.code === "P2010" && error.meta?.code === "23505");
+    await assert.rejects(second.$executeRaw`
+      INSERT INTO fixture_advertiser_links (auth_user_id, advertiser_id, correlation)
+      VALUES (${otherAuth}::uuid, ${other.id}::uuid, ${correlation})
+    `, error => error.code === "P2010" && error.meta?.code === "23505");
+    assert.deepEqual(await resolve(second, {
+      authUserId: otherAuth, entityId: advertiserId, correlation: otherKey,
+    }), denied);
+    assert.deepEqual(await resolve(second), linked);
+
+    // Exact committed receipt and associated campaign must still agree.
+    for (const data of [
+      { isLocked: true },
+      { requestHash: "wrong-protocol" },
+      { path: "/other" },
+      { driverId: "other-namespace" },
+      { method: "GET" },
+      { response: null },
+      { response: "{broken" },
+      { response: " ".repeat(4097) },
+      { response: JSON.stringify({ ...JSON.parse(marker.response), state: "PENDING" }) },
+      { response: JSON.stringify({ ...JSON.parse(marker.response), authUserId: otherAuth }) },
+      { response: JSON.stringify({ ...JSON.parse(marker.response), advertiserId: other.id }) },
+      { response: JSON.stringify({ ...JSON.parse(marker.response), campaignId: randomUUID() }) },
+    ]) {
+      await assert.rejects(first.$transaction(async tx => {
+        await tx.idempotencyKey.update({ where: { key: correlation }, data });
+        assert.deepEqual(await resolve(tx), denied);
+        assert.deepEqual(await resolve(second), linked);
+        throw new Error("FIXTURE_ADVERTISER_LINK_ROLLBACK");
+      }), /FIXTURE_ADVERTISER_LINK_ROLLBACK/);
+      assert.deepEqual(await resolve(second), linked);
+    }
+    await assert.rejects(first.$transaction(async tx => {
+      await tx.campaign.update({ where: { id: campaign.id }, data: { advertiserId: other.id } });
+      assert.deepEqual(await resolve(tx), denied);
+      assert.deepEqual(await resolve(second), linked);
+      throw new Error("FIXTURE_ADVERTISER_LINK_ROLLBACK");
+    }), /FIXTURE_ADVERTISER_LINK_ROLLBACK/);
+
+    // Compose the real resolver with the existing disabled identity adapter.
+    // Fresh Auth and session entitlement remain synthetic fixture ports.
+    const sessionId = randomUUID();
+    const requestIdentity = {
+      headers: { authorization: "Bearer fixture.header.signature" },
+      rawHeaders: ["Authorization", "Bearer fixture.header.signature"],
+      user: { id: subject, role: "ADVERTISER", entityId: advertiserId },
+      supabaseSessionVerified: true,
+    };
+    const adapter = new FinancialOwnerIdentityAdapter({
+      decode: () => ({ sub: subject, session_id: sessionId, role: "authenticated",
+        aud: "authenticated", exp: Math.floor(Date.now() / 1000) + 600 }),
+      getFreshUser: async () => ({ kind: "verified", user: {
+        id: subject, is_anonymous: false, app_metadata: {
+          role: "ADVERTISER", entityId: advertiserId, tad_onboarding_reservation: correlation,
+        },
+      } }),
+      resolveAuthority: async (identity, freshCorrelation) => {
+        const link = await resolveFinancialAdvertiserLink(second, authority(second),
+          identity.authUserId, identity.entityId, freshCorrelation);
+        if (link.kind !== "advertiser-committed-link") return link;
+        return { kind: "verified", link, accessActive: true,
+          session: { authUserId: subject, sessionId, active: true } };
+      },
+    });
+    assert.deepEqual(await adapter.verify(requestIdentity, false), {
+      kind: "identity-verified", authUserId: subject, sessionId, role: "ADVERTISER", entityId: advertiserId,
+    });
+    await first.idempotencyKey.update({ where: { key: correlation }, data: { isLocked: true } });
+    assert.deepEqual(await adapter.verify(requestIdentity, false), { kind: "denied", status: 403 });
+    await first.idempotencyKey.update({ where: { key: correlation }, data: { isLocked: false } });
+    await first.$executeRaw`DELETE FROM fixture_advertiser_links WHERE auth_user_id = ${subject}::uuid`;
+    assert.deepEqual(await adapter.verify(requestIdentity, false), { kind: "denied", status: 403 });
+    assert.equal(await first.campaign.count(), 1);
+    assert.equal(await first.advertiser.count(), 2);
+    assert.equal(await first.idempotencyKey.count(), 1010);
+    assert.deepEqual(JSON.parse((await first.idempotencyKey.findUniqueOrThrow({
+      where: { key: correlation },
+    })).response), JSON.parse(marker.response));
+    console.log("PASS fixture financial advertiser link: committed provenance, unique reviewed association and stale identity denial");
+
   } finally {
     const disconnected = await Promise.allSettled(clients.map(client => client.$disconnect()));
     // PostgreSQL must shut down cleanly to unlink its own Unix socket and lock

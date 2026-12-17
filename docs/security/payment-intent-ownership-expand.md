@@ -274,3 +274,31 @@ inside its authorization boundary. Reassignment policy, concurrent link
 changes during financial writes, actual Auth/session authority, Advertiser
 link provenance and production permissions remain unproven. No module
 registration, route, schema, production account or release hold changes.
+
+### Disabled Advertiser financial identity link
+
+The candidate resolveFinancialAdvertiserLink requires an independently
+reviewed unique Auth subject / advertiser / onboarding correlation association
+before reading the receipt. A unique idempotency key alone does not prove
+unique ownership of either account. The authority port has no default or
+production implementation. The indexed receipt lookup checks the namespace,
+path, method, protocol hash, unlocked COMMITTED response, bounded JSON bytes
+and exact subject/entity; the original campaign must still reference the
+same existing advertiser. No email lookup, account creation or link repair.
+
+The disposable onboarding PostgreSQL fixture uses the actual receipt produced
+by OnboardingService, generated Prisma, and a synthetic reviewed-link table
+with unique subject, advertiser and correlation constraints. Tests exercise
+missing/conflicting reviewed links, a second plausible receipt, malformed
+or altered receipt, wrong campaign owner, rollback visibility and subsequent
+denial through the disabled identity adapter. Fresh Auth and session/account
+authority remain synthetic. The fixture registry is not a production schema
+proposal or proof of historical source provenance.
+
+The receipt has an operational expiry field; expiry is not session validity
+or proof of ownership. Retention and archival must preserve independently
+verified association evidence; missing receipts deny this candidate. The
+current multi-read resolver is not an atomic grant and requires transaction
+revalidation of authority and evidence before a financial action. No scan of
+all receipts, live account lookup, migration, runtime registration, route,
+production storage or release hold change is introduced.

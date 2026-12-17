@@ -3480,7 +3480,16 @@ async function verify() {
             `;
             if (changed !== 1) throw denyCapability();
           }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
-          return hooks;
+          // Only the winning internal invocation receives these hooks. A
+          // consumed token is never accepted again from the caller.
+          return { ...hooks, async beforeResult(tx) {
+            await hooks.beforeResult(tx);
+            const [valid] = await tx.$queryRaw`
+              SELECT (consumed_at IS NOT NULL AND expires_at > clock_timestamp()) AS active
+              FROM fixture_receipt_capabilities WHERE token_hash = ${hash}
+            `;
+            if (valid?.active !== true) throw denyCapability();
+          } };
         }
         async function useCapability(client, principal, identity, hooksFor, request, purpose, token, options = {}) {
           const hooks = await consumeCapability(client, principal, identity, hooksFor, request, purpose, token);
@@ -3529,11 +3538,12 @@ async function verify() {
           await assert.rejects(second.$executeRaw`
             UPDATE fixture_receipt_capabilities SET consumed_at = NULL WHERE token_hash = ${hashCapability(create)}
           `, /FIXTURE_CAPABILITY_IMMUTABLE/);
-          const observe = await issue(session, "OBSERVE", 1);
-          await second.$queryRaw`
+          const waitExpiry = token => second.$queryRaw`
             SELECT 1::int AS waited FROM pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM
-              ((SELECT expires_at FROM fixture_receipt_capabilities WHERE token_hash = ${hashCapability(observe)}) - clock_timestamp()))) + 0.02)
+              ((SELECT expires_at FROM fixture_receipt_capabilities WHERE token_hash = ${hashCapability(token)}) - clock_timestamp()))) + 0.02)
           `;
+          const observe = await issue(session, "OBSERVE", 1);
+          await waitExpiry(observe);
           const preExpired = { reads, writes };
           await assert.rejects(use(second, session, "OBSERVE", observe), /FIXTURE_CAPABILITY_DENIED/);
           assert.equal((await stored(observe)).consumed_at, null);
@@ -3549,6 +3559,25 @@ async function verify() {
           await assert.rejects(use(first, late, "RECOVER", lateToken, { afterConsume: () => revoke(late) }), errorPattern);
           assert.ok((await stored(lateToken)).consumed_at instanceof Date);
           assert.deepEqual({ reads, writes }, preExpired);
+          const expiresBeforeIO = await issue(session, "OBSERVE", 2);
+          await assert.rejects(use(first, session, "OBSERVE", expiresBeforeIO, {
+            afterConsume: () => waitExpiry(expiresBeforeIO),
+          }), /FIXTURE_CAPABILITY_DENIED/);
+          assert.ok((await stored(expiresBeforeIO)).consumed_at instanceof Date);
+          assert.deepEqual({ reads, writes }, preExpired);
+          const expiresDuringRead = await issue(session, "RECOVER", 2);
+          await assert.rejects(use(first, session, "RECOVER", expiresDuringRead, {
+            open: async function* (filename) {
+              const data = await fs.promises.readFile(filename);
+              await waitExpiry(expiresDuringRead);
+              yield data;
+            },
+          }), /FIXTURE_CAPABILITY_DENIED/);
+          assert.ok((await stored(expiresDuringRead)).consumed_at instanceof Date);
+          const [pending] = await second.$queryRaw`
+            SELECT committed_at FROM fixture_receipt_reservations WHERE operation_id = ${input.operation_id}
+          `;
+          assert.equal(pending.committed_at, null);
           const failedRead = await issue(session, "OBSERVE");
           await assert.rejects(use(first, session, "OBSERVE", failedRead, {
             open: async function* () { throw Object.assign(new Error("fixture I/O"), { code: "EIO" }); },

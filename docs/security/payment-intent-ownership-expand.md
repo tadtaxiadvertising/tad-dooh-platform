@@ -252,3 +252,25 @@ this change. Before wiring, prove those ports against real contracts and
 recheck authority under the financial transaction lock protocol. Existing
 ADMIN-only routes, immutable EXPAND migration and production holds remain
 unchanged.
+
+### Disabled Driver financial identity link
+
+The candidate resolveFinancialDriverLink reads the generated Prisma Driver
+delegate using the unique authUserId index. It requires the returned Auth
+subject and entity ID to match exactly, selects only those two columns and
+distinguishes unavailable storage from an absent or incompatible link. It
+does not search by phone/email, create links, or interpret commercial status
+as permission. PENDIENTE_PAGO does not prevent identity resolution.
+
+The disposable PostgreSQL rehearsal uses the real resolver and existing
+identity adapter, with synthetic fresh Auth and session/access ports. It
+checks same-role isolation, null links, unique constraint rejection, rollback
+visibility to another client, and denial of an old entity after reassignment.
+A separate access denial still overrides a valid link. The fixture changes
+only synthetic accounts and preserves reservation/commit counts.
+
+This read is not a durable grant: a later writer must revalidate the link
+inside its authorization boundary. Reassignment policy, concurrent link
+changes during financial writes, actual Auth/session authority, Advertiser
+link provenance and production permissions remain unproven. No module
+registration, route, schema, production account or release hold changes.

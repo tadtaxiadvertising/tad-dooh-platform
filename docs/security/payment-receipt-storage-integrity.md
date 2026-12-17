@@ -445,3 +445,43 @@ assumption remains. Real upload orchestration, bounded inventory
 reconciliation, in-flight transfer discrimination, retention, provider
 semantics and production permissions remain unresolved. No production
 Storage, migration, credential, endpoint or release hold change.
+
+## Disposable bounded read-only inventory reconciliation
+
+The local version fixture now exercises two independent inventory sources.
+The database reader uses indexed UUID keyset pages over staging and version
+registries, merges and deduplicates at most twice the page size plus two
+IDs, and returns a continuation cursor. Each page classifies at most 25
+versions with sequential bounded byte measurements. The physical reader
+uses an open directory iterator, examines at most 25 entries per page
+including known and unsupported entries, and reports unregistered files
+separately. Invalid filenames and nonregular entries are not opened or
+echoed. Both readers are read-only; neither may register, publish, delete,
+quarantine or alter a financial commitment.
+
+Pending staging observations are labeled recent or aged unresolved using
+the database clock and a synthetic one-hour threshold. Age alone does not
+establish active transfer or abandonment. No lease, heartbeat, provider
+upload status, retention period or cleanup decision is inferred. Legacy
+versions remain unclassified; known commitments with missing bytes are
+reported as incidents without manufacturing replacement evidence.
+
+The regression traverses multiple small pages across both roles, checks
+deduplication, strictly advancing database cursors, invalid input rejection,
+unknown files, symlinks, unsupported entries, recent and aged staging,
+and missing committed bytes. It compares database snapshots before and
+after the scan and verifies retained synthetic bytes. Whole-inventory
+snapshot reads occur only in the disposable test assertions, not in the
+paginated readers.
+
+The database pages and directory observations are not a cross-system
+consistent snapshot. New entries before a cursor or concurrent changes may
+require a subsequent reconciliation pass. The directory iterator is
+resumable only within its open handle, not across process restart; a real
+provider adapter needs its own bounded continuation and scan budget.
+The local lstat check assumes a trusted fixture directory and is not an
+atomic defense against privileged filesystem mutation. Production
+inventory, durable scan checkpoints, total job budgets, activity leases,
+authorization, retention, quotas and provider semantics remain unproven.
+No production Storage, migration, credentials, endpoint or release hold
+changes.

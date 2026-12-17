@@ -933,6 +933,10 @@ async function verify() {
         intent_id text NOT NULL REFERENCES payment_intents(id),
         evidence_id text NOT NULL REFERENCES payment_evidence(id),
         evidence_version timestamp(3) NOT NULL,
+        intent_amount double precision NOT NULL,
+        intent_currency text NOT NULL,
+        intent_type text NOT NULL,
+        intent_lead_id text,
         digest text NOT NULL CHECK (digest ~ '^[a-f0-9]{64}$'),
         size_bytes integer NOT NULL CHECK (size_bytes > 0),
         committed_at timestamp(3),
@@ -952,6 +956,10 @@ async function verify() {
           intent_id: payment.intent.id,
           evidence_id: payment.evidence.id,
           evidence_version: payment.evidence.submittedAt,
+          intent_amount: payment.intent.amount,
+          intent_currency: payment.intent.currency,
+          intent_type: payment.intent.type,
+          intent_lead_id: payment.intent.leadId,
           digest: digest.sha256,
           size_bytes: digest.size,
         };
@@ -960,7 +968,8 @@ async function verify() {
       function checkReservation(row, expected) {
         assert.ok(row, "FIXTURE_RESERVATION_MISSING");
         for (const key of ["operation_id", "object_key", "actor_id",
-          "intent_id", "evidence_id", "evidence_version", "digest", "size_bytes"]) {
+          "intent_id", "evidence_id", "evidence_version", "intent_amount",
+          "intent_currency", "intent_type", "intent_lead_id", "digest", "size_bytes"]) {
           if (!require("node:util").isDeepStrictEqual(row[key], expected[key])) {
             throw new Error("FIXTURE_RESERVATION_CONFLICT");
           }
@@ -972,9 +981,12 @@ async function verify() {
           const inserted = await tx.$executeRaw`
             INSERT INTO fixture_receipt_reservations
               (operation_id, object_key, actor_id, intent_id, evidence_id,
-               evidence_version, digest, size_bytes)
+               evidence_version, intent_amount, intent_currency, intent_type,
+               intent_lead_id, digest, size_bytes)
             VALUES (${input.operation_id}, ${input.object_key}, ${input.actor_id},
               ${input.intent_id}, ${input.evidence_id}, ${input.evidence_version},
+              ${input.intent_amount}::double precision, ${input.intent_currency},
+              ${input.intent_type}, ${input.intent_lead_id},
               ${input.digest}, ${input.size_bytes}::integer)
             ON CONFLICT DO NOTHING
           `;
@@ -1026,12 +1038,23 @@ async function verify() {
             throw new Error("FIXTURE_EVIDENCE_CHANGED");
           }
           if (hooks.afterEvidence) await hooks.afterEvidence(tx);
+          if (hooks.beforeIntent) await hooks.beforeIntent(tx);
           const [intent] = await tx.$queryRaw`
-            SELECT status FROM payment_intents WHERE id = ${input.intent_id} FOR UPDATE
+            SELECT status, amount, currency, type, lead_id
+            FROM payment_intents WHERE id = ${input.intent_id} FOR UPDATE
           `;
           if (!intent || intent.status !== "UNDER_REVIEW") {
             throw new Error("FIXTURE_INTENT_CHANGED");
           }
+          // Compare the immutable reservation snapshot under the parent lock.
+          // Do not trust a replacement tuple supplied with a retry.
+          if (intent.amount !== row.intent_amount ||
+              intent.currency !== row.intent_currency ||
+              intent.type !== row.intent_type ||
+              intent.lead_id !== row.intent_lead_id) {
+            throw new Error("FIXTURE_FINANCIAL_TERMS_CHANGED");
+          }
+          if (hooks.afterIntent) await hooks.afterIntent(tx);
           const [committed] = await tx.$queryRaw`
             UPDATE fixture_receipt_reservations SET committed_at = CURRENT_TIMESTAMP
             WHERE operation_id = ${input.operation_id} AND committed_at IS NULL
@@ -1174,7 +1197,7 @@ async function verify() {
 
       // Observe a real PostgreSQL wait-for edge before releasing the holder.
       // Bound the observation, do not extend service transaction timeouts.
-      async function raceOnEvidence(startHolder, startWaiter) {
+      async function raceOnRow(startHolder, startWaiter) {
         let entered, release, attempting;
         const held = new Promise(resolve => { entered = resolve; });
         const resume = new Promise(resolve => { release = resolve; });
@@ -1207,7 +1230,7 @@ async function verify() {
             if (observed) break;
             await delay(30);
           } while (Date.now() < deadline);
-          assert.ok(observed, "FIXTURE_EVIDENCE_LOCK_WAIT_NOT_OBSERVED");
+          assert.ok(observed, "FIXTURE_ROW_LOCK_WAIT_NOT_OBSERVED");
         } finally {
           release();
           await holder;
@@ -1230,8 +1253,8 @@ async function verify() {
           };
           const runFinalizer = hooks => finalize(second, raceReservation, false, hooks);
           const [holder, waiter] = await (writerFirst
-            ? raceOnEvidence(runWriter, runFinalizer)
-            : raceOnEvidence(runFinalizer, runWriter));
+            ? raceOnRow(runWriter, runFinalizer)
+            : raceOnRow(runFinalizer, runWriter));
           const [writerResult, finalizerResult] = writerFirst ? [holder, waiter] : [waiter, holder];
           assert.equal(writerResult.status, "fulfilled");
           const [stored] = await first.$queryRaw`
@@ -1278,6 +1301,129 @@ async function verify() {
       }
       assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "8");
       assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "3");
+
+      // Use synthetic mutations, not an approved runtime terms-edit endpoint.
+      // Snapshot the actual persisted fixture records, including nullable lead.
+      async function financialSnapshot(payment) {
+        const intent = await first.paymentIntent.findUniqueOrThrow({
+          where: { id: payment.intent.id },
+          include: { paymentEvidence: true, paymentVerification: true },
+        });
+        const tasks = await first.humanReviewTask.findMany({
+          where: { entityId: payment.evidence.id, entityType: "PaymentEvidence" },
+          orderBy: { id: "asc" },
+        });
+        return { intent, tasks };
+      }
+
+      const anotherLead = await lead();
+      for (const [field, bindingField, value] of [
+        ["amount", "intent_amount", 1001],
+        ["currency", "intent_currency", "USD"],
+        ["type", "intent_type", "DRIVER_SUBSCRIPTION"],
+        ["leadId", "intent_lead_id", anotherLead.id],
+        ["leadId", "intent_lead_id", null],
+      ]) {
+        const termsLead = await lead();
+        const termsPayment = await payment(termsLead);
+        const termsReservation = reservationFor(termsPayment);
+        await reserve(first, termsReservation);
+        await second.paymentIntent.update({
+          where: { id: termsPayment.intent.id }, data: { [field]: value },
+        });
+        const changed = await financialSnapshot(termsPayment);
+        assert.equal(changed.intent[field], value);
+        assert.equal(changed.intent.status, "UNDER_REVIEW");
+        assert.equal(changed.intent.paymentEvidence.submittedAt.getTime(),
+          termsReservation.evidence_version.getTime());
+        const altered = { ...termsReservation, [bindingField]: value };
+        await assert.rejects(reserve(first, altered), /FIXTURE_RESERVATION_CONFLICT/);
+        await assert.rejects(finalize(second, altered), /FIXTURE_RESERVATION_CONFLICT/);
+        await assert.rejects(finalize(second, termsReservation), /FIXTURE_FINANCIAL_TERMS_CHANGED/);
+        const [stored] = await first.$queryRaw`
+          SELECT * FROM fixture_receipt_reservations WHERE operation_id = ${termsReservation.operation_id}
+        `;
+        checkReservation(stored, termsReservation);
+        assert.equal(stored.committed_at, null);
+        assert.deepEqual(await financialSnapshot(termsPayment), changed);
+        await verifyCommission(termsLead, 0);
+        await verifyCommission(anotherLead, 0);
+      }
+
+      // A legitimate lead-less intent retains a null binding; NULL must not
+      // compare equal to a subsequently assigned lead.
+      const leadlessIntent = await first.paymentIntent.create({ data: {
+        type: "ADVERTISER_CAMPAIGN", amount: 1000, reference: randomUUID(),
+        idempotencyKey: randomUUID(), status: "PENDING",
+      } });
+      const leadlessEvidence = await service.submitEvidence({
+        paymentIntentId: leadlessIntent.id, fileUrl: "https://fixture.invalid/leadless",
+        submittedBy: "fixture-submitter",
+      });
+      const leadlessPayment = { intent: leadlessIntent, evidence: leadlessEvidence };
+      const leadlessReservation = reservationFor(leadlessPayment);
+      assert.equal(leadlessReservation.intent_lead_id, null);
+      await reserve(first, leadlessReservation);
+      const leadlessBefore = await financialSnapshot(leadlessPayment);
+      const leadlessCommitted = await finalize(second, leadlessReservation);
+      assert.equal(leadlessCommitted.replay, false);
+      assert.deepEqual(await financialSnapshot(leadlessPayment), leadlessBefore);
+      await assert.rejects(finalize(second, {
+        ...leadlessReservation, intent_lead_id: anotherLead.id,
+      }), /FIXTURE_RESERVATION_CONFLICT/);
+
+      // A terms writer that holds the intent lock commits before the finalizer
+      // reads it; require a real PostgreSQL wait-for edge, not a sleep.
+      for (const writerFirst of [true, false]) {
+        const termsLead = await lead();
+        const termsPayment = await payment(termsLead);
+        const termsReservation = reservationFor(termsPayment);
+        await reserve(first, termsReservation);
+        const runTermsWriter = hooks => first.$transaction(async tx => {
+          if (hooks.beforeEvidence) await hooks.beforeEvidence(tx);
+          await tx.paymentIntent.update({
+            where: { id: termsPayment.intent.id }, data: { amount: 1001 },
+          });
+          if (hooks.afterEvidence) await hooks.afterEvidence(tx);
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+        const runTermsFinalizer = hooks => finalize(second, termsReservation, false, {
+          beforeIntent: hooks.beforeEvidence,
+          afterIntent: hooks.afterEvidence,
+        });
+        const [holder, waiter] = await (writerFirst
+          ? raceOnRow(runTermsWriter, runTermsFinalizer)
+          : raceOnRow(runTermsFinalizer, runTermsWriter));
+        const [writerResult, finalizerResult] = writerFirst ? [holder, waiter] : [waiter, holder];
+        assert.equal(writerResult.status, "fulfilled");
+        const [stored] = await first.$queryRaw`
+          SELECT * FROM fixture_receipt_reservations WHERE operation_id = ${termsReservation.operation_id}
+        `;
+        checkReservation(stored, termsReservation);
+        if (writerFirst) {
+          assert.equal(finalizerResult.status, "rejected");
+          assert.equal(finalizerResult.reason.message, "FIXTURE_FINANCIAL_TERMS_CHANGED");
+          assert.equal(stored.committed_at, null);
+        } else {
+          assert.equal(finalizerResult.status, "fulfilled");
+          assert.equal(finalizerResult.value.replay, false);
+          assert.equal(stored.committed_at.getTime(), finalizerResult.value.committedAt.getTime());
+          assert.deepEqual(await finalize(second, termsReservation),
+            { replay: true, committedAt: stored.committed_at });
+        }
+        const current = await financialSnapshot(termsPayment);
+        assert.equal(current.intent.amount, 1001);
+        assert.equal(current.intent.status, "UNDER_REVIEW");
+        assert.equal(current.intent.paymentVerification, null);
+        assert.equal(current.intent.paymentEvidence.submittedAt.getTime(),
+          termsReservation.evidence_version.getTime());
+        assert.equal(current.tasks.length, 1);
+        assert.equal(current.tasks[0].status, "PENDING");
+        assert.equal(current.tasks[0].payload.amount, 1000);
+        await verifyCommission(termsLead, 0);
+      }
+      assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "16");
+      assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "5");
+      console.log("PASS fixture receipt financial terms CAS: immutable tuple, nullable lead and actual intent lock races");
     }
 
   } finally {

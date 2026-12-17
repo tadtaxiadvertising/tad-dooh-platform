@@ -45,6 +45,17 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # Temporary diagnostic for PR #955; remove after applying exact output.
+      - name: Show exact financial identity formatting diff (read-only)
+        run: |
+          set -euo pipefail
+          temp="$(mktemp)"
+          trap 'rm -f "$temp"' EXIT
+          for file in apps/api/src/modules/auth/financial-owner-identity.adapter.ts apps/api/src/modules/auth/financial-owner-identity.adapter.spec.ts; do
+            pnpm dlx prettier@3.9.10 "$file" > "$temp"
+            diff -u --label "$file" --label "$file" "$file" "$temp" || [ "$?" -eq 1 ]
+          done
+
       - name: Format check (prettier)
         run: |
           set -euo pipefail

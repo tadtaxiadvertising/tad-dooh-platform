@@ -16,7 +16,10 @@ import env from "./config";
 import { attachNetworkListener } from "./network-listeners";
 import { attachDeferredSubscription } from "./deferred-subscription";
 import { isWakeUpForDevice } from "./wake-up-targeting";
-import { prepareOfflinePlaylist } from "./offline-playlist-ready";
+import { activateOfflinePlaylist } from "./offline-playlist-ready";
+import { SyncCoordinator } from "./sync-coordinator";
+import { readOfflineLicense } from "./offline-license";
+import { withSyncDeadline } from "./sync-deadline";
 
 // ─── Browser Battery API (W3C) ───
 // The W3C Battery Status API is not part of the installed lib.dom.d.ts.
@@ -29,6 +32,7 @@ interface NavigatorWithBattery extends Navigator {
 export class SyncManager {
   private deviceId: string = "";
   private lastSyncHash: string = "";
+  private readonly syncCoordinator = new SyncCoordinator();
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private syncTimer: ReturnType<typeof setInterval> | null = null;
   private wakeUpDebounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -44,8 +48,10 @@ export class SyncManager {
   private onPlaylistUpdate: (
     assets: MediaAsset[],
     schedules: CampaignSchedule[],
-  ) => void;
+    signal: AbortSignal,
+  ) => Promise<boolean>;
   private onKillSwitch: (reason: string) => void;
+  private onSyncAuthorized: () => boolean;
   private onCommands: (
     commands: DeviceCommand[],
   ) => Promise<DeviceCommandResult[]>;
@@ -57,8 +63,10 @@ export class SyncManager {
       onPlaylistUpdate: (
         assets: MediaAsset[],
         schedules: CampaignSchedule[],
-      ) => void;
+        signal: AbortSignal,
+      ) => Promise<boolean>;
       onKillSwitch: (reason: string) => void;
+      onSyncAuthorized: () => boolean;
       onCommands: (commands: DeviceCommand[]) => Promise<DeviceCommandResult[]>;
     },
   ) {
@@ -66,6 +74,7 @@ export class SyncManager {
     this.playbackQueue = playbackQueue;
     this.onPlaylistUpdate = callbacks.onPlaylistUpdate;
     this.onKillSwitch = callbacks.onKillSwitch;
+    this.onSyncAuthorized = callbacks.onSyncAuthorized;
     this.onCommands = callbacks.onCommands;
   }
 
@@ -74,9 +83,12 @@ export class SyncManager {
     this.destroy();
     this.isOnline = navigator.onLine;
     this.deviceId = deviceId;
+    this.lastSyncHash = "";
+    this.restoreOfflineLicense();
     this.playbackQueue.init(deviceId);
     this.setupNetworkListeners();
-    this.startOfflineLicenseValidator(); // Fix #4: Restore offline license state from localStorage on boot
+    this.startOfflineLicenseValidator();
+    if (!this.isOnline) this.checkOfflineLicense();
     this.executeFullSync();
     this.startHeartbeatLoop();
     this.startSyncLoop();
@@ -84,6 +96,9 @@ export class SyncManager {
   }
 
   destroy(): void {
+    this.syncCoordinator.invalidate();
+    this.cacheManager.retirePendingDownloads();
+    this.isOnline = false;
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     if (this.syncTimer) clearInterval(this.syncTimer);
     if (this.wakeUpDebounceTimer) clearTimeout(this.wakeUpDebounceTimer);
@@ -100,15 +115,27 @@ export class SyncManager {
 
   async executeFullSync(): Promise<void> {
     if (!this.isOnline || !this.deviceId) return;
+    return this.syncCoordinator.enqueue("full", (signal) =>
+      this.runFullSync(signal),
+    );
+  }
+
+  private async runFullSync(signal: AbortSignal): Promise<void> {
+    if (signal.aborted || !this.isOnline || !this.deviceId) return;
 
     try {
-      const payload: DeviceSyncPayload = await this.postDeviceSync();
+      const payload = await withSyncDeadline(signal, (requestSignal) =>
+        this.postDeviceSync(requestSignal),
+      );
+      if (signal.aborted) return;
 
-      // Kill-switch check
-      if (payload.blocked) {
-        const reason = payload.reason || "awaiting_approval";
-        this.revokeOfflineLicense();
-        this.onKillSwitch(reason);
+      if (
+        !this.applySyncAuthorization(
+          signal,
+          payload.blocked,
+          payload.reason || "awaiting_approval",
+        )
+      ) {
         return;
       }
 
@@ -123,10 +150,14 @@ export class SyncManager {
         // result before ACK, and never ACK failures or unknown outcomes.
         try {
           const outcomes = await this.onCommands(payload.commands);
+          if (signal.aborted) return;
           const delivered = new Set(payload.commands.map((cmd) => cmd.id));
           for (const outcome of outcomes) {
+            if (signal.aborted) return;
             if (outcome.success && delivered.has(outcome.id)) {
-              await this.acknowledgeCommand(outcome.id);
+              await withSyncDeadline(signal, (requestSignal) =>
+                this.acknowledgeCommand(outcome.id, requestSignal),
+              );
             }
           }
         } catch {
@@ -138,6 +169,8 @@ export class SyncManager {
         }
       }
 
+      if (signal.aborted) return;
+
       // Delta check — no update needed
       if (!payload.update) {
         console.log("[SyncManager] Delta sync matches. No update needed.");
@@ -148,28 +181,52 @@ export class SyncManager {
       // file is cached. Preserve the current offline playlist and hash until
       // every replacement file is durably available on the tablet.
       const assets = payload.media_assets || payload.videos || [];
-      if (!(await prepareOfflinePlaylist(this.cacheManager, assets))) {
-        console.warn(
-          "[SyncManager] New playlist not fully cached; keeping current offline playlist.",
-        );
-        return;
+      if (assets.length === 0) this.cacheManager.retirePendingDownloads();
+      if (
+        !(await activateOfflinePlaylist(
+          this.cacheManager,
+          assets,
+          signal,
+          () => this.onPlaylistUpdate(assets, [], signal),
+          () => {
+            this.lastSyncHash = payload.sync_hash;
+          },
+        ))
+      ) {
+        console.warn("[SyncManager] Offline playlist handoff not confirmed.");
       }
-
-      this.lastSyncHash = payload.sync_hash;
-
-      this.onPlaylistUpdate(assets, []);
     } catch (err) {
-      console.error("[SyncManager] Full sync failed:", err);
+      if (!signal.aborted)
+        console.error("[SyncManager] Full sync failed:", err);
     }
   }
 
   async executeManifestSync(): Promise<void> {
     if (!this.isOnline || !this.deviceId) return;
+    return this.syncCoordinator.enqueue("manifest", (signal) =>
+      this.runManifestSync(signal),
+    );
+  }
+
+  private async runManifestSync(signal: AbortSignal): Promise<void> {
+    if (signal.aborted || !this.isOnline || !this.deviceId) return;
 
     try {
-      const response = await fetch(`${env.API_URL}/sync/${this.deviceId}`, {
-        cache: "no-store",
-      });
+      const fetchManifest = async (requestSignal: AbortSignal) => {
+        const response = await fetch(`${env.API_URL}/sync/${this.deviceId}`, {
+          cache: "no-store",
+          signal: requestSignal,
+        });
+        const manifest: SyncManifest | null = response.ok
+          ? await response.json()
+          : null;
+        return { response, manifest };
+      };
+      const { response, manifest } = await withSyncDeadline(
+        signal,
+        fetchManifest,
+      );
+      if (signal.aborted) return;
       if ([402, 403, 404].includes(response.status)) {
         const reason =
           response.status === 402
@@ -177,18 +234,22 @@ export class SyncManager {
             : response.status === 403
               ? "DEVICE_DEACTIVATED"
               : "DEVICE_NOT_FOUND_IN_CLUSTER";
-        this.revokeOfflineLicense();
-        this.onKillSwitch(reason);
+        this.applySyncAuthorization(signal, true, reason);
         return;
       }
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      if (!manifest) throw new Error("INVALID_SYNC_MANIFEST");
 
-      const manifest: SyncManifest = await response.json();
-
-      // Kill-switch from manifest
-      if (manifest.killSwitch) {
-        this.revokeOfflineLicense();
-        this.onKillSwitch(manifest.killSwitchReason || "SUBSCRIPTION_UNPAID");
+      // The existing normal manifest omits killSwitch. Omission must never
+      // lift a persisted block; only an explicit false may do that.
+      if (
+        manifest.killSwitch !== undefined &&
+        !this.applySyncAuthorization(
+          signal,
+          manifest.killSwitch,
+          manifest.killSwitchReason || "SUBSCRIPTION_UNPAID",
+        )
+      ) {
         return;
       }
 
@@ -205,25 +266,54 @@ export class SyncManager {
       }
 
       const assets = manifest.playlist || [];
-      if (!(await prepareOfflinePlaylist(this.cacheManager, assets))) {
-        console.warn(
-          "[SyncManager] Manifest videos not fully cached; keeping current offline playlist.",
-        );
-        return;
+      if (assets.length === 0) this.cacheManager.retirePendingDownloads();
+      if (
+        !(await activateOfflinePlaylist(
+          this.cacheManager,
+          assets,
+          signal,
+          () => this.onPlaylistUpdate(assets, manifest.schedules || [], signal),
+          () => {
+            this.lastSyncHash = manifest.etag;
+          },
+        ))
+      ) {
+        console.warn("[SyncManager] Offline manifest handoff not confirmed.");
       }
-
-      this.lastSyncHash = manifest.etag;
-
-      this.onPlaylistUpdate(assets, manifest.schedules || []);
     } catch (err) {
-      console.error("[SyncManager] Manifest sync failed:", err);
+      if (!signal.aborted)
+        console.error("[SyncManager] Manifest sync failed:", err);
     }
   }
 
-  private async postDeviceSync(): Promise<DeviceSyncPayload> {
+  private applySyncAuthorization(
+    signal: AbortSignal,
+    blocked: unknown,
+    reason: string,
+  ): boolean {
+    if (signal.aborted) return false;
+    if (blocked === true) {
+      this.lastSyncHash = "";
+      this.revokeOfflineLicense();
+      this.cacheManager.retirePendingDownloads();
+      this.onKillSwitch(reason);
+      return false;
+    }
+    // Missing or malformed full-sync directives cannot grant authorization.
+    if (blocked !== false) return false;
+    // After a persisted block is lifted, require a fresh playlist rather
+    // than retaining the hash of a previously interrupted playback.
+    if (this.onSyncAuthorized()) this.lastSyncHash = "";
+    return true;
+  }
+
+  private async postDeviceSync(
+    signal: AbortSignal,
+  ): Promise<DeviceSyncPayload> {
     const response = await fetch(`${env.API_URL}/device/sync`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal,
       body: JSON.stringify({
         deviceId: this.deviceId,
         lastHash: this.lastSyncHash,
@@ -286,7 +376,10 @@ export class SyncManager {
     }
   }
 
-  private async acknowledgeCommand(commandId: string): Promise<void> {
+  private async acknowledgeCommand(
+    commandId: string,
+    signal: AbortSignal,
+  ): Promise<void> {
     try {
       // Do not treat an unverified HTTP response (including 401/403) as ACK.
       // Device credentials must be provisioned via the secure pairing flow
@@ -296,6 +389,7 @@ export class SyncManager {
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal,
           body: JSON.stringify({ success: true }),
         },
       );
@@ -329,6 +423,9 @@ export class SyncManager {
       }),
       attachNetworkListener(window, "offline", () => {
         this.isOnline = false;
+        this.syncCoordinator.invalidate();
+        this.cacheManager.retirePendingDownloads();
+        this.checkOfflineLicense();
         console.log("[SyncManager] Network offline — entering offline mode");
       }),
     ];
@@ -413,67 +510,69 @@ export class SyncManager {
     }
   }
 
-  private persistOfflineLicense(token: string, expiresAt: string): void {
+  private restoreOfflineLicense(): void {
+    // Never carry the previous session's in-memory expiry into a new device.
+    this.offlineLicenseExpiresAt = null;
     try {
-      const expiresAtMs = new Date(expiresAt).getTime();
-      localStorage.setItem(
-        "TAD_OFFLINE_LICENSE",
-        JSON.stringify({
-          token,
-          expiresAt: expiresAtMs,
-          persistedAt: Date.now(),
-        }),
+      const record = readOfflineLicense(
+        localStorage.getItem("TAD_OFFLINE_LICENSE"),
+        this.deviceId,
       );
-      this.offlineLicenseExpiresAt = expiresAtMs;
-      this.startOfflineLicenseValidator();
-      console.log(
-        `[SyncManager] Offline license persisted. Expires at: ${new Date(expiresAtMs).toISOString()}`,
-      );
-    } catch (err) {
-      console.warn("[SyncManager] Failed to persist offline license:", err);
+      this.offlineLicenseExpiresAt = record?.expiresAt ?? null;
+    } catch {
+      console.warn("[SyncManager] Offline license storage unavailable.");
     }
   }
 
-  // Evalúa cada 5 min si el JWT offline ha expirado.
-  // Si expira y la tablet está offline → activa KillSwitch (SELF_DESTRUCT anti-ghosting).
-  // Si expira y la tablet está online → fuerza un sync inmediato para refrescar la licencia.
+  private persistOfflineLicense(token: string, expiresAt: string): void {
+    const record = readOfflineLicense(
+      JSON.stringify({
+        token,
+        deviceId: this.deviceId,
+        expiresAt: new Date(expiresAt).getTime(),
+      }),
+      this.deviceId,
+    );
+    if (!record) {
+      console.warn("[SyncManager] Invalid offline license metadata.");
+      return;
+    }
+    try {
+      localStorage.setItem(
+        "TAD_OFFLINE_LICENSE",
+        JSON.stringify({ ...record, persistedAt: Date.now() }),
+      );
+      this.offlineLicenseExpiresAt = record.expiresAt;
+      this.startOfflineLicenseValidator();
+    } catch {
+      console.warn("[SyncManager] Failed to persist offline license.");
+    }
+  }
+
+  private checkOfflineLicense(): void {
+    const expiresAt = this.offlineLicenseExpiresAt;
+    if (expiresAt !== null && Date.now() < expiresAt) return;
+    if (this.isOnline) {
+      // Online authorization is still decided by the server handshake.
+      if (expiresAt !== null) void this.executeFullSync();
+      return;
+    }
+    this.lastSyncHash = "";
+    this.cacheManager.retirePendingDownloads();
+    this.onKillSwitch(
+      expiresAt === null
+        ? "OFFLINE_LICENSE_MISSING"
+        : "OFFLINE_LICENSE_EXPIRED",
+    );
+  }
+
   private startOfflineLicenseValidator(): void {
     if (this.offlineLicenseCheckTimer)
       clearInterval(this.offlineLicenseCheckTimer);
-
-    // Cargar estado persistido al iniciar (si la tablet se reinicia offline)
-    if (this.offlineLicenseExpiresAt === null) {
-      try {
-        const stored = localStorage.getItem("TAD_OFFLINE_LICENSE");
-        if (stored) {
-          const data = JSON.parse(stored);
-          this.offlineLicenseExpiresAt = data.expiresAt || null;
-        }
-      } catch {
-        /* non-critical */
-      }
-    }
-
-    this.offlineLicenseCheckTimer = setInterval(() => {
-      if (this.offlineLicenseExpiresAt === null) return;
-
-      const now = Date.now();
-      if (now >= this.offlineLicenseExpiresAt) {
-        // Licencia expirada — determinar acción según conectividad
-        if (this.isOnline) {
-          console.warn(
-            "[SyncManager] Offline license EXPIRED but online — refreshing sync",
-          );
-          this.executeFullSync();
-        } else {
-          // SELF_DESTRUCT: El conductor no puede reproducir contenido sin validar
-          console.error(
-            "[SyncManager] ⛔ Offline license EXPIRED and offline — activating SELF_DESTRUCT",
-          );
-          this.onKillSwitch("OFFLINE_LICENSE_EXPIRED");
-        }
-      }
-    }, 300_000); // 5 min check interval
+    this.offlineLicenseCheckTimer = setInterval(
+      () => this.checkOfflineLicense(),
+      300_000,
+    );
   }
 
   private async getBatteryLevel(): Promise<number | undefined> {

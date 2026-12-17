@@ -2,14 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
+import { legacyMediaCacheKey, mediaCacheKey, mediaChecksum } from "../../src/media-cache-key.ts";
 
 const workerSource = readFileSync(
   new URL("../../src/workers/video-downloader.worker.js", import.meta.url),
   "utf8",
-);
+).replace("import { legacyMediaCacheKey, mediaCacheKey, mediaChecksum } from '../media-cache-key.ts';", "");
 
 /** Deterministic, transaction-aware IndexedDB fixture; no network/devices. */
-function makeWorker({ failCacheWrite = false, failFetch = false, emptyBlob = false } = {}) {
+function makeWorker({ failCacheWrite = false, failFetch = false, emptyBlob = false, fetchOverride } = {}) {
   const databases = new Map();
   const messages = [];
   let onMessage;
@@ -38,7 +39,7 @@ function makeWorker({ failCacheWrite = false, failFetch = false, emptyBlob = fal
                   if (failCacheWrite && name === "tad_video_cache") {
                     throw new Error("QUOTA_EXCEEDED");
                   }
-                  snapshot.set(value.url ?? value.id, value);
+                  snapshot.set(name === "tad_video_cache" ? value.url : value.id, value);
                 });
               },
               delete(key) { return request(() => snapshot.delete(key)); },
@@ -102,7 +103,9 @@ function makeWorker({ failCacheWrite = false, failFetch = false, emptyBlob = fal
     postMessage(message) { messages.push(message); },
   };
   runInNewContext(workerSource, {
-    indexedDB, fetch: fakeFetch, self, Blob,
+    indexedDB, fetch: fetchOverride ?? fakeFetch, self, Blob,
+    legacyMediaCacheKey, mediaCacheKey, mediaChecksum,
+    AbortController, setTimeout, clearTimeout,
     console: { warn() {} },
   }, { filename: "video-downloader.worker.js" });
   async function send(type, requestId, assets = []) {
@@ -131,7 +134,7 @@ test("worker stores a real blob in the player video cache before reporting done"
   const status = await ctx.send("DOWNLOAD_ASSETS", "d1");
   assert.equal(status.finished, 1);
   assert.equal(status.failed, 0);
-  const cached = ctx.databases.get("tad_video_cache").stores.get("videos").get(asset.url);
+  const cached = ctx.databases.get("tad_video_cache").stores.get("videos").get(mediaCacheKey(asset));
   assert.equal(cached.checksum, asset.checksum);
   assert.ok(cached.blob instanceof Blob);
   assert.ok(cached.blob.size > 0);
@@ -142,6 +145,7 @@ test("a pre-fix 'done' task without a cached blob must be downloaded again", asy
   const ctx = makeWorker();
   await ctx.send("SYNC_ASSETS", "s1", [asset]);
   const tasks = ctx.databases.get("tad_player_download_queue").stores.get("tasks");
+  tasks.clear();
   tasks.set(asset.url, { id: asset.url, ...asset, status: "done" });
   assert.equal((await ctx.send("SYNC_ASSETS", "s2", [asset])).enqueued, 1);
 });
@@ -190,8 +194,10 @@ test("a changed checksum requeues the same URL for a new content version", async
   const changed = { ...asset, checksum: "different-checksum" };
   assert.equal((await ctx.send("SYNC_ASSETS", "s2", [changed])).enqueued, 1);
   await ctx.send("DOWNLOAD_ASSETS", "d2");
-  const cached = ctx.databases.get("tad_video_cache").stores.get("videos").get(asset.url);
-  assert.equal(cached.checksum, "different-checksum");
+  const rows = ctx.databases.get("tad_video_cache").stores.get("videos");
+  assert.equal(rows.get(mediaCacheKey(asset)).checksum, asset.checksum);
+  assert.equal(rows.get(mediaCacheKey(changed)).checksum, "different-checksum");
+  assert.equal(rows.size, 2);
 });
 
 test("empty media is never marked cached or completed", async () => {
@@ -200,4 +206,149 @@ test("empty media is never marked cached or completed", async () => {
   const status = await ctx.send("DOWNLOAD_ASSETS", "d1");
   assert.equal(status.finished, 0);
   assert.equal(status.failed, 1);
+});
+
+test("superseding a download aborts it and prevents stale commit before next starts", async () => {
+  let finishOld;
+  let startedOld;
+  let oldSignal;
+  const oldStarted = new Promise((resolve) => { startedOld = resolve; });
+  const oldGate = new Promise((resolve) => { finishOld = resolve; });
+  let calls = 0;
+  const response = (value) => ({
+    ok: true, headers: { get: () => null },
+    blob: async () => new Blob([value]),
+  });
+  const ctx = makeWorker({ fetchOverride: async (_url, options) => {
+    if (++calls === 1) {
+      oldSignal = options.signal;
+      startedOld();
+      await oldGate; // deliberately ignores abort to verify real exclusivity
+      return response("old");
+    }
+    return response("new");
+  } });
+  await ctx.send("SYNC_ASSETS", "s1", [asset]);
+  const pending = ctx.send("DOWNLOAD_ASSETS", "d1");
+  await oldStarted;
+  const changed = { ...asset, checksum: "new-revision" };
+  let next;
+  try {
+    await ctx.send("SYNC_ASSETS", "s2", [changed]);
+    next = ctx.send("DOWNLOAD_ASSETS", "d2");
+    assert.equal(oldSignal.aborted, true);
+    assert.equal(calls, 1);
+  } finally { finishOld(); }
+  await Promise.all([pending, next]);
+  const rows = ctx.databases.get("tad_video_cache").stores.get("videos");
+  const tasks = ctx.databases.get("tad_player_download_queue").stores.get("tasks");
+  assert.equal(rows.has(mediaCacheKey(asset)), false);
+  assert.equal(await rows.get(mediaCacheKey(changed)).blob.text(), "new");
+  assert.equal(tasks.size, 1);
+  assert.equal(tasks.get(mediaCacheKey(changed)).status, "done");
+  assert.equal(calls, 2);
+});
+
+test("legacy matching cached row is reused without rewriting it", async () => {
+  const ctx = makeWorker();
+  await ctx.send("SYNC_ASSETS", "s1", [asset]);
+  const rows = ctx.databases.get("tad_video_cache").stores.get("videos");
+  rows.set(asset.url, { url: asset.url, checksum: asset.checksum, blob: new Blob(["legacy"]) });
+  const result = await ctx.send("SYNC_ASSETS", "s2", [asset]);
+  assert.equal(result.enqueued, 0);
+  assert.equal(result.skipped, 1);
+  assert.equal(rows.has(mediaCacheKey(asset)), false);
+});
+
+test("placeholder checksums with different explicit versions are isolated", async () => {
+  const ctx = makeWorker();
+  const a = { ...asset, checksum: "manual-upload", version: 1 };
+  const b = { ...a, version: 2 };
+  await ctx.send("SYNC_ASSETS", "s1", [a, b]);
+  await ctx.send("DOWNLOAD_ASSETS", "d1");
+  const rows = ctx.databases.get("tad_video_cache").stores.get("videos");
+  assert.notEqual(mediaCacheKey(a), mediaCacheKey(b));
+  assert.ok(rows.has(mediaCacheKey(a)));
+  assert.ok(rows.has(mediaCacheKey(b)));
+});
+
+test("one hundred superseding manifests retain only the latest revision task", async () => {
+  let downloads = 0;
+  const ctx = makeWorker({ fetchOverride: async () => {
+    downloads++;
+    return { ok: true, headers: { get: () => null }, blob: async () => new Blob(["latest"]) };
+  } });
+  for (let i = 0; i < 100; i++) {
+    await ctx.send("SYNC_ASSETS", "s" + i, [{ ...asset, checksum: "rev-" + i }]);
+  }
+  const latest = { ...asset, checksum: "rev-99" };
+  const tasks = ctx.databases.get("tad_player_download_queue").stores.get("tasks");
+  assert.equal(tasks.size, 1);
+  assert.equal(tasks.has(mediaCacheKey(latest)), true);
+  await ctx.send("DOWNLOAD_ASSETS", "d1");
+  assert.equal(downloads, 1);
+});
+
+test("empty snapshot retires queue metadata but preserves committed offline bytes", async () => {
+  const ctx = makeWorker();
+  await ctx.send("SYNC_ASSETS", "s1", [asset]);
+  await ctx.send("DOWNLOAD_ASSETS", "d1");
+  await ctx.send("SYNC_ASSETS", "s2", []);
+  assert.equal(ctx.databases.get("tad_player_download_queue").stores.get("tasks").size, 0);
+  assert.equal(ctx.databases.get("tad_video_cache").stores.get("videos").has(mediaCacheKey(asset)), true);
+  assert.equal((await ctx.send("DOWNLOAD_ASSETS", "d2")).finished, 0);
+});
+
+test("concurrent download wake-ups share one actual fetch", async () => {
+  let finish;
+  let entered;
+  const gate = new Promise((resolve) => { finish = resolve; });
+  const started = new Promise((resolve) => { entered = resolve; });
+  let downloads = 0;
+  const ctx = makeWorker({ fetchOverride: async () => {
+    downloads++;
+    entered();
+    await gate;
+    return { ok: true, headers: { get: () => null }, blob: async () => new Blob(["video"]) };
+  } });
+  await ctx.send("SYNC_ASSETS", "s1", [asset]);
+  const first = ctx.send("DOWNLOAD_ASSETS", "d1");
+  await started;
+  const wakes = Array.from({ length: 20 }, (_, i) => ctx.send("DOWNLOAD_ASSETS", "w" + i));
+  finish();
+  await Promise.all([first, ...wakes]);
+  assert.equal(downloads, 1);
+});
+
+test("a retired key requested again survives the canceled attempt without an error overwrite", async () => {
+  let finishOld;
+  let entered;
+  const started = new Promise((resolve) => { entered = resolve; });
+  const gate = new Promise((resolve) => { finishOld = resolve; });
+  let downloads = 0;
+  const ctx = makeWorker({ fetchOverride: async () => {
+    if (++downloads === 1) {
+      entered();
+      await gate;
+      throw Error("old request canceled");
+    }
+    return { ok: true, headers: { get: () => null }, blob: async () => new Blob(["new attempt"]) };
+  } });
+  await ctx.send("SYNC_ASSETS", "s1", [asset]);
+  const old = ctx.send("DOWNLOAD_ASSETS", "d1");
+  await started;
+  let next;
+  try {
+    await ctx.send("SYNC_ASSETS", "s2", []);
+    await ctx.send("SYNC_ASSETS", "s3", [asset]);
+    const rows = ctx.databases.get("tad_player_download_queue").stores.get("tasks");
+    assert.equal(rows.get(mediaCacheKey(asset)).status, "pending");
+    next = ctx.send("DOWNLOAD_ASSETS", "d2");
+  } finally { finishOld(); }
+  await Promise.all([old, next]);
+  const rows = ctx.databases.get("tad_player_download_queue").stores.get("tasks");
+  assert.equal(rows.get(mediaCacheKey(asset)).status, "done");
+  assert.equal(downloads, 2);
+  assert.equal(await ctx.databases.get("tad_video_cache").stores.get("videos")
+    .get(mediaCacheKey(asset)).blob.text(), "new attempt");
 });

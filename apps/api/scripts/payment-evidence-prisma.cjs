@@ -1352,25 +1352,42 @@ async function verify() {
 
       // A legitimate lead-less intent retains a null binding; NULL must not
       // compare equal to a subsequently assigned lead.
-      const leadlessIntent = await first.paymentIntent.create({ data: {
-        type: "ADVERTISER_CAMPAIGN", amount: 1000, reference: randomUUID(),
-        idempotencyKey: randomUUID(), status: "PENDING",
-      } });
-      const leadlessEvidence = await service.submitEvidence({
-        paymentIntentId: leadlessIntent.id, fileUrl: "https://fixture.invalid/leadless",
-        submittedBy: "fixture-submitter",
-      });
-      const leadlessPayment = { intent: leadlessIntent, evidence: leadlessEvidence };
-      const leadlessReservation = reservationFor(leadlessPayment);
-      assert.equal(leadlessReservation.intent_lead_id, null);
-      await reserve(first, leadlessReservation);
-      const leadlessBefore = await financialSnapshot(leadlessPayment);
-      const leadlessCommitted = await finalize(second, leadlessReservation);
-      assert.equal(leadlessCommitted.replay, false);
-      assert.deepEqual(await financialSnapshot(leadlessPayment), leadlessBefore);
-      await assert.rejects(finalize(second, {
-        ...leadlessReservation, intent_lead_id: anotherLead.id,
-      }), /FIXTURE_RESERVATION_CONFLICT/);
+      for (const assignLead of [false, true]) {
+        const leadlessIntent = await first.paymentIntent.create({ data: {
+          type: "ADVERTISER_CAMPAIGN", amount: 1000, reference: randomUUID(),
+          idempotencyKey: randomUUID(), status: "PENDING",
+        } });
+        const leadlessEvidence = await service.submitEvidence({
+          paymentIntentId: leadlessIntent.id, fileUrl: "https://fixture.invalid/leadless",
+          submittedBy: "fixture-submitter",
+        });
+        const leadlessPayment = { intent: leadlessIntent, evidence: leadlessEvidence };
+        const leadlessReservation = reservationFor(leadlessPayment);
+        assert.equal(leadlessReservation.intent_lead_id, null);
+        await reserve(first, leadlessReservation);
+        if (assignLead) {
+          await second.paymentIntent.update({
+            where: { id: leadlessIntent.id }, data: { leadId: anotherLead.id },
+          });
+        }
+        const leadlessBefore = await financialSnapshot(leadlessPayment);
+        if (assignLead) {
+          await assert.rejects(finalize(second, leadlessReservation), /FIXTURE_FINANCIAL_TERMS_CHANGED/);
+        } else {
+          const leadlessCommitted = await finalize(second, leadlessReservation);
+          assert.equal(leadlessCommitted.replay, false);
+        }
+        const [stored] = await first.$queryRaw`
+          SELECT * FROM fixture_receipt_reservations WHERE operation_id = ${leadlessReservation.operation_id}
+        `;
+        checkReservation(stored, leadlessReservation);
+        assert.equal(stored.committed_at === null, assignLead);
+        assert.deepEqual(await financialSnapshot(leadlessPayment), leadlessBefore);
+        await assert.rejects(finalize(second, {
+          ...leadlessReservation, intent_lead_id: anotherLead.id,
+        }), /FIXTURE_RESERVATION_CONFLICT/);
+        await verifyCommission(anotherLead, 0);
+      }
 
       // A terms writer that holds the intent lock commits before the finalizer
       // reads it; require a real PostgreSQL wait-for edge, not a sleep.
@@ -1421,7 +1438,7 @@ async function verify() {
         assert.equal(current.tasks[0].payload.amount, 1000);
         await verifyCommission(termsLead, 0);
       }
-      assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "16");
+      assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "17");
       assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "5");
       console.log("PASS fixture receipt financial terms CAS: immutable tuple, nullable lead and actual intent lock races");
     }

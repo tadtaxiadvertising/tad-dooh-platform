@@ -31,7 +31,9 @@ function fixture(role: OwnerRole = "DRIVER") {
   const meta = {
     role,
     entityId: ENTITY,
-    ...(role === "ADVERTISER" ? { tad_onboarding_reservation: CORRELATION } : {}),
+    ...(role === "ADVERTISER"
+      ? { tad_onboarding_reservation: CORRELATION }
+      : {}),
   };
   const fresh: FreshOwnerAuth = {
     kind: "verified",
@@ -173,7 +175,9 @@ describe("disabled financial owner identity adapter (#627)", () => {
           f.decode.mockReturnValue({ ...f.claims, session_id: undefined });
           break;
       }
-      await expect(f.adapter.verify(f.request, kind === "dev")).resolves.toEqual({
+      await expect(
+        f.adapter.verify(f.request, kind === "dev"),
+      ).resolves.toEqual({
         kind: "denied",
         status: 401,
       });
@@ -314,7 +318,9 @@ describe("disabled financial owner identity adapter (#627)", () => {
       kind: "denied",
       status: 503,
     });
-    f.resolveAuthority.mockRejectedValueOnce(new Error("fixture database failure"));
+    f.resolveAuthority.mockRejectedValueOnce(
+      new Error("fixture database failure"),
+    );
     await expect(f.adapter.verify(f.request, false)).resolves.toEqual({
       kind: "denied",
       status: 503,

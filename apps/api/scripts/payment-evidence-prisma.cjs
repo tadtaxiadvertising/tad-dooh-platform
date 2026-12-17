@@ -1010,8 +1010,18 @@ async function verify() {
         return owner.id;
       }
 
+      async function assertNoAttestedOwner(client, intentId) {
+        const rows = await client.$queryRaw`
+          SELECT id FROM fixture_owner_attestations WHERE payment_intent_id = ${intentId}
+        `;
+        if (rows.length) throw new Error("FIXTURE_OWNER_ACCESS_DENIED");
+      }
+
       async function assertOwnerBinding(client, principal, binding) {
-        if (binding.owner_attestation_id === null && !principal && binding.actor_id === "fixture-operator") return;
+        if (binding.owner_attestation_id === null && !principal && binding.actor_id === "fixture-operator") {
+          await assertNoAttestedOwner(client, binding.intent_id);
+          return;
+        }
         if (await authorizeOwner(client, principal, binding) !== binding.owner_attestation_id) {
           throw new Error("FIXTURE_OWNER_ACCESS_DENIED");
         }
@@ -1984,6 +1994,7 @@ async function verify() {
           // acquires the reservation first. A historical read is sufficient.
           const owned = hooks.principal || request.actor_id !== "fixture-operator";
           if (owned) await authorizeOwner(tx, hooks.principal, request);
+          else await assertNoAttestedOwner(tx, request.intent_id);
           const prior = await capturedReplay(tx, request);
           if (prior) {
             await assertOwnerBinding(tx, hooks.principal, prior.binding);
@@ -2042,6 +2053,7 @@ async function verify() {
             intent_revision: intent.fixture_financial_revision, review_task_id: tasks[0].id,
             owner_attestation_id: owned ? await authorizeOwner(tx, hooks.principal, request) : null,
           };
+          await assertOwnerBinding(tx, hooks.principal, binding);
           const result = await reserveWithin(tx, binding);
           if (failBeforeCommit) throw new Error("FIXTURE_CAPTURE_BEFORE_COMMIT");
           return { ...result, binding };
@@ -2466,6 +2478,7 @@ async function verify() {
           await assert.rejects(captureAndReserve(second, ownedRequest, { principal: outsider }), /FIXTURE_OWNER_ACCESS_DENIED/);
           await assert.rejects(captureAndReserve(second, { ...ownedRequest, actor_id: principalActor(outsider) },
             { principal: outsider }), /FIXTURE_OWNER_ACCESS_DENIED/);
+          await assert.rejects(captureAndReserve(first, captureRequest(payerPayment)), /FIXTURE_OWNER_ACCESS_DENIED/);
           const before = await financialSnapshot(payerPayment);
           const captured = await captureAndReserve(first, ownedRequest, { principal });
           assert.equal(captured.binding.owner_attestation_id, assigned[0].id);

@@ -1218,7 +1218,7 @@ async function verify() {
           checkReservation(row, input);
           await assertOwnerBinding(tx, hooks.principal, row);
           if (row.committed_at) {
-            if (hooks.beforeResult) await hooks.beforeResult(tx);
+            if (hooks.beforeResult) await hooks.beforeResult(tx, { replay: true });
             return { replay: true, committedAt: row.committed_at };
           }
 
@@ -1288,7 +1288,7 @@ async function verify() {
             RETURNING committed_at
           `;
           assert.ok(committed);
-          if (hooks.beforeResult) await hooks.beforeResult(tx);
+          if (hooks.beforeResult) await hooks.beforeResult(tx, { replay: false });
           if (failBeforeCommit) throw new Error("FIXTURE_BEFORE_COMMIT");
           return { replay: false, committedAt: committed.committed_at };
         }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
@@ -3677,7 +3677,7 @@ async function verify() {
           // Finalization already owns the reservation row. The version head
           // is locked at the result boundary; publishers only lock the head
           // and must stage versions before entering their head transaction.
-          return finalize(client, observed.binding, fail, { ...hooks, async beforeResult(tx) {
+          return finalize(client, observed.binding, fail, { ...hooks, async beforeResult(tx, result) {
             await hooks.beforeResult(tx);
             if (raceHooks.beforeEvidence) await raceHooks.beforeEvidence(tx);
             const [head] = await tx.$queryRaw`
@@ -3687,12 +3687,19 @@ async function verify() {
             if (!head || head.version_id !== observed.version.version_id ||
                 head.generation !== observed.version.generation) throw versionDenied();
             const current = await readVersion(tx, observed.binding);
-            if (!require("node:util").isDeepStrictEqual(current, observed.version)) throw versionDenied();
-            await tx.$executeRaw`
-              INSERT INTO fixture_object_commitments (operation_id, version_id, generation)
-              VALUES (${observed.binding.operation_id}, ${head.version_id}::uuid, ${head.generation}::bigint)
-              ON CONFLICT (operation_id) DO NOTHING
-            `;
+            if (!require("node:util").isDeepStrictEqual(current, observed.version) ||
+                current.digest !== observed.binding.digest || current.size_bytes !== observed.binding.size_bytes)
+              throw versionDenied();
+            // Historical financial commits without version proof must not
+            // be relabeled retroactively. Only a fresh finalization inserts.
+            if (!result.replay) {
+              const inserted = await tx.$executeRaw`
+                INSERT INTO fixture_object_commitments (operation_id, version_id, generation)
+                VALUES (${observed.binding.operation_id}, ${head.version_id}::uuid, ${head.generation}::bigint)
+                ON CONFLICT (operation_id) DO NOTHING
+              `;
+              if (inserted !== 1) throw versionDenied();
+            }
             const [commitment] = await tx.$queryRaw`
               SELECT version_id, generation FROM fixture_object_commitments
               WHERE operation_id = ${observed.binding.operation_id}
@@ -3703,6 +3710,33 @@ async function verify() {
           } });
         }
         async function exerciseObjectVersions({ principal, type, enroll, hooksFor }) {
+          // A prior synthetic legacy commitment has no version proof. Even
+          // an exact matching object must not manufacture historical proof.
+          const legacyLead = await lead(type === "DRIVER_SUBSCRIPTION" ? "DRIVER" : "ADVERTISER");
+          const legacyPayment = await payment(legacyLead, type);
+          await assignAttestedOwner(first, legacyPayment, principal, attestation);
+          const legacyInput = { ...captureRequest(legacyPayment), actor_id: principalActor(principal) };
+          const legacyBefore = await financialSnapshot(legacyPayment);
+          const legacyIdentity = await enroll(), legacyHooks = hooksFor(legacyIdentity);
+          const legacyBinding = (await captureAndReserve(first, legacyInput, legacyHooks)).binding;
+          const legacyVersion = await stageVersion(first, legacyBinding, bytes);
+          await first.$executeRaw`
+            INSERT INTO fixture_object_heads (operation_id, version_id) VALUES (${legacyBinding.operation_id}, ${legacyVersion}::uuid)
+          `;
+          const legacyCommit = await finalize(first, legacyBinding, false, legacyHooks);
+          const legacyToken = await issueCapability(first, principal, legacyIdentity, hooksFor, legacyInput, "RECOVER");
+          const legacyGranted = await consumeCapability(second, principal, legacyIdentity, hooksFor, legacyInput, "RECOVER", legacyToken);
+          const legacyObserved = await observeVersion(second, principal, legacyInput, legacyGranted);
+          await assert.rejects(finishVersion(second, legacyObserved, legacyGranted), /FIXTURE_OBJECT_VERSION_CHANGED/);
+          assert.equal((await second.$queryRaw`
+            SELECT operation_id FROM fixture_object_commitments WHERE operation_id = ${legacyInput.operation_id}
+          `).length, 0);
+          const [legacyStored] = await second.$queryRaw`
+            SELECT committed_at FROM fixture_receipt_reservations WHERE operation_id = ${legacyInput.operation_id}
+          `;
+          assert.equal(legacyStored.committed_at.getTime(), legacyCommit.committedAt.getTime());
+          assert.deepEqual(await financialSnapshot(legacyPayment), legacyBefore);
+          await verifyCommission(legacyLead, 0);
           for (const writerFirst of [true, false]) {
             const fixtureLead = await lead(type === "DRIVER_SUBSCRIPTION" ? "DRIVER" : "ADVERTISER");
             const fixturePayment = await payment(fixtureLead, type);
@@ -3810,8 +3844,8 @@ async function verify() {
         console.log("PASS fixture driver session file access: pre-I/O denial, mid-write/read revocation and authorized recovery");
         await revokeFixtureAccess(first, sessionPrincipal, "fixture-security-operator", "fixture-account-wide-revoke");
         assert.deepEqual(await verifySessionIdentity(otherSession), { kind: "denied", status: 403 });
-        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "80");
-        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "28");
+        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "81");
+        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "29");
         console.log("PASS fixture financial session authority: subject, expiry, independent sessions, revocation races and historical replay");
 
         // Compose the real onboarding receipt and resolver with the same
@@ -4064,8 +4098,9 @@ async function verify() {
           assert.deepEqual(await verifyAdvertiser(current), { kind: "denied", status: 403 });
           await assert.rejects(capture(second, current, abaInput), /FIXTURE_OWNER_ACCESS_DENIED/);
           await assert.rejects(finish(second, current, abaBinding), /FIXTURE_OWNER_ACCESS_DENIED/);
-          assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "88");
-          assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "34");
+          assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "90");
+          assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "36");
+          assert.equal(await sql("SELECT count(*) FROM fixture_object_commitments"), "4");
           assert.deepEqual(JSON.parse((await first.idempotencyKey.findUniqueOrThrow({ where: { key: correlation } })).response), JSON.parse(receipt.response));
           console.log("PASS fixture advertiser financial composition: actual onboarding, session revocation races, source ABA and historical replay");
         }

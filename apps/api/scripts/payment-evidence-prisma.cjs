@@ -4643,6 +4643,211 @@ async function verify() {
           console.log("PASS fixture advertiser staging lease: concurrent claim, heartbeat, expiration and stale generation denial");
           await exerciseInventory(driverStages, advertiserStages);
           console.log("PASS fixture receipt inventory: bounded database and physical pages, aged uncertainty, unknown objects and no mutation");
+
+          // Durable checkpoints for the DATABASE inventory only. Inspection
+          // remains outside transactions; only scan metadata is written.
+          await sql(`CREATE TABLE fixture_inventory_runs (
+            run_id uuid PRIMARY KEY, page_size integer NOT NULL CHECK (page_size BETWEEN 1 AND 25),
+            cursor uuid, revision integer NOT NULL DEFAULT 0 CHECK (revision >= 0),
+            observed_count integer NOT NULL DEFAULT 0 CHECK (observed_count >= 0),
+            done boolean NOT NULL DEFAULT false
+          )`);
+          await sql(`CREATE TABLE fixture_inventory_pages (
+            run_id uuid NOT NULL REFERENCES fixture_inventory_runs(run_id),
+            request_id uuid NOT NULL, expected_revision integer NOT NULL CHECK (expected_revision >= 0),
+            start_cursor uuid, next_cursor uuid, item_count integer NOT NULL CHECK (item_count BETWEEN 0 AND 25),
+            done boolean NOT NULL, PRIMARY KEY (run_id, request_id), UNIQUE (run_id, expected_revision)
+          )`);
+          await sql(`CREATE TABLE fixture_inventory_findings (
+            run_id uuid NOT NULL, request_id uuid NOT NULL, version_id uuid NOT NULL,
+            kind text NOT NULL, activity text NOT NULL,
+            PRIMARY KEY (run_id, version_id),
+            FOREIGN KEY (run_id, request_id) REFERENCES fixture_inventory_pages(run_id, request_id)
+          )`);
+          for (const table of ["fixture_inventory_pages", "fixture_inventory_findings"]) {
+            await sql("CREATE TRIGGER fixture_inventory_history_guard BEFORE UPDATE OR DELETE ON " + table +
+              " FOR EACH ROW EXECUTE FUNCTION fixture_object_history_immutable()");
+          }
+          const checkpointDenied = () => new Error("FIXTURE_INVENTORY_CHECKPOINT_CONFLICT");
+          async function createInventoryRun(client, pageSize) {
+            inventoryLimit(pageSize);
+            const id = randomUUID();
+            await client.$executeRaw`
+              INSERT INTO fixture_inventory_runs (run_id, page_size) VALUES (${id}::uuid, ${pageSize}::int)
+            `;
+            return id;
+          }
+          async function scanState(client, id, lock = false) {
+            const rows = lock
+              ? await client.$queryRaw`SELECT * FROM fixture_inventory_runs WHERE run_id = ${id}::uuid FOR UPDATE`
+              : await client.$queryRaw`SELECT * FROM fixture_inventory_runs WHERE run_id = ${id}::uuid`;
+            if (rows.length !== 1) throw checkpointDenied();
+            return rows[0];
+          }
+          async function pageReceipt(client, id, requestId, expectedRevision) {
+            const [row] = await client.$queryRaw`
+              SELECT expected_revision, next_cursor, item_count, done FROM fixture_inventory_pages
+              WHERE run_id = ${id}::uuid AND request_id = ${requestId}::uuid
+            `;
+            if (!row) return null;
+            if (row.expected_revision !== expectedRevision) throw checkpointDenied();
+            return { replay: true, revision: row.expected_revision + 1, nextCursor: row.next_cursor,
+              count: row.item_count, done: row.done };
+          }
+          async function advanceInventoryPage(client, id, requestId, expectedRevision, raceHooks = {}, fail = false) {
+            if (typeof id !== "string" || !inventoryUuid.test(id) ||
+                typeof requestId !== "string" || !inventoryUuid.test(requestId) ||
+                !Number.isInteger(expectedRevision) || expectedRevision < 0) throw checkpointDenied();
+            const replay = await pageReceipt(client, id, requestId, expectedRevision);
+            if (replay) return replay;
+            const state = await scanState(client, id);
+            // The exact same request may have committed between the two
+            // reads. Recheck its receipt rather than returning a false conflict.
+            if (state.done || state.revision !== expectedRevision) {
+              const prior = await pageReceipt(client, id, requestId, expectedRevision);
+              if (prior) return prior;
+              throw checkpointDenied();
+            }
+            const page = await inventoryDatabasePage(client, state.cursor, state.page_size);
+            const done = page.nextCursor === null;
+            const ids = page.items.map(item => item.versionId);
+            if (ids.length > state.page_size || ids.some((v, i) => !inventoryUuid.test(v) ||
+                (i === 0 ? state.cursor !== null && v <= state.cursor : v <= ids[i - 1])) ||
+                (!done && (ids.length !== state.page_size || page.nextCursor !== ids[ids.length - 1])))
+              throw checkpointDenied();
+            // A stale observation can be discarded, but must never advance
+            // a newer cursor. No row locks are held while reading files.
+            return client.$transaction(async tx => {
+              if (raceHooks.beforeEvidence) await raceHooks.beforeEvidence(tx);
+              const current = await scanState(tx, id, true);
+              const prior = await pageReceipt(tx, id, requestId, expectedRevision);
+              if (prior) return prior;
+              if (current.done || current.revision !== expectedRevision ||
+                  current.cursor !== state.cursor || current.page_size !== state.page_size)
+                throw checkpointDenied();
+              await tx.$executeRaw`
+                INSERT INTO fixture_inventory_pages
+                  (run_id, request_id, expected_revision, start_cursor, next_cursor, item_count, done)
+                VALUES (${id}::uuid, ${requestId}::uuid, ${expectedRevision}::int,
+                  ${state.cursor}::uuid, ${page.nextCursor}::uuid, ${ids.length}::int, ${done})
+              `;
+              for (const item of page.items) {
+                await tx.$executeRaw`
+                  INSERT INTO fixture_inventory_findings (run_id, request_id, version_id, kind, activity)
+                  VALUES (${id}::uuid, ${requestId}::uuid, ${item.versionId}::uuid, ${item.kind}, ${item.activity})
+                `;
+              }
+              const changed = await tx.$executeRaw`
+                UPDATE fixture_inventory_runs SET cursor = ${page.nextCursor}::uuid,
+                  revision = revision + 1, observed_count = observed_count + ${ids.length}::int, done = ${done}
+                WHERE run_id = ${id}::uuid AND revision = ${expectedRevision}::int AND NOT done
+              `;
+              if (changed !== 1) throw checkpointDenied();
+              if (raceHooks.afterEvidence) await raceHooks.afterEvidence(tx);
+              if (fail) throw new Error("FIXTURE_INVENTORY_CHECKPOINT_ROLLBACK");
+              return { replay: false, revision: expectedRevision + 1, nextCursor: page.nextCursor,
+                count: ids.length, done };
+            }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+          }
+          async function runInventoryBudget(client, id, maxPages) {
+            if (!Number.isInteger(maxPages) || maxPages < 1 || maxPages > 3)
+              throw new Error("FIXTURE_INVENTORY_BUDGET_INVALID");
+            let state = await scanState(client, id);
+            let pages = 0, items = 0;
+            while (!state.done && pages < maxPages) {
+              const result = await advanceInventoryPage(client, id, randomUUID(), state.revision);
+              pages++;
+              items += result.count;
+              state = await scanState(client, id);
+            }
+            return { pages, items, done: state.done, revision: state.revision };
+          }
+          const inventoryEvidenceSnapshot = async () => ({
+            staging: await second.$queryRaw`SELECT * FROM fixture_object_staging ORDER BY version_id`,
+            versions: await second.$queryRaw`SELECT * FROM fixture_object_versions ORDER BY version_id`,
+            heads: await second.$queryRaw`SELECT * FROM fixture_object_heads ORDER BY operation_id`,
+            commitments: await second.$queryRaw`SELECT * FROM fixture_object_commitments ORDER BY operation_id`,
+            leases: await second.$queryRaw`SELECT * FROM fixture_stage_leases ORDER BY version_id`,
+            reservations: await second.$queryRaw`SELECT * FROM fixture_receipt_reservations ORDER BY operation_id`,
+          });
+          const evidenceBefore = await inventoryEvidenceSnapshot();
+          const scan = await createInventoryRun(first, 2);
+          const firstRequest = randomUUID();
+          await assert.rejects(advanceInventoryPage(first, scan, firstRequest, 0, {}, true),
+            /FIXTURE_INVENTORY_CHECKPOINT_ROLLBACK/);
+          assert.equal((await scanState(second, scan)).revision, 0);
+          assert.equal(await pageReceipt(second, scan, firstRequest, 0), null);
+          assert.equal((await second.$queryRaw`
+            SELECT version_id FROM fixture_inventory_findings WHERE run_id = ${scan}::uuid
+          `).length, 0);
+          // Discard the first successful response; replay on another client
+          // uses the durable receipt and does not append findings.
+          const firstPage = await advanceInventoryPage(first, scan, firstRequest, 0);
+          assert.deepEqual(await advanceInventoryPage(recoveredClient, scan, firstRequest, 0),
+            { ...firstPage, replay: true });
+          await assert.rejects(advanceInventoryPage(second, scan, firstRequest, 1), /FIXTURE_INVENTORY_CHECKPOINT_CONFLICT/);
+          const sameRequest = randomUUID();
+          const [sameWinner, sameReplay] = await raceOnRow(
+            raceHooks => advanceInventoryPage(first, scan, sameRequest, 1, raceHooks),
+            raceHooks => advanceInventoryPage(second, scan, sameRequest, 1, raceHooks));
+          assert.equal(sameWinner.status, "fulfilled");
+          assert.equal(sameReplay.status, "fulfilled");
+          assert.deepEqual(sameReplay.value, { ...sameWinner.value, replay: true });
+          const thirdRequest = randomUUID(), staleRequest = randomUUID();
+          const [winner, loser] = await raceOnRow(
+            raceHooks => advanceInventoryPage(first, scan, thirdRequest, 2, raceHooks),
+            raceHooks => advanceInventoryPage(second, scan, staleRequest, 2, raceHooks));
+          assert.equal(winner.status, "fulfilled");
+          assert.equal(loser.status, "rejected");
+          assert.equal(loser.reason.message, "FIXTURE_INVENTORY_CHECKPOINT_CONFLICT");
+          assert.equal(await pageReceipt(second, scan, staleRequest, 2), null);
+          assert.equal((await scanState(second, scan)).revision, 3);
+          await assert.rejects(runInventoryBudget(second, scan, 0), /FIXTURE_INVENTORY_BUDGET_INVALID/);
+          await assert.rejects(runInventoryBudget(second, scan, 4), /FIXTURE_INVENTORY_BUDGET_INVALID/);
+          // A new Prisma client resumes the durable cursor with a bounded
+          // budget. The physical directory cursor is intentionally excluded.
+          const batch = await runInventoryBudget(recoveredClient, scan, 1);
+          assert.equal(batch.pages, 1);
+          assert.ok(batch.items <= 2 && !batch.done);
+          let remaining = batch, invocations = 1;
+          while (!remaining.done) {
+            remaining = await runInventoryBudget(second, scan, 3);
+            assert.ok(remaining.pages <= 3 && remaining.items <= 6);
+            assert.ok(++invocations < 100);
+          }
+          const finalScan = await scanState(first, scan);
+          const findings = await second.$queryRaw`
+            SELECT version_id, kind, activity FROM fixture_inventory_findings WHERE run_id = ${scan}::uuid ORDER BY version_id
+          `;
+          const expectedIds = [...new Set([...evidenceBefore.staging, ...evidenceBefore.versions].map(row => row.version_id))].sort();
+          assert.deepEqual(findings.map(row => row.version_id), expectedIds);
+          assert.equal(finalScan.observed_count, expectedIds.length);
+          assert.equal(finalScan.done, true);
+          const receipts = await second.$queryRaw`
+            SELECT expected_revision, start_cursor, next_cursor, item_count, done FROM fixture_inventory_pages
+            WHERE run_id = ${scan}::uuid ORDER BY expected_revision
+          `;
+          assert.equal(receipts.length, finalScan.revision);
+          assert.equal(receipts.reduce((sum, row) => sum + row.item_count, 0), expectedIds.length);
+          assert.equal(receipts[0].start_cursor, null);
+          for (let index = 1; index < receipts.length; index++) {
+            assert.equal(receipts[index].expected_revision, index);
+            assert.equal(receipts[index].start_cursor, receipts[index - 1].next_cursor);
+            assert.equal(receipts[index - 1].done, false);
+          }
+          assert.equal(receipts[receipts.length - 1].done, true);
+          for (const fixture of [driverStages, advertiserStages]) {
+            assert.equal(findings.find(row => row.version_id === fixture.complete).kind, "COMMITTED_BYTES_MISSING");
+          }
+          await assert.rejects(advanceInventoryPage(second, scan, randomUUID(), finalScan.revision),
+            /FIXTURE_INVENTORY_CHECKPOINT_CONFLICT/);
+          assert.deepEqual(await runInventoryBudget(second, scan, 3), { pages: 0, items: 0, done: true, revision: finalScan.revision });
+          assert.deepEqual(await advanceInventoryPage(second, scan, firstRequest, 0), { ...firstPage, replay: true });
+          await assert.rejects(second.$executeRaw`
+            DELETE FROM fixture_inventory_findings WHERE run_id = ${scan}::uuid
+          `, /FIXTURE_OBJECT_HISTORY_IMMUTABLE/);
+          assert.deepEqual(await inventoryEvidenceSnapshot(), evidenceBefore);
+          console.log("PASS fixture durable inventory checkpoint: rollback, concurrent CAS, exact receipt replay, bounded resume and unchanged evidence");
           await revokeFixtureAccess(first, composedPrincipal, "fixture-security-operator", "fixture-composed-account-revoked");
           assert.deepEqual(await verifyAdvertiser(current), { kind: "denied", status: 403 });
           await assert.rejects(capture(second, current, abaInput), /FIXTURE_OWNER_ACCESS_DENIED/);

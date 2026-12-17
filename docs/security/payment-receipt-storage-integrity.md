@@ -527,3 +527,36 @@ durable job checkpoints remain unproven. The 1–30 second TTL is an
 experimental bound, not an operational production policy. Direct
 privileged SQL is outside the application trust boundary. No production
 Storage, schema migration, credentials, endpoint or release hold changes.
+
+## Disposable durable database inventory checkpoints
+
+A synthetic reconciliation run now persists its fixed page size, cursor,
+monotonic revision, observed count and completion flag. Each page has an
+immutable request receipt and deduplicated per-version findings. Inspection
+uses the existing bounded database inventory reader outside transactions.
+The short commit transaction locks the run, checks its expected revision
+and cursor, inserts the page receipt and findings, and advances the cursor
+atomically. An exact retry returns the original receipt even after the
+run completes. A different request against an advanced revision fails
+closed. No financial or object rows are modified.
+
+The invocation budget permits one to three pages, each with at most 25
+versions, for a maximum of 75 classified versions per invocation. This
+bounds work by item count, not elapsed time, network calls or total run
+duration. A new database client resumes from the last durable cursor.
+The fixture exercises rollback after all checkpoint writes, lost-response
+replay, two observed row-lock races (same request and distinct request),
+bounded continuation, completion, immutable findings, and unchanged
+evidence records. Whole-inventory reads are confined to regression
+assertions.
+
+Only the database inventory is checkpointed. Physical directory iteration
+still has no restart-stable cursor. The observations are point-in-time,
+not a consistent cross-system snapshot, and new UUIDs before the cursor
+can require another pass. Repeated inspection after an interruption is
+allowed; only persisted findings and checkpoint advancement are
+idempotent. No scheduler, worker lease for scan jobs, live operator
+authorization, durable provider continuation, wall-clock deadline,
+retention or production policy is established. The scan tables are
+disposable metadata only. No production Storage, migration, credentials,
+endpoint, deployment or release hold changes.

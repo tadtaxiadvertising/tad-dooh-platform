@@ -935,7 +935,8 @@ async function verify() {
         evidence_version timestamp(3) NOT NULL,
         digest text NOT NULL CHECK (digest ~ '^[a-f0-9]{64}$'),
         size_bytes integer NOT NULL CHECK (size_bytes > 0),
-        committed_at timestamp(3)
+        committed_at timestamp(3),
+        UNIQUE (evidence_id, evidence_version)
       )`);
       const { measureReceiptBytes } = require("../src/modules/payments/services/receipt-byte-integrity.ts");
       const { createReceiptObjectIdentity } = require("../src/modules/payments/services/receipt-evidence-binding.ts");
@@ -981,10 +982,22 @@ async function verify() {
             SELECT * FROM fixture_receipt_reservations
             WHERE operation_id = ${input.operation_id}
           `;
-          // Either unique index may win a concurrent insert. Only the exact
-          // logical operation can replay; a different operation cannot adopt
-          // a previously allocated object key.
-          if (!row) throw new Error("FIXTURE_OBJECT_KEY_CONFLICT");
+          // An exact operation may replay. Otherwise classify the conflicting
+          // immutable binding, prioritizing object collision if both match.
+          if (!row) {
+            const [object] = await tx.$queryRaw`
+              SELECT operation_id FROM fixture_receipt_reservations
+              WHERE object_key = ${input.object_key}
+            `;
+            if (object) throw new Error("FIXTURE_OBJECT_KEY_CONFLICT");
+            const [version] = await tx.$queryRaw`
+              SELECT operation_id FROM fixture_receipt_reservations
+              WHERE evidence_id = ${input.evidence_id}
+                AND evidence_version = ${input.evidence_version}
+            `;
+            if (version) throw new Error("FIXTURE_EVIDENCE_VERSION_CONFLICT");
+            throw new Error("FIXTURE_RESERVATION_MISSING");
+          }
           checkReservation(row, input);
           return { replay: inserted === 0 };
         }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
@@ -1062,21 +1075,60 @@ async function verify() {
       }), 0);
 
       const stalePayment = await payment(await lead());
-      const staleReservation = reservationFor(stalePayment);
-      await reserve(first, staleReservation);
-      await service.submitEvidence({
+      const competing = [reservationFor(stalePayment), reservationFor(stalePayment)];
+      assert.notEqual(competing[0].operation_id, competing[1].operation_id);
+      assert.notEqual(competing[0].object_key, competing[1].object_key);
+      const outcomes = await Promise.allSettled([
+        reserve(first, competing[0]), reserve(second, competing[1]),
+      ]);
+      const winner = outcomes.findIndex(result => result.status === "fulfilled");
+      assert.notEqual(winner, -1);
+      assert.deepEqual(outcomes[winner].value, { replay: false });
+      const loser = outcomes[1 - winner];
+      assert.equal(loser.status, "rejected");
+      assert.equal(loser.reason.message, "FIXTURE_EVIDENCE_VERSION_CONFLICT");
+      const staleReservation = competing[winner];
+      assert.deepEqual(await reserve(second, staleReservation), { replay: true });
+      await assert.rejects(reserve(first, competing[1 - winner]),
+        /FIXTURE_EVIDENCE_VERSION_CONFLICT/);
+      const [bound] = await second.$queryRaw`
+        SELECT * FROM fixture_receipt_reservations
+        WHERE evidence_id = ${staleReservation.evidence_id}
+          AND evidence_version = ${staleReservation.evidence_version}
+      `;
+      checkReservation(bound, staleReservation);
+      assert.equal(bound.committed_at, null);
+      await assert.rejects(reserve(first, {
+        ...reservationFor(stalePayment), object_key: reservation.object_key,
+      }), /FIXTURE_OBJECT_KEY_CONFLICT/);
+      const replacement = await service.submitEvidence({
         paymentIntentId: stalePayment.intent.id,
         fileUrl: "https://fixture.invalid/replacement",
         submittedBy: "fixture-submitter",
       });
       await assert.rejects(finalize(second, staleReservation), /FIXTURE_EVIDENCE_CHANGED/);
+      assert.equal(replacement.id, staleReservation.evidence_id);
+      assert.ok(replacement.submittedAt > staleReservation.evidence_version);
+      const replacementReservation = reservationFor({ intent: stalePayment.intent, evidence: replacement });
+      assert.deepEqual(await reserve(first, replacementReservation), { replay: false });
+      const historical = await second.$queryRaw`
+        SELECT * FROM fixture_receipt_reservations
+        WHERE evidence_id = ${staleReservation.evidence_id}
+        ORDER BY evidence_version
+      `;
+      assert.equal(historical.length, 2);
+      checkReservation(historical[0], staleReservation);
+      checkReservation(historical[1], replacementReservation);
+      assert.equal(historical[0].committed_at, null);
+      assert.equal(historical[1].committed_at, null);
+      console.log("PASS fixture receipt evidence version: concurrent unique binding, replay and preserved history");
       const terminalPayment = await payment(await lead());
       const terminalReservation = reservationFor(terminalPayment);
       await reserve(first, terminalReservation);
       await service.reviewEvidence(decision(terminalPayment, "PAYMENT_CONFIRMED", "fixture-reviewer"));
       await assert.rejects(finalize(second, terminalReservation), /FIXTURE_EVIDENCE_CHANGED/);
       await verifyPayment(terminalPayment, "PAYMENT_CONFIRMED");
-      assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "3");
+      assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "4");
       assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "1");
       console.log("PASS fixture receipt reservation: uniqueness, rollback, concurrent finalization and stale evidence");
     }

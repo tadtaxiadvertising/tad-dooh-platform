@@ -188,3 +188,28 @@ writers, not an immutable financial revision counter: change-and-restore
 trusted production snapshot capture, actual object bytes and authoritative
 ownership remain outside this rehearsal. No production migration, runtime
 writer, provider integration or release-hold change is authorized.
+
+## Disposable financial revision / ABA rehearsal
+
+After the runtime regression suite, the disposable database adds a fixture-only
+bigint revision column and row trigger to payment_intents. A protected term
+(amount, currency, type or nullable lead) changing under SQL NULL-safe comparison
+increments the revision once per row update. Ordinary explicit revision changes
+are rejected; no-op and unrelated metadata updates do not increment it. The
+revision rolls back with the underlying transaction. The Prisma model, production
+migrations and deployment pins remain unchanged.
+
+Reservation capture reads the four terms and revision from one database row
+snapshot. Fresh finalization compares both the persisted tuple and revision under
+the parent lock; an exact committed replay remains historical. The fixture tests
+committed A-B-A changes for each protected term (including nullable lead), modified
+retry revisions, rollback, no-op updates, explicit reset denial and observed
+PostgreSQL lock contention for two changes in one transaction in both orders.
+
+This candidate is not a production trigger or an approved role/privilege model.
+It does not cover provider/reference identity, status history, review-task CAS,
+row deletion/recreation, privileged trigger bypass, authoritative owner capture,
+or actual provider object recovery. Invalidated evidence versions require a
+separate reconciliation/new-version policy; do not overwrite historical bindings.
+No production migration, runtime wiring, storage provisioning or release-hold
+change is authorized.

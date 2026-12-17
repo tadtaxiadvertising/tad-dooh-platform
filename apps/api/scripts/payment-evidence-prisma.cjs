@@ -946,8 +946,10 @@ async function verify() {
           IF NEW.fixture_financial_revision IS DISTINCT FROM OLD.fixture_financial_revision THEN
             RAISE EXCEPTION 'FIXTURE_REVISION_WRITE_FORBIDDEN';
           END IF;
-          IF ROW(NEW.amount, NEW.currency, NEW.type, NEW.lead_id)
-            IS DISTINCT FROM ROW(OLD.amount, OLD.currency, OLD.type, OLD.lead_id) THEN
+          IF ROW(NEW.amount, NEW.currency, NEW.type, NEW.lead_id,
+                 NEW.provider, NEW.provider_ref, NEW.reference, NEW.idempotency_key)
+            IS DISTINCT FROM ROW(OLD.amount, OLD.currency, OLD.type, OLD.lead_id,
+                 OLD.provider, OLD.provider_ref, OLD.reference, OLD.idempotency_key) THEN
             NEW.fixture_financial_revision := OLD.fixture_financial_revision + 1;
           END IF;
           RETURN NEW;
@@ -967,6 +969,10 @@ async function verify() {
         intent_currency text NOT NULL,
         intent_type text NOT NULL,
         intent_lead_id text,
+        intent_provider text,
+        intent_provider_ref text,
+        intent_reference text NOT NULL,
+        intent_idempotency_key text NOT NULL,
         intent_revision bigint NOT NULL CHECK (intent_revision >= 0),
         review_task_id text NOT NULL,
         digest text NOT NULL CHECK (digest ~ '^[a-f0-9]{64}$'),
@@ -984,7 +990,8 @@ async function verify() {
         // One database row snapshot for all terms and their revision. The
         // evidence version and actor are still synthetic fixture inputs.
         const [intent] = await first.$queryRaw`
-          SELECT amount, currency, type, lead_id, fixture_financial_revision
+          SELECT amount, currency, type, lead_id, provider, provider_ref,
+            reference, idempotency_key, fixture_financial_revision
           FROM payment_intents WHERE id = ${payment.intent.id}
         `;
         assert.ok(intent);
@@ -1004,6 +1011,10 @@ async function verify() {
           intent_currency: intent.currency,
           intent_type: intent.type,
           intent_lead_id: intent.lead_id,
+          intent_provider: intent.provider,
+          intent_provider_ref: intent.provider_ref,
+          intent_reference: intent.reference,
+          intent_idempotency_key: intent.idempotency_key,
           intent_revision: intent.fixture_financial_revision,
           review_task_id: tasks[0].id,
           digest: digest.sha256,
@@ -1015,7 +1026,8 @@ async function verify() {
         assert.ok(row, "FIXTURE_RESERVATION_MISSING");
         for (const key of ["operation_id", "object_key", "actor_id",
           "intent_id", "evidence_id", "evidence_version", "intent_amount",
-          "intent_currency", "intent_type", "intent_lead_id", "intent_revision",
+          "intent_currency", "intent_type", "intent_lead_id", "intent_provider",
+          "intent_provider_ref", "intent_reference", "intent_idempotency_key", "intent_revision",
           "review_task_id", "digest", "size_bytes"]) {
           if (!require("node:util").isDeepStrictEqual(row[key], expected[key])) {
             throw new Error("FIXTURE_RESERVATION_CONFLICT");
@@ -1029,12 +1041,14 @@ async function verify() {
             INSERT INTO fixture_receipt_reservations
               (operation_id, object_key, actor_id, intent_id, evidence_id,
                evidence_version, intent_amount, intent_currency, intent_type,
-               intent_lead_id, intent_revision, review_task_id, digest, size_bytes)
+               intent_lead_id, intent_provider, intent_provider_ref, intent_reference,
+               intent_idempotency_key, intent_revision, review_task_id, digest, size_bytes)
             VALUES (${input.operation_id}, ${input.object_key}, ${input.actor_id},
               ${input.intent_id}, ${input.evidence_id}, ${input.evidence_version},
               ${input.intent_amount}::double precision, ${input.intent_currency},
               ${input.intent_type}, ${input.intent_lead_id},
-              ${input.intent_revision}::bigint, ${input.review_task_id},
+              ${input.intent_provider}, ${input.intent_provider_ref}, ${input.intent_reference},
+              ${input.intent_idempotency_key}, ${input.intent_revision}::bigint, ${input.review_task_id},
               ${input.digest}, ${input.size_bytes}::integer)
             ON CONFLICT DO NOTHING
           `;
@@ -1100,7 +1114,8 @@ async function verify() {
           if (hooks.afterTask) await hooks.afterTask(tx);
           if (hooks.beforeIntent) await hooks.beforeIntent(tx);
           const [intent] = await tx.$queryRaw`
-            SELECT status, amount, currency, type, lead_id, fixture_financial_revision
+            SELECT status, amount, currency, type, lead_id, provider, provider_ref,
+              reference, idempotency_key, fixture_financial_revision
             FROM payment_intents WHERE id = ${input.intent_id} FOR UPDATE
           `;
           if (!intent || intent.status !== "UNDER_REVIEW") {
@@ -1113,6 +1128,12 @@ async function verify() {
               intent.type !== row.intent_type ||
               intent.lead_id !== row.intent_lead_id) {
             throw new Error("FIXTURE_FINANCIAL_TERMS_CHANGED");
+          }
+          if (intent.provider !== row.intent_provider ||
+              intent.provider_ref !== row.intent_provider_ref ||
+              intent.reference !== row.intent_reference ||
+              intent.idempotency_key !== row.intent_idempotency_key) {
+            throw new Error("FIXTURE_PAYMENT_IDENTITY_CHANGED");
           }
           if (intent.fixture_financial_revision !== row.intent_revision) {
             throw new Error("FIXTURE_FINANCIAL_REVISION_CHANGED");
@@ -1762,6 +1783,106 @@ async function verify() {
       assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "40");
       assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "8");
       console.log("PASS fixture receipt review task CAS: exact identity, canonical snapshot, unique pending and real task lock races");
+
+      // Provider references can legitimately change on settlement. Bind the
+      // pre-finalization values, not an immutable lifetime provider reference.
+      // Synthetic mutations below do not authorize any runtime identity edit.
+      for (const [field, key, initial, changedValue] of [
+        ["provider", "intent_provider", null, "MANUAL_TRANSFER"],
+        ["provider", "intent_provider", "MANUAL_TRANSFER", null],
+        ["providerRef", "intent_provider_ref", null, "fixture-provider-ref"],
+        ["providerRef", "intent_provider_ref", "fixture-initial-ref", null],
+        ["reference", "intent_reference", undefined, randomUUID()],
+        ["idempotencyKey", "intent_idempotency_key", undefined, randomUUID()],
+      ]) {
+        const identityLead = await lead();
+        const identityPayment = await payment(identityLead);
+        const where = { id: identityPayment.intent.id };
+        if (initial !== undefined) {
+          await first.paymentIntent.update({ where, data: { [field]: initial } });
+        }
+        const binding = await reservationFor(identityPayment);
+        const original = binding[key];
+        assert.notEqual(original, changedValue);
+        await reserve(first, binding);
+        await second.paymentIntent.update({ where, data: { [field]: changedValue } });
+        assert.equal(await readRevision(first, where.id), binding.intent_revision + 1n);
+        const drift = await financialSnapshot(identityPayment);
+        assert.equal(drift.intent[field], changedValue);
+        await assert.rejects(finalize(second, binding), /FIXTURE_PAYMENT_IDENTITY_CHANGED/);
+        const tampered = { ...binding, [key]: changedValue };
+        await assert.rejects(reserve(first, tampered), /FIXTURE_RESERVATION_CONFLICT/);
+        await assert.rejects(finalize(second, tampered), /FIXTURE_RESERVATION_CONFLICT/);
+        assert.deepEqual(await financialSnapshot(identityPayment), drift);
+        await second.paymentIntent.update({ where, data: { [field]: original } });
+        const restored = await reservationFor(identityPayment);
+        assert.equal(restored[key], original);
+        assert.equal(restored.intent_revision, binding.intent_revision + 2n);
+        await assertRevisionRejected(identityPayment, binding);
+        await verifyCommission(identityLead, 0);
+      }
+
+      // Exercise a real wait-for edge for identity ABA in either lock order.
+      for (const writerFirst of [true, false]) {
+        const identityLead = await lead();
+        const identityPayment = await payment(identityLead);
+        const binding = await reservationFor(identityPayment);
+        await reserve(first, binding);
+        const where = { id: identityPayment.intent.id };
+        const runWriter = hooks => first.$transaction(async tx => {
+          if (hooks.beforeEvidence) await hooks.beforeEvidence(tx);
+          await tx.paymentIntent.update({ where, data: { reference: randomUUID() } });
+          await tx.paymentIntent.update({ where, data: { reference: binding.intent_reference } });
+          if (hooks.afterEvidence) await hooks.afterEvidence(tx);
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+        const runFinalizer = hooks => finalize(second, binding, false, {
+          beforeIntent: hooks.beforeEvidence, afterIntent: hooks.afterEvidence,
+        });
+        const [holder, waiter] = await (writerFirst
+          ? raceOnRow(runWriter, runFinalizer)
+          : raceOnRow(runFinalizer, runWriter));
+        const [writerResult, result] = writerFirst ? [holder, waiter] : [waiter, holder];
+        assert.equal(writerResult.status, "fulfilled");
+        assert.equal(await readRevision(first, where.id), binding.intent_revision + 2n);
+        if (writerFirst) {
+          assert.equal(result.status, "rejected");
+          assert.equal(result.reason.message, "FIXTURE_FINANCIAL_REVISION_CHANGED");
+          await assertRevisionRejected(identityPayment, binding);
+        } else {
+          assert.equal(result.status, "fulfilled");
+          assert.equal(result.value.replay, false);
+          assert.deepEqual(await finalize(second, binding),
+            { replay: true, committedAt: result.value.committedAt });
+        }
+        const current = await financialSnapshot(identityPayment);
+        assert.equal(current.intent.reference, binding.intent_reference);
+        assert.equal(current.intent.status, "UNDER_REVIEW");
+        assert.equal(current.intent.paymentVerification, null);
+        assert.equal(current.intent.paymentEvidence.submittedAt.getTime(), binding.evidence_version.getTime());
+        assert.equal(current.tasks.length, 1);
+        assert.equal(current.tasks[0].status, "PENDING");
+        await verifyCommission(identityLead, 0);
+      }
+
+      // The real manual review replaces providerRef when it settles. This
+      // must not invalidate a historical commit or create another payment.
+      const settlementLead = await lead();
+      const settlementPayment = await payment(settlementLead);
+      const settlementBinding = await reservationFor(settlementPayment);
+      await reserve(first, settlementBinding);
+      const settledReservation = await finalize(second, settlementBinding);
+      await service.reviewEvidence(decision(settlementPayment, "PAYMENT_CONFIRMED", "fixture-reviewer"));
+      const settlement = await financialSnapshot(settlementPayment);
+      assert.notEqual(settlement.intent.providerRef, settlementBinding.intent_provider_ref);
+      assert.equal(await readRevision(first, settlementPayment.intent.id), settlementBinding.intent_revision + 1n);
+      assert.deepEqual(await finalize(second, settlementBinding),
+        { replay: true, committedAt: settledReservation.committedAt });
+      assert.deepEqual(await financialSnapshot(settlementPayment), settlement);
+      await verifyPayment(settlementPayment, "PAYMENT_CONFIRMED");
+      await verifyCommission(settlementLead, 1);
+      assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "49");
+      assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "10");
+      console.log("PASS fixture receipt payment identity: provider, reference, idempotency, ABA and settlement replay");
     }
 
   } finally {

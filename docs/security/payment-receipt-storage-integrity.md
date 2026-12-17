@@ -240,3 +240,28 @@ or stale capture spanning multiple reads. Production requires authoritative
 ownership, trusted atomic capture, provider recovery, review-task history and
 an approved expand/backfill/constraint plan. No deployment, schema pin, runtime
 wiring, storage provisioning or release hold change is authorized.
+
+## Disposable payment identity CAS rehearsal
+
+The reservation binds the persisted provider, provider reference, internal
+reference and idempotency key alongside the existing financial tuple. Capture
+these values and the revision from the same intent row; compare under the
+parent lock before fresh finalization. The fixture revision trigger also
+tracks changes to those four identity fields using NULL-safe comparison.
+Exact retries must preserve the original binding. This extends the earlier
+financial revision rehearsal; the production schema remains unchanged.
+
+The fixture exercises individual identity drift, provider/providerRef NULL
+transitions in both directions, altered retries, A-B-A changes and observed
+parent-lock races for reference changes. The actual manual review service
+legitimately replaces providerRef on payment confirmation. A prior committed
+reservation replays its historical timestamp after this transition without
+changing financial records or creating another commission. ProviderRef is
+therefore not asserted to be immutable for the payment's entire lifetime.
+
+This is a pre-finalization identity check, not proof of provider settlement,
+remote idempotency, identity ownership, or an approved provider reference
+lifecycle. Status history, providerData semantics, atomic multi-row capture,
+task ABA, authoritative owner checks and ambiguous provider outcomes remain
+outside this rehearsal. No runtime identity editing, production migration,
+external calls, storage provisioning or release hold change is authorized.

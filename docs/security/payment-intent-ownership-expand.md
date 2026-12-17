@@ -108,3 +108,29 @@ The isolated fixture exercises the negative boundary: even a confirmed
 payment with commission attribution, a matching referrer and spoofed
 ownership metadata cannot grant access to an unbound payment. This is not a
 test of a real evidence source or a production assignment service.
+
+## Disposable attested receipt ownership rehearsal
+
+After the existing registry and financial regressions, a fixture-only attestation
+table records an intent, owner role/entity, reviewed synthetic source and version,
+operator and verification time. Assignment of registry and attestation occurs in
+one transaction under the intent lock. Identical assignment replays; differing
+owner or attestation conflicts, and rollback leaves no assignment. Fixture-only
+triggers deny updates/deletes of registry and attestation rows. The existing
+EXPAND migration is unchanged.
+
+The owned receipt path receives a separately supplied synthetic authenticated
+principal, checks the persisted registry, attestation and payment type, and
+binds the attestation ID to the reservation. Capture, finalization (including
+historical replay) and local recovery check this association; fresh writes
+recheck under the intent lock. Unauthorized recovery is denied before bytes are
+read or written. Driver and advertiser same-role isolation, cross-role denial,
+spoofed metadata, missing attestation, rollback, exact assignment replay and
+conflicting assignment are rehearsed. Earlier unowned test paths remain only
+for legacy fixture regressions and are denied for attested intents.
+
+The reviewed source and principal are synthetic, not a real authentication or
+payer evidence verifier. Account revocation, real source provenance, dispute or
+correction workflow, privileged bypass, real provider storage and production
+schema/role activation remain unresolved. No existing migration, Prisma schema
+pin, runtime endpoint, credentials or release hold changes are authorized.

@@ -433,16 +433,18 @@ async function verify() {
       const snapshotTask = await first.humanReviewTask.findFirstOrThrow({
         where: { entityId: snapshotPayment.evidence.id },
       });
+      let duplicateTaskId;
       if (mismatch === "amount") {
         await second.paymentIntent.update({
           where: { id: snapshotPayment.intent.id }, data: { amount: 1001 },
         });
       } else if (mismatch === "duplicate") {
-        await second.humanReviewTask.create({ data: {
+        const duplicate = await second.humanReviewTask.create({ data: {
           type: snapshotTask.type, entityId: snapshotTask.entityId,
           entityType: snapshotTask.entityType, status: "PENDING",
           payload: { ...snapshotTask.payload, fileUrl: "https://fixture.invalid/duplicate" },
         } });
+        duplicateTaskId = duplicate.id;
       } else {
         await second.humanReviewTask.update({
           where: { id: snapshotTask.id },
@@ -466,6 +468,8 @@ async function verify() {
         }), mismatch === "duplicate" ? 2 : 1);
         await verifyCommission(snapshotLead, 0);
       }
+      // Remove only the deliberate duplicate after verifying both decisions.
+      if (duplicateTaskId) await second.humanReviewTask.delete({ where: { id: duplicateTaskId } });
     }
     console.log("PASS stale financial snapshots and duplicate pending tasks roll back decisions");
 
@@ -964,6 +968,7 @@ async function verify() {
         intent_type text NOT NULL,
         intent_lead_id text,
         intent_revision bigint NOT NULL CHECK (intent_revision >= 0),
+        review_task_id text NOT NULL,
         digest text NOT NULL CHECK (digest ~ '^[a-f0-9]{64}$'),
         size_bytes integer NOT NULL CHECK (size_bytes > 0),
         committed_at timestamp(3),
@@ -983,6 +988,11 @@ async function verify() {
           FROM payment_intents WHERE id = ${payment.intent.id}
         `;
         assert.ok(intent);
+        const tasks = await first.humanReviewTask.findMany({ where: {
+          type: "PAYMENT_VERIFICATION", entityType: "PaymentEvidence",
+          entityId: payment.evidence.id, status: "PENDING",
+        } });
+        assert.equal(tasks.length, 1, "FIXTURE_REVIEW_TASK_CAPTURE_CONFLICT");
         return {
           operation_id: randomUUID(),
           object_key: createReceiptObjectIdentity().key,
@@ -995,6 +1005,7 @@ async function verify() {
           intent_type: intent.type,
           intent_lead_id: intent.lead_id,
           intent_revision: intent.fixture_financial_revision,
+          review_task_id: tasks[0].id,
           digest: digest.sha256,
           size_bytes: digest.size,
         };
@@ -1004,7 +1015,8 @@ async function verify() {
         assert.ok(row, "FIXTURE_RESERVATION_MISSING");
         for (const key of ["operation_id", "object_key", "actor_id",
           "intent_id", "evidence_id", "evidence_version", "intent_amount",
-          "intent_currency", "intent_type", "intent_lead_id", "intent_revision", "digest", "size_bytes"]) {
+          "intent_currency", "intent_type", "intent_lead_id", "intent_revision",
+          "review_task_id", "digest", "size_bytes"]) {
           if (!require("node:util").isDeepStrictEqual(row[key], expected[key])) {
             throw new Error("FIXTURE_RESERVATION_CONFLICT");
           }
@@ -1017,12 +1029,13 @@ async function verify() {
             INSERT INTO fixture_receipt_reservations
               (operation_id, object_key, actor_id, intent_id, evidence_id,
                evidence_version, intent_amount, intent_currency, intent_type,
-               intent_lead_id, intent_revision, digest, size_bytes)
+               intent_lead_id, intent_revision, review_task_id, digest, size_bytes)
             VALUES (${input.operation_id}, ${input.object_key}, ${input.actor_id},
               ${input.intent_id}, ${input.evidence_id}, ${input.evidence_version},
               ${input.intent_amount}::double precision, ${input.intent_currency},
               ${input.intent_type}, ${input.intent_lead_id},
-              ${input.intent_revision}::bigint, ${input.digest}, ${input.size_bytes}::integer)
+              ${input.intent_revision}::bigint, ${input.review_task_id},
+              ${input.digest}, ${input.size_bytes}::integer)
             ON CONFLICT DO NOTHING
           `;
           const [row] = await tx.$queryRaw`
@@ -1064,7 +1077,7 @@ async function verify() {
 
           if (hooks.beforeEvidence) await hooks.beforeEvidence(tx);
           const [evidence] = await tx.$queryRaw`
-            SELECT payment_intent_id, submitted_at, review_status
+            SELECT payment_intent_id, submitted_at, review_status, file_url
             FROM payment_evidence WHERE id = ${input.evidence_id} FOR UPDATE
           `;
           if (!evidence || evidence.payment_intent_id !== input.intent_id ||
@@ -1073,6 +1086,18 @@ async function verify() {
             throw new Error("FIXTURE_EVIDENCE_CHANGED");
           }
           if (hooks.afterEvidence) await hooks.afterEvidence(tx);
+          if (hooks.beforeTask) await hooks.beforeTask(tx);
+          // Match the service lock order: evidence -> review task -> intent.
+          const tasks = await tx.$queryRaw`
+            SELECT id, payload FROM human_review_tasks
+            WHERE type = 'PAYMENT_VERIFICATION' AND entity_type = 'PaymentEvidence'
+              AND entity_id = ${input.evidence_id} AND status = 'PENDING'
+            ORDER BY id FOR UPDATE
+          `;
+          if (tasks.length !== 1 || tasks[0].id !== row.review_task_id) {
+            throw new Error("FIXTURE_REVIEW_TASK_CHANGED");
+          }
+          if (hooks.afterTask) await hooks.afterTask(tx);
           if (hooks.beforeIntent) await hooks.beforeIntent(tx);
           const [intent] = await tx.$queryRaw`
             SELECT status, amount, currency, type, lead_id, fixture_financial_revision
@@ -1091,6 +1116,15 @@ async function verify() {
           }
           if (intent.fixture_financial_revision !== row.intent_revision) {
             throw new Error("FIXTURE_FINANCIAL_REVISION_CHANGED");
+          }
+          const expectedSnapshot = {
+            paymentIntentId: row.intent_id, fileUrl: evidence.file_url,
+            amount: row.intent_amount, currency: row.intent_currency,
+            type: row.intent_type, leadId: row.intent_lead_id,
+            submittedAt: row.evidence_version.toISOString(),
+          };
+          if (!require("node:util").isDeepStrictEqual(tasks[0].payload, expectedSnapshot)) {
+            throw new Error("FIXTURE_REVIEW_SNAPSHOT_CHANGED");
           }
           if (hooks.afterIntent) await hooks.afterIntent(tx);
           const [committed] = await tx.$queryRaw`
@@ -1597,6 +1631,137 @@ async function verify() {
       assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "25");
       assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "7");
       console.log("PASS fixture receipt financial revision: ABA, rollback, no-op, reset denial and actual intent lock races");
+
+      // Existing inconsistent tasks must fail closed, even before introducing
+      // a fixture-only uniqueness guard.
+      for (const mismatch of ["missing", "resolved", "replacement", "duplicate",
+        "fileUrl", "submittedAt", "amount", "currency", "type", "leadId",
+        "paymentIntentId", "extra", "null"]) {
+        const taskLead = await lead();
+        const taskPayment = await payment(taskLead);
+        const binding = await reservationFor(taskPayment);
+        await reserve(first, binding);
+        const where = { id: binding.review_task_id };
+        const original = await first.humanReviewTask.findUniqueOrThrow({ where });
+        const copy = {
+          type: original.type, entityType: original.entityType,
+          entityId: original.entityId, status: "PENDING", payload: original.payload,
+        };
+        let duplicateId;
+        if (mismatch === "missing" || mismatch === "replacement") {
+          await second.humanReviewTask.delete({ where });
+          if (mismatch === "replacement") await second.humanReviewTask.create({ data: copy });
+        } else if (mismatch === "resolved") {
+          await second.humanReviewTask.update({ where, data: { status: "APPROVED" } });
+        } else if (mismatch === "duplicate") {
+          const duplicate = await second.humanReviewTask.create({ data: copy });
+          duplicateId = duplicate.id;
+        } else {
+          await second.humanReviewTask.update({ where, data: {
+            payload: mismatch === "null" ? Prisma.DbNull : { ...original.payload, [mismatch]: "stale" },
+          } });
+        }
+        const before = await financialSnapshot(taskPayment);
+        const taskError = ["missing", "resolved", "replacement", "duplicate"].includes(mismatch)
+          ? /FIXTURE_REVIEW_TASK_CHANGED/ : /FIXTURE_REVIEW_SNAPSHOT_CHANGED/;
+        await assert.rejects(finalize(second, binding), taskError);
+        await assert.rejects(reserve(first, { ...binding, review_task_id: randomUUID() }),
+          /FIXTURE_RESERVATION_CONFLICT/);
+        await assert.rejects(finalize(second, { ...binding, review_task_id: randomUUID() }),
+          /FIXTURE_RESERVATION_CONFLICT/);
+        const [stored] = await first.$queryRaw`
+          SELECT * FROM fixture_receipt_reservations WHERE operation_id = ${binding.operation_id}
+        `;
+        checkReservation(stored, binding);
+        assert.equal(stored.committed_at, null);
+        assert.deepEqual(await financialSnapshot(taskPayment), before);
+        await verifyCommission(taskLead, 0);
+        if (duplicateId) await second.humanReviewTask.delete({ where: { id: duplicateId } });
+      }
+
+      // A row lock alone cannot exclude a phantom INSERT. Install the
+      // candidate index only after the intentional duplicate rehearsals.
+      await sql(`CREATE UNIQUE INDEX fixture_one_pending_payment_review
+        ON human_review_tasks (entity_id)
+        WHERE type = 'PAYMENT_VERIFICATION' AND entity_type = 'PaymentEvidence'
+          AND status = 'PENDING'`);
+      const uniquePayment = await payment(await lead());
+      const uniqueTask = await first.humanReviewTask.findFirstOrThrow({
+        where: { entityId: uniquePayment.evidence.id, status: "PENDING" },
+      });
+      const uniqueData = {
+        type: uniqueTask.type, entityType: uniqueTask.entityType,
+        entityId: uniqueTask.entityId, payload: uniqueTask.payload, status: "PENDING",
+      };
+      await assert.rejects(second.humanReviewTask.create({ data: uniqueData }),
+        error => error.code === "P2002");
+      const historicalTask = await second.humanReviewTask.create({
+        data: { ...uniqueData, status: "REJECTED" },
+      });
+      await assert.rejects(second.humanReviewTask.update({
+        where: { id: historicalTask.id }, data: { status: "PENDING" },
+      }), error => error.code === "P2002");
+      await first.humanReviewTask.delete({ where: { id: uniqueTask.id } });
+      const competingTasks = await Promise.allSettled([
+        first.humanReviewTask.create({ data: uniqueData }),
+        second.humanReviewTask.create({ data: uniqueData }),
+      ]);
+      assert.equal(competingTasks.filter(result => result.status === "fulfilled").length, 1);
+      const [conflict] = competingTasks.filter(result => result.status === "rejected");
+      assert.equal(conflict.reason.code, "P2002");
+      assert.equal(await first.humanReviewTask.count({
+        where: { entityId: uniqueTask.entityId, status: "PENDING" },
+      }), 1);
+
+      // Observe actual review-task row contention in both orders.
+      for (const writerFirst of [true, false]) {
+        const taskLead = await lead();
+        const taskPayment = await payment(taskLead);
+        const binding = await reservationFor(taskPayment);
+        await reserve(first, binding);
+        const where = { id: binding.review_task_id };
+        const original = await first.humanReviewTask.findUniqueOrThrow({ where });
+        const modified = { ...original.payload, fileUrl: "https://fixture.invalid/task-drift" };
+        const runWriter = hooks => first.$transaction(async tx => {
+          if (hooks.beforeEvidence) await hooks.beforeEvidence(tx);
+          await tx.humanReviewTask.update({ where, data: { payload: modified } });
+          if (hooks.afterEvidence) await hooks.afterEvidence(tx);
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+        const runFinalizer = hooks => finalize(second, binding, false, {
+          beforeTask: hooks.beforeEvidence, afterTask: hooks.afterEvidence,
+        });
+        const [holder, waiter] = await (writerFirst
+          ? raceOnRow(runWriter, runFinalizer)
+          : raceOnRow(runFinalizer, runWriter));
+        const [writerResult, result] = writerFirst ? [holder, waiter] : [waiter, holder];
+        assert.equal(writerResult.status, "fulfilled");
+        const [stored] = await first.$queryRaw`
+          SELECT * FROM fixture_receipt_reservations WHERE operation_id = ${binding.operation_id}
+        `;
+        checkReservation(stored, binding);
+        if (writerFirst) {
+          assert.equal(result.status, "rejected");
+          assert.equal(result.reason.message, "FIXTURE_REVIEW_SNAPSHOT_CHANGED");
+          assert.equal(stored.committed_at, null);
+        } else {
+          assert.equal(result.status, "fulfilled");
+          assert.equal(result.value.replay, false);
+          assert.equal(stored.committed_at.getTime(), result.value.committedAt.getTime());
+          assert.deepEqual(await finalize(second, binding),
+            { replay: true, committedAt: stored.committed_at });
+        }
+        const current = await financialSnapshot(taskPayment);
+        assert.equal(current.intent.status, "UNDER_REVIEW");
+        assert.equal(current.intent.paymentVerification, null);
+        assert.equal(current.intent.paymentEvidence.submittedAt.getTime(), binding.evidence_version.getTime());
+        assert.equal(current.tasks.length, 1);
+        assert.equal(current.tasks[0].status, "PENDING");
+        assert.deepEqual(current.tasks[0].payload, modified);
+        await verifyCommission(taskLead, 0);
+      }
+      assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "40");
+      assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "8");
+      console.log("PASS fixture receipt review task CAS: exact identity, canonical snapshot, unique pending and real task lock races");
     }
 
   } finally {

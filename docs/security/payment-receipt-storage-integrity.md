@@ -359,3 +359,48 @@ capability history and production authorization are unresolved. Existing
 fixture-only account/session helpers are not a permissible runtime bypass.
 No production schema, Storage, credentials, endpoints or release hold
 changes.
+
+## Disposable exact-object-version commitment
+
+The payment fixture adds a version registry, a current-head generation and
+an immutable version commitment. Each synthetic version is staged at a
+distinct create-only local path, with measured SHA-256 and byte length.
+The registry binds the version to the reservation operation and object
+key. The trusted fixture publisher can switch the current head; every
+effective switch advances its generation, including a switch back to the
+original version in the same transaction.
+
+An authorized RECOVER invocation consumes the existing one-attempt
+capability, obtains the current version and independently reads the exact
+version bytes outside financial locks. It checks both the registry digest
+and the reserved digest/size. At the financial result boundary, after the
+reservation lock, finalization acquires a shared head lock and compares
+the observed version, generation and immutable metadata. A fresh
+commitment records the exact version and generation in the same transaction
+as the reservation commitment. Replay requires that original commitment;
+a historical reservation without version proof cannot acquire it
+retroactively. A different current version, even with identical bytes, or
+a changed generation denies replay without changing history.
+
+For each role the isolated tests cover incompatible bytes, same-byte
+replacement, ABA, rollback, historical commitment without proof, and both
+observed publisher/finalizer lock orders. If publication wins, the
+obsolete observation is rejected; an independently authorized new recovery
+may commit the new exact version. If finalization wins, the old commitment
+is preserved and the subsequent replacement does not relabel it. Version
+history and generation tampering are rejected. The publisher stages
+versions before locking the head and never acquires financial locks
+while holding that head lock.
+
+This models a trusted version-aware object service using local files and
+PostgreSQL. It does not establish immutability against direct filesystem
+writes, external provider version IDs, provider-side atomic compare-and-set,
+or a distributed transaction across Storage and PostgreSQL. Existing
+capabilities bind the operation/key; exact version selection happens
+during the winning recovery invocation, not at issuance. The fixture
+publisher is a trusted fault-injection path, not a user-facing upload
+permission. Failed staging may leave orphan bytes; cleanup, missing-version
+reconciliation, retention, live provider/session guarantees and production
+wiring remain separate gates. Existing unversioned fixture paths do not
+authorize a production fallback. No production migration, Storage access,
+credential, endpoint or release hold change is introduced.

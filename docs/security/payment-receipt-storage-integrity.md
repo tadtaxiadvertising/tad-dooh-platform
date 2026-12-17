@@ -265,3 +265,30 @@ lifecycle. Status history, providerData semantics, atomic multi-row capture,
 task ABA, authoritative owner checks and ambiguous provider outcomes remain
 outside this rehearsal. No runtime identity editing, production migration,
 external calls, storage provisioning or release hold change is authorized.
+
+## Disposable atomic capture and reservation rehearsal
+
+The candidate capture accepts a synthetic server-issued operation/object identity
+and expected evidence version. Within one ReadCommitted transaction, lock the
+evidence, pending review task and intent in that order, validate linkage, version,
+status and canonical review payload, derive the binding from persisted rows, and
+insert the reservation before releasing the locks. Evidence and intent use FOR
+NO KEY UPDATE so ordinary row writers conflict but FK key-share checks remain
+compatible. The partial unique pending-task index is already installed for this
+rehearsal. A retry reads the immutable existing operation without acquiring a
+reservation lock after an evidence lock; finalization retains its previous order.
+The low-level insertion helper remains available only for deliberate negative
+fixtures, not an approved runtime capture path.
+
+Tests cover rollback after insertion, concurrent exact replay, competing operation
+identities for one version, changed retry actor, invalid linkage/version/status,
+missing task, stale financial snapshot, and four observed lock races against real
+submit/review writers. If capture wins and a writer subsequently advances the
+state, fresh finalization must still reject the obsolete reservation. Historical
+reservation replay is not authorization to read bytes or finalize a payment.
+
+The fixture actor and object measurement are synthetic; this is not authoritative
+production ownership or remote object verification. It does not prove every lock
+schedule, protect against privileged/direct key rewrites or task ABA, or solve
+provider recovery or stale evidence reconciliation. No migration, runtime wiring,
+production provisioning or release-hold change is authorized.

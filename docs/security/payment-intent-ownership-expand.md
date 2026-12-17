@@ -363,3 +363,39 @@ constitute an identity-generation policy. Advertiser multi-row identity
 locking, live session authority, local byte access and all production
 permissions remain separate unproven gates. Do not activate routes or
 alter the immutable EXPAND migration on the strength of this fixture.
+
+### Disposable Driver identity generation fence
+
+The existing session-gated fixture now adds a monotonic bigint generation to
+the disposable Driver row. A trigger increments it on every null-safe
+auth_user_id change, including two changes in the same transaction. A
+no-op or unrelated profile update does not advance it. Rollback restores
+both the link and its generation; explicit generation changes, row identity
+changes and deletion are rejected in this fixture. No production Driver
+column, trigger, lifecycle policy or migration is introduced.
+
+Each trusted synthetic enrollment creates a new session ID and captures the
+current Driver ID and generation under a shared Driver lock. The session
+binding is immutable even during revocation. Authority reads require the
+exact subject, Driver ID, generation, expiry and revocation state. The
+transaction rechecks the binding after obtaining the Driver lock and at
+the final result boundary, so an ABA change while waiting cannot resurrect
+the old session.
+
+The four existing link reassignment schedules now require newly enrolled
+sessions after restoring the link. Additional cases cover unchanged profile
+updates, rollback visibility, explicit reset/forward tampering, deletion,
+session binding tampering, and a same-transaction unlink/relink that races a
+historical finalization replay. The stale session is denied for both capture
+and finalization even after the original link is restored. A newly enrolled
+session for the same owner can replay the committed result without changing
+financial history or commissions.
+
+The enrollment helper is synthetic and never accepts an existing session ID.
+Real provider issuance and generation binding must be independently proven;
+refreshing an old token must not silently re-enroll it. The fixture's
+no-delete rule is not a proposed production Driver retention policy. This
+does not solve Advertiser generation, live Auth authority, local byte
+authorization or the interval between the final check and commit. Production
+schema, route registration, existing migrations and release holds remain
+unchanged.

@@ -3900,12 +3900,13 @@ async function verify() {
           return row.registered ? "REGISTERED_UNPUBLISHED" : "VERIFIED_UNREGISTERED";
         }
         const stageDenied = () => new Error("FIXTURE_STAGE_RECOVERY_DENIED");
-        async function registerVerifiedStage(client, principal, input, id, hooks, fail = false) {
+        async function registerVerifiedStage(client, principal, input, id, hooks, fail = false, lease = null) {
           const binding = await checkLocalAccess(client, input.actor_id, input, principal, hooks);
           const row = await stageSnapshot(client, id);
           if (!row || row.operation_id !== binding.operation_id || row.actor_id !== binding.actor_id ||
               row.object_key !== binding.object_key || row.digest !== binding.digest ||
               row.size_bytes !== binding.size_bytes || !row.metadata_matches) throw stageDenied();
+          await assertStageLease(client, id, lease);
           const actual = await measureStage(id);
           if (actual.kind !== "PRESENT" || actual.digest !== row.digest || actual.size !== row.size_bytes)
             throw stageDenied();
@@ -3918,6 +3919,7 @@ async function verify() {
               SELECT version_id FROM fixture_object_staging WHERE version_id = ${id}::uuid FOR UPDATE
             `;
             if (!locked) throw stageDenied();
+            await assertStageLease(tx, id, lease, true);
             const current = await stageSnapshot(tx, id);
             if (!current || !current.metadata_matches ||
                 !["operation_id", "actor_id", "object_key", "digest", "size_bytes"].every(k => current[k] === row[k]))
@@ -3930,6 +3932,7 @@ async function verify() {
             const registered = await stageSnapshot(tx, id);
             if (!registered?.registered || !registered.metadata_matches) throw stageDenied();
             await hooks.beforeResult(tx);
+            await assertStageLease(tx, id, lease, true);
             if (fail) throw new Error("FIXTURE_STAGE_ROLLBACK");
             return { versionId: id, replay: inserted === 0 };
           }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
@@ -4059,6 +4062,11 @@ async function verify() {
                 SELECT (${row.created_at}::timestamptz <= clock_timestamp() - interval '1 hour') AS aged
               `;
               activity = clock.aged ? "AGED_PENDING_UNRESOLVED" : "RECENT_PENDING_UNRESOLVED";
+              const [lease] = await client.$queryRaw`
+                SELECT (expires_at > clock_timestamp()) AS current
+                FROM fixture_stage_leases WHERE version_id = ${id}::uuid
+              `;
+              if (lease) activity = lease.current ? "LEASE_CURRENT_UNRESOLVED" : "LEASE_EXPIRED_UNRESOLVED";
             }
           }
           return { versionId: id, kind, activity };
@@ -4107,6 +4115,7 @@ async function verify() {
             versions: await second.$queryRaw`SELECT * FROM fixture_object_versions ORDER BY version_id`,
             heads: await second.$queryRaw`SELECT * FROM fixture_object_heads ORDER BY operation_id`,
             commitments: await second.$queryRaw`SELECT * FROM fixture_object_commitments ORDER BY operation_id`,
+            leases: await second.$queryRaw`SELECT * FROM fixture_stage_leases ORDER BY version_id`,
             reservations: await second.$queryRaw`SELECT * FROM fixture_receipt_reservations ORDER BY operation_id`,
           });
           const before = await snapshot();
@@ -4164,6 +4173,188 @@ async function verify() {
           assert.ok((await fs.promises.lstat(versionPath(symlink))).isSymbolicLink());
         }
 
+        // Disposable recovery-worker lease. A current lease is evidence of
+        // an execution grant, not evidence that remote bytes are in flight.
+        await sql(`CREATE TABLE fixture_stage_leases (
+          version_id uuid PRIMARY KEY REFERENCES fixture_object_staging(version_id),
+          worker_id uuid NOT NULL, auth_user_id uuid NOT NULL, session_id uuid NOT NULL,
+          generation bigint NOT NULL CHECK (generation > 0),
+          heartbeat_at timestamptz NOT NULL, expires_at timestamptz NOT NULL,
+          CHECK (expires_at > heartbeat_at)
+        )`);
+        await sql(`CREATE FUNCTION fixture_stage_lease_guard() RETURNS trigger LANGUAGE plpgsql AS $stage_lease$
+          BEGIN
+            IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'FIXTURE_LEASE_HISTORY_IMMUTABLE'; END IF;
+            IF TG_OP = 'INSERT' THEN
+              IF NEW.generation <> 1 THEN RAISE EXCEPTION 'FIXTURE_LEASE_HISTORY_IMMUTABLE'; END IF;
+              RETURN NEW;
+            END IF;
+            IF NEW.version_id IS DISTINCT FROM OLD.version_id OR NEW.heartbeat_at < OLD.heartbeat_at
+              OR NEW.expires_at <= clock_timestamp()
+              THEN RAISE EXCEPTION 'FIXTURE_LEASE_HISTORY_IMMUTABLE'; END IF;
+            IF NEW.generation = OLD.generation THEN
+              IF OLD.expires_at <= clock_timestamp() OR NEW.expires_at < OLD.expires_at OR
+                ROW(NEW.worker_id, NEW.auth_user_id, NEW.session_id)
+                IS DISTINCT FROM ROW(OLD.worker_id, OLD.auth_user_id, OLD.session_id)
+                THEN RAISE EXCEPTION 'FIXTURE_LEASE_HISTORY_IMMUTABLE'; END IF;
+            ELSIF NEW.generation <> OLD.generation + 1 OR OLD.expires_at > clock_timestamp()
+              THEN RAISE EXCEPTION 'FIXTURE_LEASE_HISTORY_IMMUTABLE';
+            END IF;
+            RETURN NEW;
+          END;
+          $stage_lease$`);
+        await sql(`CREATE TRIGGER fixture_stage_lease_guard BEFORE INSERT OR UPDATE OR DELETE ON fixture_stage_leases
+          FOR EACH ROW EXECUTE FUNCTION fixture_stage_lease_guard()`);
+        const leaseDenied = () => new Error("FIXTURE_STAGE_LEASE_DENIED");
+        function leaseShape(workerId, ttl) {
+          if (typeof workerId !== "string" || !inventoryUuid.test(workerId) ||
+              !Number.isInteger(ttl) || ttl < 1 || ttl > 30) throw leaseDenied();
+        }
+        async function assertStageLease(client, id, grant, lock = false) {
+          const rows = lock
+            ? await client.$queryRaw`SELECT version_id FROM fixture_stage_leases WHERE version_id = ${id}::uuid FOR SHARE`
+            : null;
+          const [current] = await client.$queryRaw`
+            SELECT *, (expires_at > clock_timestamp()) AS active
+            FROM fixture_stage_leases WHERE version_id = ${id}::uuid
+          `;
+          if (!current && !grant) return; // earlier isolated unleased cases only
+          if (!current || !grant || (lock && rows.length !== 1) || !current.active ||
+              grant.version_id !== id || current.worker_id !== grant.worker_id ||
+              current.auth_user_id !== grant.auth_user_id || current.session_id !== grant.session_id ||
+              current.generation !== grant.generation) throw leaseDenied();
+        }
+        async function mutateStageLease(client, principal, identity, hooksFor, input, id, workerId,
+          ttl, prior = null, raceHooks = {}) {
+          leaseShape(workerId, ttl);
+          if (prior && (prior.version_id !== id || prior.worker_id !== workerId ||
+              prior.auth_user_id !== identity.authUserId || prior.session_id !== identity.sessionId)) throw leaseDenied();
+          const hooks = hooksFor(identity);
+          return client.$transaction(async tx => {
+            await lockPrincipalAccess(tx, hooks);
+            const binding = await loadRecoveryBinding(tx, input.actor_id, input, principal);
+            if (raceHooks.beforeEvidence) await raceHooks.beforeEvidence(tx);
+            // Same order as registration: session/identity/account -> staging
+            // -> lease. No row locks are held across byte transfer.
+            const [stage] = await tx.$queryRaw`
+              SELECT version_id, operation_id, actor_id, object_key, digest, size_bytes
+              FROM fixture_object_staging WHERE version_id = ${id}::uuid FOR UPDATE
+            `;
+            if (!stage || stage.operation_id !== binding.operation_id || stage.actor_id !== binding.actor_id ||
+                stage.object_key !== binding.object_key || stage.digest !== binding.digest ||
+                stage.size_bytes !== binding.size_bytes) throw leaseDenied();
+            const [existing] = await tx.$queryRaw`
+              SELECT * FROM fixture_stage_leases WHERE version_id = ${id}::uuid FOR UPDATE
+            `;
+            let changed;
+            if (prior) {
+              await assertStageLease(tx, id, prior, true);
+              [changed] = await tx.$queryRaw`
+                WITH tick AS (SELECT clock_timestamp() AS at)
+                UPDATE fixture_stage_leases SET heartbeat_at = tick.at,
+                  expires_at = GREATEST(expires_at, tick.at + ${ttl}::int * interval '1 second')
+                FROM tick WHERE version_id = ${id}::uuid AND generation = ${prior.generation}::bigint
+                  AND expires_at > tick.at RETURNING fixture_stage_leases.*
+              `;
+            } else if (existing) {
+              [changed] = await tx.$queryRaw`
+                WITH tick AS (SELECT clock_timestamp() AS at)
+                UPDATE fixture_stage_leases SET worker_id = ${workerId}::uuid, auth_user_id = ${identity.authUserId}::uuid,
+                  session_id = ${identity.sessionId}::uuid, generation = generation + 1, heartbeat_at = tick.at,
+                  expires_at = tick.at + ${ttl}::int * interval '1 second'
+                FROM tick WHERE version_id = ${id}::uuid AND expires_at <= tick.at RETURNING fixture_stage_leases.*
+              `;
+            } else {
+              [changed] = await tx.$queryRaw`
+                WITH tick AS (SELECT clock_timestamp() AS at)
+                INSERT INTO fixture_stage_leases (version_id, worker_id, auth_user_id, session_id, generation, heartbeat_at, expires_at)
+                SELECT ${id}::uuid, ${workerId}::uuid, ${identity.authUserId}::uuid, ${identity.sessionId}::uuid,
+                  1, tick.at, tick.at + ${ttl}::int * interval '1 second' FROM tick RETURNING *
+              `;
+            }
+            if (!changed) throw leaseDenied();
+            if (raceHooks.afterEvidence) await raceHooks.afterEvidence(tx);
+            await hooks.beforeResult(tx);
+            await assertStageLease(tx, id, changed, true);
+            return changed;
+          }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+        }
+        async function registerLeasedStage(client, principal, identity, hooksFor, input, grant, fail = false) {
+          if (grant.auth_user_id !== identity.authUserId || grant.session_id !== identity.sessionId) throw leaseDenied();
+          const token = await issueCapability(first, principal, identity, hooksFor, input, "RECOVER");
+          const hooks = await consumeCapability(client, principal, identity, hooksFor, input, "RECOVER", token);
+          return registerVerifiedStage(client, principal, input, grant.version_id, hooks, fail, grant);
+        }
+        async function exerciseStageLeases({ principal, type, enroll, hooksFor }) {
+          const fixtureLead = await lead(type === "DRIVER_SUBSCRIPTION" ? "DRIVER" : "ADVERTISER");
+          const fixturePayment = await payment(fixtureLead, type);
+          await assignAttestedOwner(first, fixturePayment, principal, attestation);
+          const input = { ...captureRequest(fixturePayment), actor_id: principalActor(principal) };
+          const before = await financialSnapshot(fixturePayment);
+          const identity = await enroll(), other = await enroll(), hooks = hooksFor(identity);
+          const binding = (await captureAndReserve(first, input, hooks)).binding;
+          const id = await allocateStage(first, principal, input, hooks), worker = randomUUID();
+          const claim = (client, who, workerId, ttl = 3, prior = null, raceHooks = {}) =>
+            mutateStageLease(client, principal, who, hooksFor, input, id, workerId, ttl, prior, raceHooks);
+          const [winner, loser] = await raceOnRow(
+            raceHooks => claim(first, identity, worker, 3, null, raceHooks),
+            raceHooks => claim(second, other, randomUUID(), 3, null, raceHooks));
+          assert.equal(winner.status, "fulfilled");
+          assert.equal(loser.status, "rejected");
+          assert.equal(loser.reason.message, "FIXTURE_STAGE_LEASE_DENIED");
+          const old = winner.value;
+          assert.equal(old.generation, 1n);
+          const renewed = await claim(second, identity, worker, 3, old);
+          assert.equal(renewed.generation, old.generation);
+          assert.ok(renewed.expires_at >= old.expires_at);
+          await assert.rejects(claim(second, other, worker, 3, old), /FIXTURE_STAGE_LEASE_DENIED/);
+          assert.equal((await inventoryObservation(second, id)).activity, "LEASE_CURRENT_UNRESOLVED");
+          // Controlled local write, not a lease-aware remote upload endpoint.
+          await fs.promises.writeFile(versionPath(id), bytes, { flag: "wx" });
+          await assert.rejects(registerVerifiedStage(second, principal, input, id, hooks), /FIXTURE_STAGE_LEASE_DENIED/);
+          await second.$queryRaw`
+            SELECT 1::int AS waited FROM pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM
+              ((SELECT expires_at FROM fixture_stage_leases WHERE version_id = ${id}::uuid) - clock_timestamp()))) + 0.02)
+          `;
+          assert.equal((await inventoryObservation(second, id)).activity, "LEASE_EXPIRED_UNRESOLVED");
+          await assert.rejects(claim(second, identity, worker, 3, renewed), /FIXTURE_STAGE_LEASE_DENIED/);
+          await assert.rejects(registerLeasedStage(second, principal, identity, hooksFor, input, renewed), /FIXTURE_STAGE_LEASE_DENIED/);
+          // Reacquiring with the exact same worker and session still changes
+          // the fence. A stale execution can never inherit the new grant.
+          const current = await claim(first, identity, worker, 30);
+          assert.equal(current.generation, 2n);
+          await assert.rejects(claim(second, identity, worker, 30, renewed), /FIXTURE_STAGE_LEASE_DENIED/);
+          await assert.rejects(registerLeasedStage(second, principal, identity, hooksFor, input, renewed), /FIXTURE_STAGE_LEASE_DENIED/);
+          await assert.rejects(registerLeasedStage(second, principal, other, hooksFor, input, current), /FIXTURE_STAGE_LEASE_DENIED/);
+          await assert.rejects(registerLeasedStage(second, principal, identity, hooksFor, input, current, true), /FIXTURE_STAGE_ROLLBACK/);
+          assert.equal((await stageSnapshot(second, id)).registered, false);
+          const result = await registerLeasedStage(recoveredClient, principal, identity, hooksFor, input, current);
+          assert.deepEqual(result, { versionId: id, replay: false });
+          assert.deepEqual(await registerLeasedStage(second, principal, identity, hooksFor, input, current),
+            { versionId: id, replay: true });
+          await assert.rejects(second.$executeRaw`
+            UPDATE fixture_stage_leases SET generation = 1 WHERE version_id = ${id}::uuid
+          `, /FIXTURE_LEASE_HISTORY_IMMUTABLE/);
+          await assert.rejects(second.$executeRaw`
+            DELETE FROM fixture_stage_leases WHERE version_id = ${id}::uuid
+          `, /FIXTURE_LEASE_HISTORY_IMMUTABLE/);
+          assert.equal(await inspectStage(second, id), "REGISTERED_UNPUBLISHED");
+          assert.deepEqual(await fs.promises.readFile(versionPath(id)), bytes);
+          assert.equal((await second.$queryRaw`
+            SELECT operation_id FROM fixture_object_heads WHERE operation_id = ${binding.operation_id}
+          `).length, 0);
+          assert.equal((await second.$queryRaw`
+            SELECT committed_at FROM fixture_receipt_reservations WHERE operation_id = ${binding.operation_id}
+          `)[0].committed_at, null);
+          assert.deepEqual(await financialSnapshot(fixturePayment), before);
+          await verifyCommission(fixtureLead, 0);
+        }
+
+        await exerciseStageLeases({
+          principal: sessionPrincipal, type: "DRIVER_SUBSCRIPTION",
+          enroll: () => enrollSession(first, authA), hooksFor: sessionHooks,
+        });
+        console.log("PASS fixture driver staging lease: concurrent claim, heartbeat, expiration and stale generation denial");
         const driverStages = await exerciseInterruptedStages({
           principal: sessionPrincipal, type: "DRIVER_SUBSCRIPTION",
           enroll: () => enrollSession(first, authA), hooksFor: sessionHooks,
@@ -4190,7 +4381,7 @@ async function verify() {
         console.log("PASS fixture driver session file access: pre-I/O denial, mid-write/read revocation and authorized recovery");
         await revokeFixtureAccess(first, sessionPrincipal, "fixture-security-operator", "fixture-account-wide-revoke");
         assert.deepEqual(await verifySessionIdentity(otherSession), { kind: "denied", status: 403 });
-        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "82");
+        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "83");
         assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "30");
         console.log("PASS fixture financial session authority: subject, expiry, independent sessions, revocation races and historical replay");
 
@@ -4445,16 +4636,22 @@ async function verify() {
             enroll: () => enrollAdvertiser(first), hooksFor: advertiserHooks,
           });
           console.log("PASS fixture advertiser staging reconciliation: interrupted bytes, unattributed objects, exact recovery and missing committed bytes");
+          await exerciseStageLeases({
+            principal: composedPrincipal, type: "ADVERTISER_CAMPAIGN",
+            enroll: () => enrollAdvertiser(first), hooksFor: advertiserHooks,
+          });
+          console.log("PASS fixture advertiser staging lease: concurrent claim, heartbeat, expiration and stale generation denial");
           await exerciseInventory(driverStages, advertiserStages);
           console.log("PASS fixture receipt inventory: bounded database and physical pages, aged uncertainty, unknown objects and no mutation");
           await revokeFixtureAccess(first, composedPrincipal, "fixture-security-operator", "fixture-composed-account-revoked");
           assert.deepEqual(await verifyAdvertiser(current), { kind: "denied", status: 403 });
           await assert.rejects(capture(second, current, abaInput), /FIXTURE_OWNER_ACCESS_DENIED/);
           await assert.rejects(finish(second, current, abaBinding), /FIXTURE_OWNER_ACCESS_DENIED/);
-          assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "92");
+          assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "94");
           assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "38");
           assert.equal(await sql("SELECT count(*) FROM fixture_object_commitments"), "6");
-          assert.equal(await sql("SELECT count(*) FROM fixture_object_staging"), "7");
+          assert.equal(await sql("SELECT count(*) FROM fixture_object_staging"), "9");
+          assert.equal(await sql("SELECT count(*) FROM fixture_stage_leases"), "2");
           assert.deepEqual(JSON.parse((await first.idempotencyKey.findUniqueOrThrow({ where: { key: correlation } })).response), JSON.parse(receipt.response));
           console.log("PASS fixture advertiser financial composition: actual onboarding, session revocation races, source ABA and historical replay");
         }

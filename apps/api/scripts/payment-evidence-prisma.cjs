@@ -1217,7 +1217,10 @@ async function verify() {
           `;
           checkReservation(row, input);
           await assertOwnerBinding(tx, hooks.principal, row);
-          if (row.committed_at) return { replay: true, committedAt: row.committed_at };
+          if (row.committed_at) {
+            if (hooks.beforeResult) await hooks.beforeResult(tx);
+            return { replay: true, committedAt: row.committed_at };
+          }
 
           if (hooks.beforeEvidence) await hooks.beforeEvidence(tx);
           const [evidence] = await tx.$queryRaw`
@@ -1285,6 +1288,7 @@ async function verify() {
             RETURNING committed_at
           `;
           assert.ok(committed);
+          if (hooks.beforeResult) await hooks.beforeResult(tx);
           if (failBeforeCommit) throw new Error("FIXTURE_BEFORE_COMMIT");
           return { replay: false, committedAt: committed.committed_at };
         }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
@@ -2052,6 +2056,7 @@ async function verify() {
           const prior = await capturedReplay(tx, request);
           if (prior) {
             await assertOwnerBinding(tx, hooks.principal, prior.binding);
+            if (hooks.beforeResult) await hooks.beforeResult(tx);
             return prior;
           }
           if (hooks.beforeEvidence) await hooks.beforeEvidence(tx);
@@ -2067,6 +2072,7 @@ async function verify() {
           const concurrent = await capturedReplay(tx, request);
           if (concurrent) {
             await assertOwnerBinding(tx, hooks.principal, concurrent.binding);
+            if (hooks.beforeResult) await hooks.beforeResult(tx);
             return concurrent;
           }
           if (!evidence || evidence.payment_intent_id !== request.intent_id ||
@@ -2109,6 +2115,7 @@ async function verify() {
           };
           await assertOwnerBinding(tx, hooks.principal, binding);
           const result = await reserveWithin(tx, binding);
+          if (hooks.beforeResult) await hooks.beforeResult(tx);
           if (failBeforeCommit) throw new Error("FIXTURE_CAPTURE_BEFORE_COMMIT");
           return { ...result, binding };
         }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
@@ -2960,9 +2967,24 @@ async function verify() {
           return { principal: sessionPrincipal, async beforeAccess(tx) {
             if (hooks.beforeEvidence) await hooks.beforeEvidence(tx);
             await readSession(tx, identity, true);
+            // FOR SHARE conflicts with a real non-key or key-changing UPDATE.
+            // Use the actual Driver row, not a separate synthetic link lock.
+            const rows = await tx.$queryRaw`
+              SELECT id FROM drivers
+              WHERE id = ${sessionPrincipal.id} AND auth_user_id = ${identity.authUserId}
+              FOR SHARE
+            `;
+            if (rows.length !== 1) throw new Error("FIXTURE_SESSION_ACCESS_DENIED");
             const link = await resolveFinancialDriverLink(tx, identity.authUserId, sessionPrincipal.id);
             if (link.kind !== "driver-auth-link") throw new Error("FIXTURE_SESSION_ACCESS_DENIED");
             if (hooks.afterEvidence) await hooks.afterEvidence(tx);
+          }, async beforeResult(tx) {
+            // Recheck after any reservation/evidence/task/intent/unique-index
+            // wait. A denial here rolls back even an already executed INSERT
+            // or UPDATE. Session and Driver locks remain held until commit.
+            await readSession(tx, identity);
+            const link = await resolveFinancialDriverLink(tx, identity.authUserId, sessionPrincipal.id);
+            if (link.kind !== "driver-auth-link") throw new Error("FIXTURE_SESSION_ACCESS_DENIED");
           } };
         }
 
@@ -3052,10 +3074,118 @@ async function verify() {
         }
         assert.deepEqual(await verifySessionIdentity(expiredSession), { kind: "denied", status: 403 });
         assert.deepEqual(await verifySessionIdentity(foreignSession), { kind: "denied", status: 403 });
+        // A committed identity reassignment must serialize against the actual
+        // Driver row lock, even when the old bearer still passes fresh Auth.
+        for (const kind of ["capture", "finalize"]) {
+          for (const linkFirst of [true, false]) {
+            const raceLead = await lead("DRIVER");
+            const racePayment = await payment(raceLead, "DRIVER_SUBSCRIPTION");
+            await assignAttestedOwner(first, racePayment, sessionPrincipal, attestation);
+            const raceRequest = { ...captureRequest(racePayment), actor_id: principalActor(sessionPrincipal) };
+            const before = await financialSnapshot(racePayment);
+            let binding;
+            if (kind === "finalize") binding = (await sessionCapture(first, otherSession, raceRequest)).binding;
+            const operation = hooks => kind === "capture"
+              ? sessionCapture(second, otherSession, raceRequest, hooks)
+              : sessionFinalize(second, otherSession, binding, hooks);
+            const reassign = hooks => first.$transaction(async tx => {
+              if (hooks.beforeEvidence) await hooks.beforeEvidence(tx);
+              await tx.driver.update({ where: { id: unlinked.id }, data: { authUserId: null } });
+              await tx.driver.update({ where: { id: linkedA.id }, data: { authUserId: authA } });
+              if (hooks.afterEvidence) await hooks.afterEvidence(tx);
+            }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+            const [holder, waiter] = await (linkFirst ? raceOnRow(reassign, operation) : raceOnRow(operation, reassign));
+            const [writer, result] = linkFirst ? [holder, waiter] : [waiter, holder];
+            assert.equal(writer.status, "fulfilled");
+            const rows = await second.$queryRaw`
+              SELECT * FROM fixture_receipt_reservations WHERE operation_id = ${raceRequest.operation_id}
+            `;
+            if (linkFirst) {
+              assert.equal(result.status, "rejected");
+              assert.equal(result.reason.message, "FIXTURE_SESSION_ACCESS_DENIED");
+              assert.equal(rows.length, kind === "capture" ? 0 : 1);
+              if (kind === "finalize") assert.equal(rows[0].committed_at, null);
+            } else {
+              assert.equal(result.status, "fulfilled");
+              assert.equal(result.value.replay, false);
+              assert.equal(rows.length, 1);
+              if (kind === "capture") checkReservation(rows[0], result.value.binding);
+              else assert.equal(rows[0].committed_at.getTime(), result.value.committedAt.getTime());
+            }
+            await assert.rejects(sessionCapture(second, otherSession, raceRequest), /FIXTURE_SESSION_ACCESS_DENIED/);
+            if (binding) await assert.rejects(sessionFinalize(second, otherSession, binding), /FIXTURE_SESSION_ACCESS_DENIED/);
+            assert.deepEqual(await verifySessionIdentity(otherSession), { kind: "denied", status: 403 });
+            assert.deepEqual(await financialSnapshot(racePayment), before);
+            await verifyCommission(raceLead, 0);
+            // Restore only synthetic fixture links for the next independent case.
+            await first.$transaction(async tx => {
+              await tx.driver.update({ where: { id: linkedA.id }, data: { authUserId: null } });
+              await tx.driver.update({ where: { id: unlinked.id }, data: { authUserId: authA } });
+            });
+            assert.equal((await verifySessionIdentity(otherSession)).kind, "identity-verified");
+          }
+        }
+
+        // Expire after the initial session check, while waiting for a real
+        // financial row. Do not change the immutable session expiry or mock time.
+        for (const kind of ["capture", "finalize", "replay"]) {
+          const expiryLead = await lead("DRIVER");
+          const expiryPayment = await payment(expiryLead, "DRIVER_SUBSCRIPTION");
+          await assignAttestedOwner(first, expiryPayment, sessionPrincipal, attestation);
+          const expiryRequest = { ...captureRequest(expiryPayment), actor_id: principalActor(sessionPrincipal) };
+          const before = await financialSnapshot(expiryPayment);
+          let binding, original;
+          if (kind !== "capture") binding = (await sessionCapture(first, otherSession, expiryRequest)).binding;
+          if (kind === "replay") original = await sessionFinalize(first, otherSession, binding);
+          const expiry = new Date(Date.now() + 2000);
+          const expiring = await enrollSession(first, authA, expiry);
+          const holdFinancialRow = hooks => first.$transaction(async tx => {
+            if (kind === "replay") {
+              await tx.$queryRaw`SELECT operation_id FROM fixture_receipt_reservations
+                WHERE operation_id = ${expiryRequest.operation_id} FOR UPDATE`;
+            } else {
+              await tx.$queryRaw`SELECT id FROM payment_evidence
+                WHERE id = ${expiryRequest.evidence_id} FOR UPDATE`;
+            }
+            await hooks.afterEvidence(tx);
+            // raceOnRow releases this hook only after observing the waiter.
+            // Wait until the database clock has passed the real expiry.
+            await tx.$queryRaw`
+              SELECT 1::int AS waited FROM pg_sleep(
+                GREATEST(0, EXTRACT(EPOCH FROM (${expiry}::timestamptz - clock_timestamp()))) + 0.02
+              )
+            `;
+          }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+          const attempt = hooks => {
+            const gated = sessionHooks(expiring);
+            if (kind === "replay") {
+              // Finalization replay waits on the reservation row immediately
+              // after the account gate, before any evidence hook is reached.
+              gated.afterAccess = hooks.beforeEvidence;
+            } else gated.beforeEvidence = hooks.beforeEvidence;
+            return kind === "capture"
+              ? captureAndReserve(second, expiryRequest, gated)
+              : finalize(second, binding, false, gated);
+          };
+          const [holder, waiter] = await raceOnRow(holdFinancialRow, attempt);
+          assert.equal(holder.status, "fulfilled");
+          assert.equal(waiter.status, "rejected");
+          assert.equal(waiter.reason.message, "FIXTURE_SESSION_ACCESS_DENIED");
+          const rows = await second.$queryRaw`
+            SELECT * FROM fixture_receipt_reservations WHERE operation_id = ${expiryRequest.operation_id}
+          `;
+          assert.equal(rows.length, kind === "capture" ? 0 : 1);
+          if (kind === "finalize") assert.equal(rows[0].committed_at, null);
+          if (kind === "replay") assert.equal(rows[0].committed_at.getTime(), original.committedAt.getTime());
+          assert.deepEqual(await financialSnapshot(expiryPayment), before);
+          await verifyCommission(expiryLead, 0);
+          assert.deepEqual(await verifySessionIdentity(expiring), { kind: "denied", status: 403 });
+        }
+        console.log("PASS fixture financial identity revalidation: Driver row lock races, expiry after financial waits and replay rollback");
         await revokeFixtureAccess(first, sessionPrincipal, "fixture-security-operator", "fixture-account-wide-revoke");
         assert.deepEqual(await verifySessionIdentity(otherSession), { kind: "denied", status: 403 });
-        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "70");
-        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "21");
+        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "75");
+        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "23");
         console.log("PASS fixture financial session authority: subject, expiry, independent sessions, revocation races and historical replay");
       } finally {
         await fs.promises.rm(recoveryRoot, { recursive: true });

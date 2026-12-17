@@ -334,3 +334,32 @@ permissions, transaction-time identity revalidation, expiry policy and
 storage authorization. Existing test-only legacy helpers are not a permitted
 production bypass. No migration, runtime registration, production sessions,
 credentials, provider operations or release hold changes.
+
+### Disposable transaction-time Driver identity revalidation
+
+The session-gated payment fixture now takes a shared lock on the actual
+Driver row matching the Auth subject and expected entity, after the session
+lock and before the existing account/financial locks. It holds the lock
+until the transaction ends. A link-changing UPDATE must serialize with
+this operation; a link changed first causes denial, and an operation that
+commits first retains its historical result. Four observed lock schedules
+cover capture and finalization in both orders. No change to the actual
+Driver reassignment service or policy is introduced.
+
+The gated capture and finalization paths also recheck session expiry using
+the database clock and the exact Driver link before returning any fresh or
+replayed result inside the transaction. For new mutations this includes a
+check after the INSERT/UPDATE, so denial rolls back the write. Three
+additional observed wait schedules exercise expiry while waiting on evidence
+for capture/finalization or on a reservation for committed replay. These
+use actual elapsed database time, not an expiry rewrite or a mocked clock.
+Existing committed history, intent/task/evidence snapshots and commissions
+are preserved. No Auth network or object I/O occurs under these locks.
+
+This is a bounded fixture decision at the final authorization check, not
+a proof that time cannot elapse between that check and transaction commit.
+The locks do not invalidate an old token across a future link ABA or
+constitute an identity-generation policy. Advertiser multi-row identity
+locking, live session authority, local byte access and all production
+permissions remain separate unproven gates. Do not activate routes or
+alter the immutable EXPAND migration on the strength of this fixture.

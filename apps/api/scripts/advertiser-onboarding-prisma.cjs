@@ -363,15 +363,15 @@ async function verify() {
     await assert.rejects(second.$executeRaw`
       INSERT INTO fixture_advertiser_links (auth_user_id, advertiser_id, correlation)
       VALUES (${otherAuth}::uuid, ${advertiserId}::uuid, ${otherKey})
-    `, /unique constraint/i);
+    `, error => error.code === "P2010" && error.meta?.code === "23505");
     await assert.rejects(second.$executeRaw`
       INSERT INTO fixture_advertiser_links (auth_user_id, advertiser_id, correlation)
       VALUES (${subject}::uuid, ${other.id}::uuid, ${otherKey})
-    `, /unique constraint/i);
+    `, error => error.code === "P2010" && error.meta?.code === "23505");
     await assert.rejects(second.$executeRaw`
       INSERT INTO fixture_advertiser_links (auth_user_id, advertiser_id, correlation)
       VALUES (${otherAuth}::uuid, ${other.id}::uuid, ${correlation})
-    `, /unique constraint/i);
+    `, error => error.code === "P2010" && error.meta?.code === "23505");
     assert.deepEqual(await resolve(second, {
       authUserId: otherAuth, entityId: advertiserId, correlation: otherKey,
     }), denied);

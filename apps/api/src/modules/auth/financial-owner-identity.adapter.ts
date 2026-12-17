@@ -81,7 +81,8 @@ export class FinancialOwnerIdentityAdapter {
       return denied(401);
     const user = request.user;
     if (!user || !isUuid(user.id) || !isUuid(user.entityId)) return denied(401);
-    if (user.role !== "DRIVER" && user.role !== "ADVERTISER") return denied(403);
+    if (user.role !== "DRIVER" && user.role !== "ADVERTISER")
+      return denied(403);
 
     const authHeaders = request.rawHeaders.filter(
       (v, i) => i % 2 === 0 && v.toLowerCase() === "authorization",

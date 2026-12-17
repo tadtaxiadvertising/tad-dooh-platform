@@ -1043,43 +1043,43 @@ async function verify() {
       // Keep the low-level insertion path for deliberately inconsistent
       // negative fixtures; the candidate capture path below supplies its data.
       async function reserveWithin(tx, input) {
-          const inserted = await tx.$executeRaw`
-            INSERT INTO fixture_receipt_reservations
-              (operation_id, object_key, actor_id, intent_id, evidence_id,
-               evidence_version, intent_amount, intent_currency, intent_type,
-               intent_lead_id, intent_provider, intent_provider_ref, intent_reference,
-               intent_idempotency_key, intent_revision, review_task_id, digest, size_bytes)
-            VALUES (${input.operation_id}, ${input.object_key}, ${input.actor_id},
-              ${input.intent_id}, ${input.evidence_id}, ${input.evidence_version},
-              ${input.intent_amount}::double precision, ${input.intent_currency},
-              ${input.intent_type}, ${input.intent_lead_id},
-              ${input.intent_provider}, ${input.intent_provider_ref}, ${input.intent_reference},
-              ${input.intent_idempotency_key}, ${input.intent_revision}::bigint, ${input.review_task_id},
-              ${input.digest}, ${input.size_bytes}::integer)
-            ON CONFLICT DO NOTHING
+        const inserted = await tx.$executeRaw`
+          INSERT INTO fixture_receipt_reservations
+            (operation_id, object_key, actor_id, intent_id, evidence_id,
+             evidence_version, intent_amount, intent_currency, intent_type,
+             intent_lead_id, intent_provider, intent_provider_ref, intent_reference,
+             intent_idempotency_key, intent_revision, review_task_id, digest, size_bytes)
+          VALUES (${input.operation_id}, ${input.object_key}, ${input.actor_id},
+            ${input.intent_id}, ${input.evidence_id}, ${input.evidence_version},
+            ${input.intent_amount}::double precision, ${input.intent_currency},
+            ${input.intent_type}, ${input.intent_lead_id},
+            ${input.intent_provider}, ${input.intent_provider_ref}, ${input.intent_reference},
+            ${input.intent_idempotency_key}, ${input.intent_revision}::bigint, ${input.review_task_id},
+            ${input.digest}, ${input.size_bytes}::integer)
+          ON CONFLICT DO NOTHING
+        `;
+        const [row] = await tx.$queryRaw`
+          SELECT * FROM fixture_receipt_reservations
+          WHERE operation_id = ${input.operation_id}
+        `;
+        // An exact operation may replay. Otherwise classify the conflicting
+        // immutable binding, prioritizing object collision if both match.
+        if (!row) {
+          const [object] = await tx.$queryRaw`
+            SELECT operation_id FROM fixture_receipt_reservations
+            WHERE object_key = ${input.object_key}
           `;
-          const [row] = await tx.$queryRaw`
-            SELECT * FROM fixture_receipt_reservations
-            WHERE operation_id = ${input.operation_id}
+          if (object) throw new Error("FIXTURE_OBJECT_KEY_CONFLICT");
+          const [version] = await tx.$queryRaw`
+            SELECT operation_id FROM fixture_receipt_reservations
+            WHERE evidence_id = ${input.evidence_id}
+              AND evidence_version = ${input.evidence_version}
           `;
-          // An exact operation may replay. Otherwise classify the conflicting
-          // immutable binding, prioritizing object collision if both match.
-          if (!row) {
-            const [object] = await tx.$queryRaw`
-              SELECT operation_id FROM fixture_receipt_reservations
-              WHERE object_key = ${input.object_key}
-            `;
-            if (object) throw new Error("FIXTURE_OBJECT_KEY_CONFLICT");
-            const [version] = await tx.$queryRaw`
-              SELECT operation_id FROM fixture_receipt_reservations
-              WHERE evidence_id = ${input.evidence_id}
-                AND evidence_version = ${input.evidence_version}
-            `;
-            if (version) throw new Error("FIXTURE_EVIDENCE_VERSION_CONFLICT");
-            throw new Error("FIXTURE_RESERVATION_MISSING");
-          }
-          checkReservation(row, input);
-          return { replay: inserted === 0 };
+          if (version) throw new Error("FIXTURE_EVIDENCE_VERSION_CONFLICT");
+          throw new Error("FIXTURE_RESERVATION_MISSING");
+        }
+        checkReservation(row, input);
+        return { replay: inserted === 0 };
       }
 
       // The synthetic measurement is assumed verified before this transaction.
@@ -1998,6 +1998,28 @@ async function verify() {
       assert.deepEqual(await financialSnapshot(capturePayment), captureBefore);
       await verifyCommission(captureLead, 0);
 
+      const competingCaptureLead = await lead();
+      const competingCapturePayment = await payment(competingCaptureLead);
+      const competingRequests = [captureRequest(competingCapturePayment), captureRequest(competingCapturePayment)];
+      const competingCaptures = await Promise.allSettled([
+        captureAndReserve(first, competingRequests[0]),
+        captureAndReserve(second, competingRequests[1]),
+      ]);
+      const captureWinner = competingCaptures.findIndex(result => result.status === "fulfilled");
+      assert.notEqual(captureWinner, -1);
+      assert.equal(competingCaptures[captureWinner].value.replay, false);
+      const captureLoser = competingCaptures[1 - captureWinner];
+      assert.equal(captureLoser.status, "rejected");
+      assert.equal(captureLoser.reason.message, "FIXTURE_EVIDENCE_VERSION_CONFLICT");
+      const [uniqueCapture] = await second.$queryRaw`
+        SELECT * FROM fixture_receipt_reservations
+        WHERE evidence_id = ${competingCapturePayment.evidence.id}
+          AND evidence_version = ${competingCapturePayment.evidence.submittedAt}
+      `;
+      checkReservation(uniqueCapture, competingCaptures[captureWinner].value.binding);
+      assert.equal(uniqueCapture.committed_at, null);
+      await verifyCommission(competingCaptureLead, 0);
+
       // No reservation may be created from inconsistent current records.
       for (const mismatch of ["intent", "version", "task", "terms", "status"]) {
         const captureLead = await lead();
@@ -2079,7 +2101,7 @@ async function verify() {
           }
         }
       }
-      assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "52");
+      assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "53");
       assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "11");
       console.log("PASS fixture receipt atomic capture: rollback, exact replay, inconsistent snapshot denial and real writer races");
     }

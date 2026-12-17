@@ -3823,6 +3823,201 @@ async function verify() {
             await verifyCommission(fixtureLead, 0);
           }
         }
+        // Durable pre-I/O staging intent. A version with no such record
+        // has no recovery provenance, even if its bytes happen to match.
+        await sql(`CREATE TABLE fixture_object_staging (
+          version_id uuid PRIMARY KEY,
+          operation_id text NOT NULL REFERENCES fixture_receipt_reservations(operation_id),
+          actor_id text NOT NULL, object_key text NOT NULL,
+          digest text NOT NULL CHECK (digest ~ '^[a-f0-9]{64}$'),
+          size_bytes integer NOT NULL CHECK (size_bytes > 0),
+          created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+        )`);
+        await sql(`CREATE TRIGGER fixture_object_staging_guard BEFORE UPDATE OR DELETE ON fixture_object_staging
+          FOR EACH ROW EXECUTE FUNCTION fixture_object_history_immutable()`);
+        async function allocateStage(client, principal, input, hooks) {
+          const id = randomUUID();
+          await client.$transaction(async tx => {
+            await lockPrincipalAccess(tx, hooks);
+            const binding = await loadRecoveryBinding(tx, input.actor_id, input, principal);
+            localObject(binding);
+            await tx.$executeRaw`
+              INSERT INTO fixture_object_staging (version_id, operation_id, actor_id, object_key, digest, size_bytes)
+              VALUES (${id}::uuid, ${binding.operation_id}, ${binding.actor_id}, ${binding.object_key},
+                ${binding.digest}, ${binding.size_bytes}::int)
+            `;
+            await hooks.beforeResult(tx);
+          }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+          return id;
+        }
+        async function stageSnapshot(client, id) {
+          const [row] = await client.$queryRaw`
+            SELECT s.version_id, s.operation_id, s.actor_id, s.object_key, s.digest, s.size_bytes,
+              v.version_id IS NOT NULL AS registered,
+              (v.version_id IS NULL OR (v.operation_id = s.operation_id AND v.object_key = s.object_key
+                AND v.digest = s.digest AND v.size_bytes = s.size_bytes)) AS metadata_matches,
+              (h.version_id IS NOT NULL) AS published,
+              (c.version_id IS NOT NULL) AS committed
+            FROM fixture_object_staging s
+            LEFT JOIN fixture_object_versions v ON v.version_id = s.version_id
+            LEFT JOIN fixture_object_heads h ON h.operation_id = s.operation_id AND h.version_id = s.version_id
+            LEFT JOIN fixture_object_commitments c ON c.operation_id = s.operation_id AND c.version_id = s.version_id
+            WHERE s.version_id = ${id}::uuid
+          `;
+          return row;
+        }
+        async function measureStage(id) {
+          try {
+            const actual = await measureReceiptBytes(fs.createReadStream(versionPath(id)), 1024);
+            return { kind: "PRESENT", digest: actual.sha256, size: actual.size };
+          } catch (error) {
+            if (error.code === "ENOENT") return { kind: "MISSING" };
+            // Unknown I/O outcome is never an assertion of absence.
+            return { kind: "UNVERIFIABLE" };
+          }
+        }
+        async function inspectStage(client, id) {
+          // Point-in-time observations only; not an inventory scan or a
+          // deletion/publish authorization. No financial writes.
+          const row = await stageSnapshot(client, id);
+          const actual = await measureStage(id);
+          if (!row) {
+            const [known] = await client.$queryRaw`
+              SELECT version_id FROM fixture_object_versions WHERE version_id = ${id}::uuid
+            `;
+            return known ? "LEGACY_VERSION_UNCLASSIFIED" :
+              actual.kind === "PRESENT" ? "UNATTRIBUTED_BYTES" :
+              actual.kind === "MISSING" ? "UNKNOWN_ABSENT" : "UNKNOWN_IO";
+          }
+          if (!row.metadata_matches) return "REGISTRY_MISMATCH";
+          if (actual.kind === "UNVERIFIABLE") return "UNKNOWN_IO";
+          if (actual.kind === "MISSING") return row.committed ? "COMMITTED_BYTES_MISSING" :
+            row.registered ? "REGISTERED_BYTES_MISSING" : "AWAITING_BYTES";
+          if (actual.digest !== row.digest || actual.size !== row.size_bytes)
+            return row.committed ? "COMMITTED_BYTES_MISMATCH" : "INCOMPLETE_OR_MISMATCH";
+          if (row.committed) return "COMMITTED_VERIFIED";
+          if (row.published) return "PUBLISHED_VERIFIED";
+          return row.registered ? "REGISTERED_UNPUBLISHED" : "VERIFIED_UNREGISTERED";
+        }
+        const stageDenied = () => new Error("FIXTURE_STAGE_RECOVERY_DENIED");
+        async function registerVerifiedStage(client, principal, input, id, hooks, fail = false) {
+          const binding = await checkLocalAccess(client, input.actor_id, input, principal, hooks);
+          const row = await stageSnapshot(client, id);
+          if (!row || row.operation_id !== binding.operation_id || row.actor_id !== binding.actor_id ||
+              row.object_key !== binding.object_key || row.digest !== binding.digest ||
+              row.size_bytes !== binding.size_bytes || !row.metadata_matches) throw stageDenied();
+          const actual = await measureStage(id);
+          if (actual.kind !== "PRESENT" || actual.digest !== row.digest || actual.size !== row.size_bytes)
+            throw stageDenied();
+          // No locks held across measurement. Serialize only registration
+          // of the same immutable attempt, never allocate another version.
+          return client.$transaction(async tx => {
+            await lockPrincipalAccess(tx, hooks);
+            await loadRecoveryBinding(tx, input.actor_id, input, principal);
+            const [locked] = await tx.$queryRaw`
+              SELECT version_id FROM fixture_object_staging WHERE version_id = ${id}::uuid FOR UPDATE
+            `;
+            if (!locked) throw stageDenied();
+            const current = await stageSnapshot(tx, id);
+            if (!current || !current.metadata_matches ||
+                !["operation_id", "actor_id", "object_key", "digest", "size_bytes"].every(k => current[k] === row[k]))
+              throw stageDenied();
+            const inserted = await tx.$executeRaw`
+              INSERT INTO fixture_object_versions (version_id, operation_id, object_key, digest, size_bytes)
+              VALUES (${id}::uuid, ${row.operation_id}, ${row.object_key}, ${row.digest}, ${row.size_bytes}::int)
+              ON CONFLICT (version_id) DO NOTHING
+            `;
+            const registered = await stageSnapshot(tx, id);
+            if (!registered?.registered || !registered.metadata_matches) throw stageDenied();
+            await hooks.beforeResult(tx);
+            if (fail) throw new Error("FIXTURE_STAGE_ROLLBACK");
+            return { versionId: id, replay: inserted === 0 };
+          }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+        }
+        async function exerciseInterruptedStages({ principal, type, enroll, hooksFor }) {
+          const stagedLead = await lead(type === "DRIVER_SUBSCRIPTION" ? "DRIVER" : "ADVERTISER");
+          const stagedPayment = await payment(stagedLead, type);
+          await assignAttestedOwner(first, stagedPayment, principal, attestation);
+          const input = { ...captureRequest(stagedPayment), actor_id: principalActor(principal) };
+          const before = await financialSnapshot(stagedPayment);
+          const identity = await enroll(), hooks = hooksFor(identity);
+          const binding = (await captureAndReserve(first, input, hooks)).binding;
+          const allocate = () => allocateStage(first, principal, input, hooks);
+          const inspect = id => inspectStage(recoveredClient, id);
+          const recover = async (client, id, fail = false) => {
+            const token = await issueCapability(first, principal, identity, hooksFor, input, "RECOVER");
+            const granted = await consumeCapability(client, principal, identity, hooksFor, input, "RECOVER", token);
+            return registerVerifiedStage(client, principal, input, id, granted, fail);
+          };
+          // Simulate a process stopping before writing, then after writing
+          // only a prefix. Neither observation permits registration.
+          const absent = await allocate(), partial = await allocate(), complete = await allocate();
+          assert.equal(await inspect(absent), "AWAITING_BYTES");
+          await assert.rejects(recover(second, absent), /FIXTURE_STAGE_RECOVERY_DENIED/);
+          await fs.promises.writeFile(versionPath(partial), bytes.subarray(0, 3), { flag: "wx" });
+          assert.equal(await inspect(partial), "INCOMPLETE_OR_MISMATCH");
+          await assert.rejects(recover(second, partial), /FIXTURE_STAGE_RECOVERY_DENIED/);
+          const unknown = randomUUID();
+          await fs.promises.writeFile(versionPath(unknown), bytes, { flag: "wx" });
+          assert.equal(await inspect(unknown), "UNATTRIBUTED_BYTES");
+          await assert.rejects(recover(second, unknown), /FIXTURE_STAGE_RECOVERY_DENIED/);
+          // Full bytes persisted but registration acknowledgement was lost.
+          await fs.promises.writeFile(versionPath(complete), bytes, { flag: "wx" });
+          assert.equal(await inspect(complete), "VERIFIED_UNREGISTERED");
+          await assert.rejects(recover(second, complete, true), /FIXTURE_STAGE_ROLLBACK/);
+          assert.equal(await inspect(complete), "VERIFIED_UNREGISTERED");
+          const results = await Promise.all([recover(second, complete), recover(recoveredClient, complete)]);
+          assert.equal(results.filter(r => !r.replay).length, 1);
+          assert.equal(results.filter(r => r.replay).length, 1);
+          assert.ok(results.every(r => r.versionId === complete));
+          assert.equal(await inspect(complete), "REGISTERED_UNPUBLISHED");
+          assert.equal((await second.$queryRaw`
+            SELECT operation_id FROM fixture_object_heads WHERE operation_id = ${input.operation_id}
+          `).length, 0);
+          assert.equal((await second.$queryRaw`
+            SELECT operation_id FROM fixture_object_commitments WHERE operation_id = ${input.operation_id}
+          `).length, 0);
+          const [pending] = await second.$queryRaw`
+            SELECT committed_at FROM fixture_receipt_reservations WHERE operation_id = ${input.operation_id}
+          `;
+          assert.equal(pending.committed_at, null);
+          assert.deepEqual(await fs.promises.readFile(versionPath(unknown)), bytes);
+          assert.deepEqual(await fs.promises.readFile(versionPath(partial)), bytes.subarray(0, 3));
+          await assert.rejects(second.$executeRaw`
+            UPDATE fixture_object_staging SET size_bytes = size_bytes + 1 WHERE version_id = ${complete}::uuid
+          `, /FIXTURE_OBJECT_HISTORY_IMMUTABLE/);
+          // Explicit trusted publication is separate from registration.
+          await first.$executeRaw`
+            INSERT INTO fixture_object_heads (operation_id, version_id) VALUES (${binding.operation_id}, ${complete}::uuid)
+          `;
+          assert.equal(await inspect(complete), "PUBLISHED_VERIFIED");
+          const token = await issueCapability(first, principal, identity, hooksFor, input, "RECOVER");
+          const granted = await consumeCapability(second, principal, identity, hooksFor, input, "RECOVER", token);
+          const observed = await observeVersion(second, principal, input, granted);
+          const committed = await finishVersion(second, observed, granted);
+          assert.equal(committed.replay, false);
+          assert.equal(await inspect(complete), "COMMITTED_VERIFIED");
+          // Only deliberate fault injection removes synthetic bytes. The
+          // inspector/recovery must never repair or delete committed history.
+          await fs.promises.unlink(versionPath(complete));
+          assert.equal(await inspect(complete), "COMMITTED_BYTES_MISSING");
+          await assert.rejects(recover(second, complete), /FIXTURE_STAGE_RECOVERY_DENIED/);
+          const [history] = await second.$queryRaw`
+            SELECT version_id FROM fixture_object_commitments WHERE operation_id = ${input.operation_id}
+          `;
+          assert.equal(history.version_id, complete);
+          const [final] = await second.$queryRaw`
+            SELECT committed_at FROM fixture_receipt_reservations WHERE operation_id = ${input.operation_id}
+          `;
+          assert.equal(final.committed_at.getTime(), committed.committedAt.getTime());
+          assert.deepEqual(await financialSnapshot(stagedPayment), before);
+          await verifyCommission(stagedLead, 0);
+        }
+        await exerciseInterruptedStages({
+          principal: sessionPrincipal, type: "DRIVER_SUBSCRIPTION",
+          enroll: () => enrollSession(first, authA), hooksFor: sessionHooks,
+        });
+        console.log("PASS fixture driver staging reconciliation: interrupted bytes, unattributed objects, exact recovery and missing committed bytes");
         await exerciseObjectVersions({
           principal: sessionPrincipal, type: "DRIVER_SUBSCRIPTION",
           enroll: () => enrollSession(first, authA), hooksFor: sessionHooks,
@@ -3844,8 +4039,8 @@ async function verify() {
         console.log("PASS fixture driver session file access: pre-I/O denial, mid-write/read revocation and authorized recovery");
         await revokeFixtureAccess(first, sessionPrincipal, "fixture-security-operator", "fixture-account-wide-revoke");
         assert.deepEqual(await verifySessionIdentity(otherSession), { kind: "denied", status: 403 });
-        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "81");
-        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "29");
+        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "82");
+        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "30");
         console.log("PASS fixture financial session authority: subject, expiry, independent sessions, revocation races and historical replay");
 
         // Compose the real onboarding receipt and resolver with the same
@@ -4094,13 +4289,19 @@ async function verify() {
             enroll: () => enrollAdvertiser(first), hooksFor: advertiserHooks,
           });
           console.log("PASS fixture advertiser object versions: same-byte substitution, ABA, lock races and immutable commitment");
+          await exerciseInterruptedStages({
+            principal: composedPrincipal, type: "ADVERTISER_CAMPAIGN",
+            enroll: () => enrollAdvertiser(first), hooksFor: advertiserHooks,
+          });
+          console.log("PASS fixture advertiser staging reconciliation: interrupted bytes, unattributed objects, exact recovery and missing committed bytes");
           await revokeFixtureAccess(first, composedPrincipal, "fixture-security-operator", "fixture-composed-account-revoked");
           assert.deepEqual(await verifyAdvertiser(current), { kind: "denied", status: 403 });
           await assert.rejects(capture(second, current, abaInput), /FIXTURE_OWNER_ACCESS_DENIED/);
           await assert.rejects(finish(second, current, abaBinding), /FIXTURE_OWNER_ACCESS_DENIED/);
-          assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "90");
-          assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "36");
-          assert.equal(await sql("SELECT count(*) FROM fixture_object_commitments"), "4");
+          assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "92");
+          assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "38");
+          assert.equal(await sql("SELECT count(*) FROM fixture_object_commitments"), "6");
+          assert.equal(await sql("SELECT count(*) FROM fixture_object_staging"), "6");
           assert.deepEqual(JSON.parse((await first.idempotencyKey.findUniqueOrThrow({ where: { key: correlation } })).response), JSON.parse(receipt.response));
           console.log("PASS fixture advertiser financial composition: actual onboarding, session revocation races, source ABA and historical replay");
         }

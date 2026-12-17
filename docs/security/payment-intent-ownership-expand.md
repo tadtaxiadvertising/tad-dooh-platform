@@ -161,3 +161,76 @@ operator and enrollment remain synthetic; live session/account revocation,
 reactivation, privileged bypass, provider behavior and production authorization
 require separate evidence. No production schema, runtime, release hold or
 existing migration is changed.
+
+## Runtime identity boundary audit (2026-12-17, main d0627ded)
+
+The #953 PostgreSQL contract and both CI workflows passed; this does not
+activate the registry in production. The following audit concerns readiness
+for future owner-scoped receipt access, not an observed production IDOR.
+
+| Runtime path / evidence | Current authority | Future receipt disposition |
+| --- | --- | --- |
+| auth/guards/supabase-auth.guard.ts:150-179, 292-356, 385-415 | Local signature or Auth getUser; server app_metadata; bounded 10-second session cache; correlated registration checked per request | Revalidate freshly for sensitive access; cached identity alone is insufficient |
+| auth/guards/supabase-auth.guard.ts:221-290; auth/legacy-driver-session.ts | Legacy advertiser uses entity ID and signed email plus DB account; legacy driver uses entity ID and signed phone plus DB account; driver path explicitly opted-in GET only | Deny both legacy formats for candidate owner receipt access; do not extend legacy read opt-in |
+| auth/auth.types.ts:3-15 | user.id varies by auth path; entityId optional; supabaseSessionVerified is provenance, not proof of current authorization | Never equate auth subject with commercial entity; never infer payer from request fields |
+| auth/auth.service.ts:75-116; prisma/schema.prisma Driver | Driver.authUserId unique nullable; login resolves by verified Auth user ID | Require fresh Auth subject and matching unique DB driver link; deny null/mismatch |
+| auth/auth.service.ts:438-475; advertisers/advertisers.service.ts:131-170; prisma/schema.prisma Advertiser | OAuth/login resolves advertiser by email and server claims; status checks compare entity ID and email; no advertiser authUserId column | Require independently authoritative durable Auth-subject/entity link; do not treat email or claims alone as ownership |
+| auth/committed-advertiser-registration.ts:15-70 | When correlation is supplied, exact COMMITTED receipt matches Auth user ID and advertiser ID; absent correlation returns without lookup | Require actual persisted valid correlation for correlated path; no automatic approval of uncorrelated legacy accounts |
+| auth/guards/advertiser-account-status.guard.ts:31-61 | Current commercial status checked on private advertiser requests; default ACTIVE, explicit route exceptions | Preserve guard; do not treat commercial approval as a security revocation or ownership decision |
+| auth/reconciliation-admin-identity.ts and .adapter.ts | Disabled #727 candidate, exact bearer and fresh configured anon-client verification, duplicate header denial; decoded session ID is correlation only | Reuse boundary pattern, not ADMIN role or reconciliation permission |
+| payments/payment-intent.controller.ts | All seven routes ADMIN-only | Keep unchanged until independent release approval |
+
+### Candidate decision contract (not runtime wiring)
+
+1. Require one exact Bearer header, a previously verified Supabase principal
+   (no development bypass, pairing token, anonymous user or legacy identity),
+   and fresh verification using the configured Auth project, not the general
+   service-role client. Compare fresh subject, role and entity with the
+   previously verified context. Never use user_metadata, caller-supplied actor,
+   email, phone, referral or a decoded JWT as independent authority.
+2. Resolve the commercial entity from an authoritative current account link.
+   Driver must match authUserId and entity ID. Advertiser must have an exact
+   independently established subject/entity association; a verified committed
+   onboarding receipt may supply evidence for a correlated account after its
+   lifecycle and uniqueness are reviewed. Uncorrelated or ambiguous advertiser
+   identities remain denied. Do not auto-create, link or backfill accounts.
+3. Require current security entitlement and session validity independently of
+   commercial status; a fresh getUser result or a decoded session_id alone
+   does not prove immediate durable session revocation. Preserve the distinction
+   between PENDIENTE_PAGO and blocked security access; do not invent a driver
+   payment eligibility rule that prevents paying a subscription. Recheck
+   durable entitlement under the same lock protocol as the financial operation.
+4. Resolve exact owner registry and attestation under the existing transaction
+   contract. Enforce type, role, entity, evidence version and revocation on
+   capture, recovery and replay. Return generic denial before byte access;
+   keep external Auth/network failure distinct from positive denial and fail
+   closed in either case. Do not hold financial row locks during Auth network
+   requests or remote object I/O.
+5. ADMIN assignment remains a separate privileged action with current operator
+   authority, verified source provenance and immutable audit. Owner identity
+   does not imply permission to assign, review, confirm or change pricing.
+
+### Acceptance matrix before any activation
+
+- Both roles: valid fresh subject and exact entity link; wrong subject with
+  same role, changed role/entity, spoofed body or metadata, absent principal,
+  pairing/legacy/anonymous/development bypass and duplicate/malformed bearer.
+- Driver: missing link, different authUserId, missing entity and status
+  transitions. Advertiser: mismatched or absent correlation, invalid receipt,
+  non-committed receipt, different Auth user or advertiser, ambiguous legacy
+  account, suspended/deleted account and current status denial.
+- Auth unavailable, expired token, revoked role/account/session after cached
+  authentication, revocation during recovery, and fresh identity on replay.
+  Explicitly prove the durable session revocation source; do not infer it
+  from SDK success, a cache miss or token expiration alone.
+- Verify no database financial mutation or object access on denied cases;
+  preserve one committed result and historical commissions after revocation.
+- Verify role/entity link changes, attestation correction/dispute policy,
+  restricted database privileges, production schema parity, restore evidence
+  and operator-reviewed #217/#627 release gates before enabling routes.
+
+At 10x, use existing indexed account and intent lookups, a bounded Auth
+request budget and explicit failure handling. Fresh verification adds latency;
+measure it in isolated tests, not by increasing timeouts or accepting stale
+authorization. This audit introduces no runtime code, authentication calls,
+schema changes, session revocations, migrations, storage or release changes.

@@ -168,11 +168,11 @@ export class CacheManager {
     const expected = mediaChecksum(asset);
     return Boolean(
       cached &&
-        cached.blob &&
-        cached.blob.size > 0 &&
-        cached.blob.size <= env.MAX_VIDEO_SIZE_BYTES &&
-        (cached.checksum === expected ||
-          (expected === "no-checksum" && cached.checksum === "manual-upload")),
+      cached.blob &&
+      cached.blob.size > 0 &&
+      cached.blob.size <= env.MAX_VIDEO_SIZE_BYTES &&
+      (cached.checksum === expected ||
+        (expected === "no-checksum" && cached.checksum === "manual-upload")),
     );
   }
 

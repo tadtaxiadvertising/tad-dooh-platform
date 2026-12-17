@@ -432,3 +432,40 @@ contracts must still be composed with Advertiser and checked against all
 actual writer lock orders, privileged account lifecycle and production
 schema/permissions before any activation. No runtime code, migration,
 provider storage, production data or release hold changes.
+
+### Disposable Advertiser financial transaction composition
+
+The payment fixture now generates an actual committed onboarding receipt
+using OnboardingService and the generated Prisma client in its disposable
+database. Auth provisioning is synthetic; the same verified generation
+trigger and source-lock protocol from the separate onboarding fixture are
+reproduced here to exercise the existing capture/finalization helpers.
+The added campaign/video DDL comes from the existing Prisma schema; the
+existing idempotency migration is applied only inside the fixture.
+
+A trusted synthetic session binds the exact subject, advertiser,
+correlation, original campaign, three generations and expiry. The transaction
+takes the session lock, source locks, account gate, and existing financial
+locks, and rechecks the session and sources at the final result boundary.
+The disabled identity adapter composes the actual Advertiser resolver with
+the synthetic session/account authority. A session's binding cannot be
+altered during revocation. Revocation takes only the session lock.
+
+Four observed lock schedules cover session revocation versus capture and
+finalization in both orders. Three additional writer-first ABA schedules
+cover the reviewed link, receipt and campaign against committed replay.
+The fixture checks expired/foreign sessions, denied replay after revocation
+or generation changes, authorized replay by another compatible session,
+account-wide denial, unchanged financial snapshots and zero new commissions.
+All historical commitments and the original onboarding receipt are preserved.
+
+This is still a rehearsal: the generation/source-lock code is duplicated
+between the two fixtures and should be consolidated before further expansion.
+No real Auth issuance, production account entitlement, session-gated byte
+I/O or full provider/session integration is established. The finalization
+tests operate on synthetic receipt bindings, not a live storage object;
+the fixture uses a separately assigned synthetic payer attestation and does
+not establish payment ownership from the onboarding receipt. Expiry while
+waiting on an Advertiser financial lock and the real writer lock order
+remain to be verified. No schema migration, runtime registration, route,
+production data, credential or release hold changes.

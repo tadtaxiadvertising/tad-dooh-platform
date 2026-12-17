@@ -409,8 +409,8 @@ async function verify() {
         },
       } }),
       resolveAuthority: async (identity, freshCorrelation) => {
-        const link = await resolveFinancialAdvertiserLink(second, authority(second),
-          identity.authUserId, identity.entityId, freshCorrelation);
+        const link = await resolve(second, { authUserId: identity.authUserId,
+          entityId: identity.entityId, correlation: freshCorrelation });
         if (link.kind !== "advertiser-committed-link") return link;
         return { kind: "verified", link, accessActive: true,
           session: { authUserId: subject, sessionId, active: true } };

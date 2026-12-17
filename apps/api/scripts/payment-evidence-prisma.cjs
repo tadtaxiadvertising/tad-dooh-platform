@@ -3594,6 +3594,206 @@ async function verify() {
           await verifyCommission(fileLead, 0);
         }
 
+        // Versioned local-object rehearsal. The registry models a trusted
+        // provider's version identity; direct filesystem mutation is outside
+        // that trust boundary. Every version uses a distinct create-only path.
+        const versionRoot = path.join(recoveryRoot, "versions");
+        await fs.promises.mkdir(versionRoot);
+        await sql(`CREATE TABLE fixture_object_versions (
+          version_id uuid PRIMARY KEY,
+          operation_id text NOT NULL REFERENCES fixture_receipt_reservations(operation_id),
+          object_key text NOT NULL, digest text NOT NULL CHECK (digest ~ '^[a-f0-9]{64}$'),
+          size_bytes integer NOT NULL CHECK (size_bytes > 0),
+          UNIQUE (operation_id, version_id)
+        )`);
+        await sql(`CREATE TABLE fixture_object_heads (
+          operation_id text PRIMARY KEY REFERENCES fixture_receipt_reservations(operation_id),
+          version_id uuid NOT NULL, generation bigint NOT NULL DEFAULT 0 CHECK (generation >= 0),
+          FOREIGN KEY (operation_id, version_id) REFERENCES fixture_object_versions(operation_id, version_id)
+        )`);
+        await sql(`CREATE TABLE fixture_object_commitments (
+          operation_id text PRIMARY KEY REFERENCES fixture_receipt_reservations(operation_id),
+          version_id uuid NOT NULL, generation bigint NOT NULL,
+          FOREIGN KEY (operation_id, version_id) REFERENCES fixture_object_versions(operation_id, version_id)
+        )`);
+        await sql(`CREATE FUNCTION fixture_object_history_immutable() RETURNS trigger LANGUAGE plpgsql AS $object_history$
+          BEGIN RAISE EXCEPTION 'FIXTURE_OBJECT_HISTORY_IMMUTABLE'; END;
+          $object_history$`);
+        for (const table of ["fixture_object_versions", "fixture_object_commitments"]) {
+          await sql("CREATE TRIGGER fixture_object_history_guard BEFORE UPDATE OR DELETE ON " + table +
+            " FOR EACH ROW EXECUTE FUNCTION fixture_object_history_immutable()");
+        }
+        await sql(`CREATE FUNCTION fixture_object_head_generation() RETURNS trigger LANGUAGE plpgsql AS $object_head$
+          BEGIN
+            IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'FIXTURE_OBJECT_HISTORY_IMMUTABLE'; END IF;
+            IF TG_OP = 'INSERT' THEN
+              IF NEW.generation <> 0 THEN RAISE EXCEPTION 'FIXTURE_OBJECT_HISTORY_IMMUTABLE'; END IF;
+              RETURN NEW;
+            END IF;
+            IF NEW.operation_id IS DISTINCT FROM OLD.operation_id OR NEW.generation IS DISTINCT FROM OLD.generation
+            THEN RAISE EXCEPTION 'FIXTURE_OBJECT_HISTORY_IMMUTABLE'; END IF;
+            IF NEW.version_id IS DISTINCT FROM OLD.version_id THEN NEW.generation := OLD.generation + 1; END IF;
+            RETURN NEW;
+          END;
+          $object_head$`);
+        await sql(`CREATE TRIGGER fixture_object_head_guard BEFORE INSERT OR UPDATE OR DELETE ON fixture_object_heads
+          FOR EACH ROW EXECUTE FUNCTION fixture_object_head_generation()`);
+        const versionDenied = () => new Error("FIXTURE_OBJECT_VERSION_CHANGED");
+        function versionPath(id) {
+          if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) throw versionDenied();
+          return path.join(versionRoot, id);
+        }
+        async function stageVersion(client, binding, content) {
+          // Trusted fixture writer only. Register the actual measured bytes,
+          // never a client-supplied digest; no DB lock across file I/O.
+          const id = randomUUID(), actual = await measureReceiptBytes((async function* () { yield content; })(), 1024);
+          await fs.promises.writeFile(versionPath(id), content, { flag: "wx" });
+          await client.$executeRaw`
+            INSERT INTO fixture_object_versions (version_id, operation_id, object_key, digest, size_bytes)
+            VALUES (${id}::uuid, ${binding.operation_id}, ${binding.object_key}, ${actual.sha256}, ${actual.size}::int)
+          `;
+          return id;
+        }
+        async function readVersion(client, binding) {
+          const [row] = await client.$queryRaw`
+            SELECT h.version_id, h.generation, v.object_key, v.digest, v.size_bytes
+            FROM fixture_object_heads h JOIN fixture_object_versions v
+              ON v.operation_id = h.operation_id AND v.version_id = h.version_id
+            WHERE h.operation_id = ${binding.operation_id}
+          `;
+          if (!row || row.object_key !== binding.object_key) throw versionDenied();
+          return row;
+        }
+        async function observeVersion(client, principal, input, hooks) {
+          const binding = await checkLocalAccess(client, input.actor_id, input, principal, hooks);
+          const version = await readVersion(client, binding);
+          const actual = await measureReceiptBytes(fs.createReadStream(versionPath(version.version_id)), 1024);
+          assertReceiptBytesMatch(actual, { size: version.size_bytes, sha256: version.digest });
+          assertReceiptBytesMatch(actual, { size: binding.size_bytes, sha256: binding.digest });
+          await checkLocalAccess(client, input.actor_id, input, principal, hooks);
+          return { binding, version };
+        }
+        async function finishVersion(client, observed, hooks, raceHooks = {}, fail = false) {
+          // Finalization already owns the reservation row. The version head
+          // is locked at the result boundary; publishers only lock the head
+          // and must stage versions before entering their head transaction.
+          return finalize(client, observed.binding, fail, { ...hooks, async beforeResult(tx) {
+            await hooks.beforeResult(tx);
+            if (raceHooks.beforeEvidence) await raceHooks.beforeEvidence(tx);
+            const [head] = await tx.$queryRaw`
+              SELECT version_id, generation FROM fixture_object_heads
+              WHERE operation_id = ${observed.binding.operation_id} FOR SHARE
+            `;
+            if (!head || head.version_id !== observed.version.version_id ||
+                head.generation !== observed.version.generation) throw versionDenied();
+            const current = await readVersion(tx, observed.binding);
+            if (!require("node:util").isDeepStrictEqual(current, observed.version)) throw versionDenied();
+            await tx.$executeRaw`
+              INSERT INTO fixture_object_commitments (operation_id, version_id, generation)
+              VALUES (${observed.binding.operation_id}, ${head.version_id}::uuid, ${head.generation}::bigint)
+              ON CONFLICT (operation_id) DO NOTHING
+            `;
+            const [commitment] = await tx.$queryRaw`
+              SELECT version_id, generation FROM fixture_object_commitments
+              WHERE operation_id = ${observed.binding.operation_id}
+            `;
+            if (!require("node:util").isDeepStrictEqual(commitment, head)) throw versionDenied();
+            if (raceHooks.afterEvidence) await raceHooks.afterEvidence(tx);
+            await hooks.beforeResult(tx);
+          } });
+        }
+        async function exerciseObjectVersions({ principal, type, enroll, hooksFor }) {
+          for (const writerFirst of [true, false]) {
+            const fixtureLead = await lead(type === "DRIVER_SUBSCRIPTION" ? "DRIVER" : "ADVERTISER");
+            const fixturePayment = await payment(fixtureLead, type);
+            await assignAttestedOwner(first, fixturePayment, principal, attestation);
+            const input = { ...captureRequest(fixturePayment), actor_id: principalActor(principal) };
+            const before = await financialSnapshot(fixturePayment);
+            const identity = await enroll(), hooks = hooksFor(identity);
+            const binding = (await captureAndReserve(first, input, hooks)).binding;
+            const original = await stageVersion(first, binding, bytes);
+            const alternate = await stageVersion(first, binding, bytes);
+            const corrupt = await stageVersion(first, binding, Buffer.from("other receipt"));
+            await first.$executeRaw`
+              INSERT INTO fixture_object_heads (operation_id, version_id) VALUES (${binding.operation_id}, ${original}::uuid)
+            `;
+            const publish = async (tx, id) => tx.$executeRaw`
+              UPDATE fixture_object_heads SET version_id = ${id}::uuid WHERE operation_id = ${binding.operation_id}
+            `;
+            const observe = async () => {
+              const token = await issueCapability(first, principal, identity, hooksFor, input, "RECOVER");
+              const granted = await consumeCapability(second, principal, identity, hooksFor, input, "RECOVER", token);
+              return { observed: await observeVersion(second, principal, input, granted), granted };
+            };
+            await publish(first, corrupt);
+            await assert.rejects(observe());
+            await publish(first, original);
+            const initial = await observe();
+            // A same-byte replacement has a distinct version. ABA back to
+            // the original version also changes the head generation.
+            await first.$transaction(async tx => { await publish(tx, alternate); await publish(tx, original); });
+            await assert.rejects(finishVersion(second, initial.observed, initial.granted), /FIXTURE_OBJECT_VERSION_CHANGED/);
+            const current = await observe();
+            await assert.rejects(finishVersion(second, current.observed, current.granted, {}, true), /FIXTURE_BEFORE_COMMIT/);
+            assert.equal((await second.$queryRaw`
+              SELECT operation_id FROM fixture_object_commitments WHERE operation_id = ${input.operation_id}
+            `).length, 0);
+            const raced = await observe();
+            const writer = raceHooks => first.$transaction(async tx => {
+              if (raceHooks.beforeEvidence) await raceHooks.beforeEvidence(tx);
+              await publish(tx, alternate);
+              if (raceHooks.afterEvidence) await raceHooks.afterEvidence(tx);
+            }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+            const operation = raceHooks => finishVersion(second, raced.observed, raced.granted, raceHooks);
+            const [h, w] = await (writerFirst ? raceOnRow(writer, operation) : raceOnRow(operation, writer));
+            const [changed, result] = writerFirst ? [h, w] : [w, h];
+            assert.equal(changed.status, "fulfilled");
+            let committed;
+            if (writerFirst) {
+              assert.equal(result.status, "rejected");
+              assert.equal(result.reason.message, "FIXTURE_OBJECT_VERSION_CHANGED");
+              const [pending] = await second.$queryRaw`
+                SELECT committed_at FROM fixture_receipt_reservations WHERE operation_id = ${input.operation_id}
+              `;
+              assert.equal(pending.committed_at, null);
+              const fresh = await observe();
+              committed = await finishVersion(recoveredClient, fresh.observed, fresh.granted);
+              const replay = await observe();
+              assert.deepEqual(await finishVersion(second, replay.observed, replay.granted),
+                { replay: true, committedAt: committed.committedAt });
+            } else {
+              assert.equal(result.status, "fulfilled");
+              committed = result.value;
+              // Do not relabel committed history to a new current version.
+              const fresh = await observe();
+              await assert.rejects(finishVersion(second, fresh.observed, fresh.granted), /FIXTURE_OBJECT_VERSION_CHANGED/);
+            }
+            assert.equal(committed.replay, false);
+            const [history] = await second.$queryRaw`
+              SELECT version_id, generation FROM fixture_object_commitments WHERE operation_id = ${input.operation_id}
+            `;
+            assert.equal(history.version_id, writerFirst ? alternate : original);
+            const [stored] = await second.$queryRaw`
+              SELECT committed_at FROM fixture_receipt_reservations WHERE operation_id = ${input.operation_id}
+            `;
+            assert.equal(stored.committed_at.getTime(), committed.committedAt.getTime());
+            await assert.rejects(second.$executeRaw`
+              UPDATE fixture_object_commitments SET version_id = ${corrupt}::uuid WHERE operation_id = ${input.operation_id}
+            `, /FIXTURE_OBJECT_HISTORY_IMMUTABLE/);
+            await assert.rejects(second.$executeRaw`
+              UPDATE fixture_object_heads SET generation = generation + 1 WHERE operation_id = ${input.operation_id}
+            `, /FIXTURE_OBJECT_HISTORY_IMMUTABLE/);
+            assert.deepEqual(await fs.promises.readFile(versionPath(original)), bytes);
+            assert.deepEqual(await fs.promises.readFile(versionPath(alternate)), bytes);
+            assert.deepEqual(await financialSnapshot(fixturePayment), before);
+            await verifyCommission(fixtureLead, 0);
+          }
+        }
+        await exerciseObjectVersions({
+          principal: sessionPrincipal, type: "DRIVER_SUBSCRIPTION",
+          enroll: () => enrollSession(first, authA), hooksFor: sessionHooks,
+        });
+        console.log("PASS fixture driver object versions: same-byte substitution, ABA, lock races and immutable commitment");
         await exerciseCapabilities({
           principal: sessionPrincipal, type: "DRIVER_SUBSCRIPTION",
           enroll: () => enrollSession(first, authA),
@@ -3610,8 +3810,8 @@ async function verify() {
         console.log("PASS fixture driver session file access: pre-I/O denial, mid-write/read revocation and authorized recovery");
         await revokeFixtureAccess(first, sessionPrincipal, "fixture-security-operator", "fixture-account-wide-revoke");
         assert.deepEqual(await verifySessionIdentity(otherSession), { kind: "denied", status: 403 });
-        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "78");
-        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "26");
+        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "80");
+        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "28");
         console.log("PASS fixture financial session authority: subject, expiry, independent sessions, revocation races and historical replay");
 
         // Compose the real onboarding receipt and resolver with the same
@@ -3855,12 +4055,17 @@ async function verify() {
             hooksFor: advertiserHooks, errorPattern: /FIXTURE_ADVERTISER_AUTHORITY_DENIED/,
           });
           console.log("PASS fixture advertiser receipt capability: exact binding, one-attempt consumption, expiry and revocation");
+          await exerciseObjectVersions({
+            principal: composedPrincipal, type: "ADVERTISER_CAMPAIGN",
+            enroll: () => enrollAdvertiser(first), hooksFor: advertiserHooks,
+          });
+          console.log("PASS fixture advertiser object versions: same-byte substitution, ABA, lock races and immutable commitment");
           await revokeFixtureAccess(first, composedPrincipal, "fixture-security-operator", "fixture-composed-account-revoked");
           assert.deepEqual(await verifyAdvertiser(current), { kind: "denied", status: 403 });
           await assert.rejects(capture(second, current, abaInput), /FIXTURE_OWNER_ACCESS_DENIED/);
           await assert.rejects(finish(second, current, abaBinding), /FIXTURE_OWNER_ACCESS_DENIED/);
-          assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "84");
-          assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "30");
+          assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "88");
+          assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "34");
           assert.deepEqual(JSON.parse((await first.idempotencyKey.findUniqueOrThrow({ where: { key: correlation } })).response), JSON.parse(receipt.response));
           console.log("PASS fixture advertiser financial composition: actual onboarding, session revocation races, source ABA and historical replay");
         }

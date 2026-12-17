@@ -3852,7 +3852,7 @@ async function verify() {
         }
         async function stageSnapshot(client, id) {
           const [row] = await client.$queryRaw`
-            SELECT s.version_id, s.operation_id, s.actor_id, s.object_key, s.digest, s.size_bytes,
+            SELECT s.version_id, s.operation_id, s.actor_id, s.object_key, s.digest, s.size_bytes, s.created_at,
               v.version_id IS NOT NULL AS registered,
               (v.version_id IS NULL OR (v.operation_id = s.operation_id AND v.object_key = s.object_key
                 AND v.digest = s.digest AND v.size_bytes = s.size_bytes)) AS metadata_matches,
@@ -4012,8 +4012,159 @@ async function verify() {
           assert.equal(final.committed_at.getTime(), committed.committedAt.getTime());
           assert.deepEqual(await financialSnapshot(stagedPayment), before);
           await verifyCommission(stagedLead, 0);
+          return { absent, partial, complete, unknown };
         }
-        await exerciseInterruptedStages({
+
+        // Read-only inventory: two bounded sources, no all-directory readdir,
+        // OFFSET, unbounded union sort, mutation or implicit adoption.
+        const inventoryUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+        function inventoryLimit(limit) {
+          if (!Number.isInteger(limit) || limit < 1 || limit > 25)
+            throw new Error("FIXTURE_INVENTORY_LIMIT_INVALID");
+        }
+        async function inventoryDatabasePage(client, cursor = null, limit = 25) {
+          inventoryLimit(limit);
+          if (cursor !== null && (typeof cursor !== "string" || !inventoryUuid.test(cursor)))
+            throw new Error("FIXTURE_INVENTORY_CURSOR_INVALID");
+          // Separate indexed keyset queries. Merging at most 2*(limit+1)
+          // IDs avoids materializing a union over the entire inventory.
+          const staging = cursor === null
+            ? await client.$queryRaw`SELECT version_id FROM fixture_object_staging ORDER BY version_id LIMIT ${limit + 1}::int`
+            : await client.$queryRaw`SELECT version_id FROM fixture_object_staging WHERE version_id > ${cursor}::uuid ORDER BY version_id LIMIT ${limit + 1}::int`;
+          const registered = cursor === null
+            ? await client.$queryRaw`SELECT version_id FROM fixture_object_versions ORDER BY version_id LIMIT ${limit + 1}::int`
+            : await client.$queryRaw`SELECT version_id FROM fixture_object_versions WHERE version_id > ${cursor}::uuid ORDER BY version_id LIMIT ${limit + 1}::int`;
+          const ids = [...new Set([...staging, ...registered].map(row => row.version_id))].sort();
+          const items = [];
+          for (const id of ids.slice(0, limit)) items.push(await inventoryObservation(client, id));
+          return { items, nextCursor: ids.length > limit ? items[items.length - 1].versionId : null };
+        }
+        async function inventoryObservation(client, id) {
+          // Never open a directory, symlink or other special entry. The
+          // fixture directory is trusted; this lstat is not an atomic fence
+          // against a privileged concurrent filesystem mutation.
+          let kind;
+          try {
+            const entry = await fs.promises.lstat(versionPath(id));
+            if (!entry.isFile()) kind = "UNSUPPORTED_ENTRY";
+          } catch (error) {
+            if (error.code !== "ENOENT") kind = "UNKNOWN_IO";
+          }
+          if (!kind) kind = await inspectStage(client, id);
+          let activity = "NOT_ASSESSED";
+          if (["AWAITING_BYTES", "INCOMPLETE_OR_MISMATCH", "VERIFIED_UNREGISTERED"].includes(kind)) {
+            const row = await stageSnapshot(client, id);
+            if (row) {
+              const [clock] = await client.$queryRaw`
+                SELECT (${row.created_at}::timestamptz <= clock_timestamp() - interval '1 hour') AS aged
+              `;
+              activity = clock.aged ? "AGED_PENDING_UNRESOLVED" : "RECENT_PENDING_UNRESOLVED";
+            }
+          }
+          return { versionId: id, kind, activity };
+        }
+        // An open directory cursor is valid only for this scanner lifetime.
+        // Each page reads at most limit physical entries, including invalid
+        // names and already-known versions. No filesystem ordering promise.
+        async function inventoryPhysicalPage(client, directory, limit = 25) {
+          inventoryLimit(limit);
+          const findings = [];
+          let scanned = 0, exhausted = false;
+          while (scanned < limit) {
+            const entry = await directory.read();
+            if (!entry) { exhausted = true; break; }
+            scanned++;
+            if (!inventoryUuid.test(entry.name) || !entry.isFile()) {
+              // Do not echo an arbitrary filename or open a special entry.
+              findings.push({ versionId: null, kind: "UNSUPPORTED_ENTRY", activity: "NOT_ASSESSED" });
+              continue;
+            }
+            const [known] = await client.$queryRaw`
+              SELECT (EXISTS (SELECT 1 FROM fixture_object_staging WHERE version_id = ${entry.name}::uuid)
+                OR EXISTS (SELECT 1 FROM fixture_object_versions WHERE version_id = ${entry.name}::uuid)) AS present
+            `;
+            if (!known.present) findings.push(await inventoryObservation(client, entry.name));
+          }
+          return { scanned, findings, exhausted };
+        }
+        async function exerciseInventory(driverStages, advertiserStages) {
+          // Aged intent is deliberately synthetic, inserted with its immutable
+          // timestamp rather than modifying existing staging history.
+          const aged = randomUUID();
+          await first.$executeRaw`
+            INSERT INTO fixture_object_staging
+              (version_id, operation_id, actor_id, object_key, digest, size_bytes, created_at)
+            SELECT ${aged}::uuid, operation_id, actor_id, object_key, digest, size_bytes,
+              clock_timestamp() - interval '2 hours'
+            FROM fixture_object_staging WHERE version_id = ${driverStages.absent}::uuid
+          `;
+          const unsupported = path.join(versionRoot, "fixture-invalid-name");
+          await fs.promises.mkdir(unsupported);
+          const symlink = randomUUID();
+          await fs.promises.symlink(versionPath(driverStages.partial), versionPath(symlink));
+          const snapshot = async () => ({
+            staging: await second.$queryRaw`SELECT * FROM fixture_object_staging ORDER BY version_id`,
+            versions: await second.$queryRaw`SELECT * FROM fixture_object_versions ORDER BY version_id`,
+            heads: await second.$queryRaw`SELECT * FROM fixture_object_heads ORDER BY operation_id`,
+            commitments: await second.$queryRaw`SELECT * FROM fixture_object_commitments ORDER BY operation_id`,
+            reservations: await second.$queryRaw`SELECT * FROM fixture_receipt_reservations ORDER BY operation_id`,
+          });
+          const before = await snapshot();
+          await assert.rejects(inventoryDatabasePage(second, null, 0), /FIXTURE_INVENTORY_LIMIT_INVALID/);
+          await assert.rejects(inventoryDatabasePage(second, null, 26), /FIXTURE_INVENTORY_LIMIT_INVALID/);
+          await assert.rejects(inventoryDatabasePage(second, "not-a-uuid", 2), /FIXTURE_INVENTORY_CURSOR_INVALID/);
+          let cursor = null, pages = 0;
+          const observed = [];
+          do {
+            const page = await inventoryDatabasePage(recoveredClient, cursor, 2);
+            assert.ok(page.items.length <= 2);
+            if (page.nextCursor) assert.ok(!cursor || page.nextCursor > cursor);
+            observed.push(...page.items);
+            cursor = page.nextCursor;
+            assert.ok(++pages < 100, "fixture cursor must terminate");
+          } while (cursor);
+          const expectedIds = [...new Set([...before.staging, ...before.versions].map(row => row.version_id))].sort();
+          assert.deepEqual(observed.map(row => row.versionId), expectedIds);
+          assert.ok(pages > 1);
+          for (const fixture of [driverStages, advertiserStages]) {
+            const find = id => observed.find(row => row.versionId === id);
+            assert.equal(find(fixture.absent).kind, "AWAITING_BYTES");
+            assert.equal(find(fixture.partial).kind, "INCOMPLETE_OR_MISMATCH");
+            assert.equal(find(fixture.complete).kind, "COMMITTED_BYTES_MISSING");
+            assert.equal(find(fixture.absent).activity, "RECENT_PENDING_UNRESOLVED");
+          }
+          assert.deepEqual(observed.find(row => row.versionId === aged), {
+            versionId: aged, kind: "AWAITING_BYTES", activity: "AGED_PENDING_UNRESOLVED",
+          });
+          assert.ok(observed.some(row => row.kind === "LEGACY_VERSION_UNCLASSIFIED"));
+          const directory = await fs.promises.opendir(versionRoot, { bufferSize: 2 });
+          const physical = [];
+          let scanned = 0, physicalPages = 0;
+          try {
+            await assert.rejects(inventoryPhysicalPage(second, directory, 26), /FIXTURE_INVENTORY_LIMIT_INVALID/);
+            let page;
+            do {
+              page = await inventoryPhysicalPage(recoveredClient, directory, 2);
+              assert.ok(page.scanned <= 2);
+              scanned += page.scanned;
+              physical.push(...page.findings);
+              assert.ok(++physicalPages < 100, "fixture directory cursor must terminate");
+            } while (!page.exhausted);
+          } finally { await directory.close(); }
+          assert.ok(physicalPages > 1 && scanned > physical.length);
+          assert.deepEqual(physical.filter(row => row.kind === "UNATTRIBUTED_BYTES").map(row => row.versionId).sort(),
+            [driverStages.unknown, advertiserStages.unknown].sort());
+          assert.equal(physical.filter(row => row.kind === "UNSUPPORTED_ENTRY").length, 2);
+          assert.deepEqual(await snapshot(), before);
+          for (const fixture of [driverStages, advertiserStages]) {
+            assert.deepEqual(await fs.promises.readFile(versionPath(fixture.unknown)), bytes);
+            assert.deepEqual(await fs.promises.readFile(versionPath(fixture.partial)), bytes.subarray(0, 3));
+            await assert.rejects(fs.promises.lstat(versionPath(fixture.complete)), error => error.code === "ENOENT");
+          }
+          assert.ok((await fs.promises.lstat(versionPath(symlink))).isSymbolicLink());
+        }
+
+        const driverStages = await exerciseInterruptedStages({
           principal: sessionPrincipal, type: "DRIVER_SUBSCRIPTION",
           enroll: () => enrollSession(first, authA), hooksFor: sessionHooks,
         });
@@ -4289,11 +4440,13 @@ async function verify() {
             enroll: () => enrollAdvertiser(first), hooksFor: advertiserHooks,
           });
           console.log("PASS fixture advertiser object versions: same-byte substitution, ABA, lock races and immutable commitment");
-          await exerciseInterruptedStages({
+          const advertiserStages = await exerciseInterruptedStages({
             principal: composedPrincipal, type: "ADVERTISER_CAMPAIGN",
             enroll: () => enrollAdvertiser(first), hooksFor: advertiserHooks,
           });
           console.log("PASS fixture advertiser staging reconciliation: interrupted bytes, unattributed objects, exact recovery and missing committed bytes");
+          await exerciseInventory(driverStages, advertiserStages);
+          console.log("PASS fixture receipt inventory: bounded database and physical pages, aged uncertainty, unknown objects and no mutation");
           await revokeFixtureAccess(first, composedPrincipal, "fixture-security-operator", "fixture-composed-account-revoked");
           assert.deepEqual(await verifyAdvertiser(current), { kind: "denied", status: 403 });
           await assert.rejects(capture(second, current, abaInput), /FIXTURE_OWNER_ACCESS_DENIED/);
@@ -4301,7 +4454,7 @@ async function verify() {
           assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "92");
           assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "38");
           assert.equal(await sql("SELECT count(*) FROM fixture_object_commitments"), "6");
-          assert.equal(await sql("SELECT count(*) FROM fixture_object_staging"), "6");
+          assert.equal(await sql("SELECT count(*) FROM fixture_object_staging"), "7");
           assert.deepEqual(JSON.parse((await first.idempotencyKey.findUniqueOrThrow({ where: { key: correlation } })).response), JSON.parse(receipt.response));
           console.log("PASS fixture advertiser financial composition: actual onboarding, session revocation races, source ABA and historical replay");
         }

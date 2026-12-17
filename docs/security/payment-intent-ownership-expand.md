@@ -399,3 +399,36 @@ does not solve Advertiser generation, live Auth authority, local byte
 authorization or the interval between the final check and commit. Production
 schema, route registration, existing migrations and release holds remain
 unchanged.
+
+### Disposable Advertiser multi-source identity fence
+
+The onboarding fixture now rehearses transactional authorization against the
+actual committed receipt and original campaign, with the independently
+reviewed synthetic association. A trusted new synthetic session binds the
+subject, advertiser, correlation, original campaign and the three monotonic
+source generations. The transaction locks session, association (by stable
+advertiser ID), receipt, campaign and advertiser in that order, checks the
+actual resolver, and rechecks the generations before returning a result.
+
+Fixture triggers advance generations on changes to association subject or
+correlation, receipt protocol or response, and campaign advertiser ownership.
+Unrelated profile updates and no-op source updates do not advance them.
+Explicit generation tampering and deletion are denied in this disposable
+fixture only. This is not a proposed production deletion/retention policy.
+
+Six observed two-client wait schedules exercise same-transaction ABA on each
+of the three sources, both writer-first and decision-first. Stale sessions
+are denied even when all original values are restored. A new trusted
+enrollment can replay an unchanged previously committed synthetic decision.
+Additional cases exercise source rollback, decision rollback, inconsistent
+source enrollment denial, no-op updates and tampering. The original campaign,
+advertiser and receipt counts and committed receipt content are preserved.
+
+The decision table is an isolated idempotency probe, not a payment intent,
+receipt-storage writer or financial ledger. No real Auth issuance, session
+expiry/revocation or account entitlement is demonstrated by this fixture.
+The separate Driver session authority and financial capture/finalization
+contracts must still be composed with Advertiser and checked against all
+actual writer lock orders, privileged account lifecycle and production
+schema/permissions before any activation. No runtime code, migration,
+provider storage, production data or release hold changes.

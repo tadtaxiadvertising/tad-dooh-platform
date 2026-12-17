@@ -448,6 +448,273 @@ async function verify() {
     })).response), JSON.parse(marker.response));
     console.log("PASS fixture financial advertiser link: committed provenance, unique reviewed association and stale identity denial");
 
+    // Disposable-only generation fence for the three authoritative sources.
+    // No production lifecycle or retention rule is implied by these triggers.
+    await first.$executeRaw`
+      INSERT INTO fixture_advertiser_links (auth_user_id, advertiser_id, correlation)
+      VALUES (${subject}::uuid, ${advertiserId}::uuid, ${correlation})
+    `;
+    for (const table of ["fixture_advertiser_links", "idempotency_keys", "campaigns"]) {
+      await sql("ALTER TABLE " + table + " ADD COLUMN fixture_identity_generation bigint NOT NULL DEFAULT 0 CHECK (fixture_identity_generation >= 0)");
+    }
+    await sql(`CREATE FUNCTION fixture_advertiser_identity_generation()
+      RETURNS trigger LANGUAGE plpgsql AS $advertiser_generation$
+      DECLARE changed boolean;
+      BEGIN
+        IF TG_OP = 'DELETE' THEN
+          RAISE EXCEPTION 'FIXTURE_ADVERTISER_GENERATION_IMMUTABLE';
+        ELSIF TG_OP = 'INSERT' THEN
+          IF NEW.fixture_identity_generation <> 0 THEN
+            RAISE EXCEPTION 'FIXTURE_ADVERTISER_GENERATION_IMMUTABLE';
+          END IF;
+          RETURN NEW;
+        END IF;
+        IF NEW.fixture_identity_generation IS DISTINCT FROM OLD.fixture_identity_generation THEN
+          RAISE EXCEPTION 'FIXTURE_ADVERTISER_GENERATION_IMMUTABLE';
+        END IF;
+        IF TG_TABLE_NAME = 'fixture_advertiser_links' THEN
+          IF NEW.advertiser_id IS DISTINCT FROM OLD.advertiser_id THEN
+            RAISE EXCEPTION 'FIXTURE_ADVERTISER_GENERATION_IMMUTABLE';
+          END IF;
+          changed := ROW(NEW.auth_user_id, NEW.correlation)
+            IS DISTINCT FROM ROW(OLD.auth_user_id, OLD.correlation);
+        ELSIF TG_TABLE_NAME = 'idempotency_keys' THEN
+          IF ROW(NEW.id, NEW.key) IS DISTINCT FROM ROW(OLD.id, OLD.key) THEN
+            RAISE EXCEPTION 'FIXTURE_ADVERTISER_GENERATION_IMMUTABLE';
+          END IF;
+          changed := ROW(NEW."driverId", NEW.path, NEW.method, NEW.request_hash, NEW."isLocked", NEW.response)
+            IS DISTINCT FROM ROW(OLD."driverId", OLD.path, OLD.method, OLD.request_hash, OLD."isLocked", OLD.response);
+        ELSE
+          IF NEW.id IS DISTINCT FROM OLD.id THEN
+            RAISE EXCEPTION 'FIXTURE_ADVERTISER_GENERATION_IMMUTABLE';
+          END IF;
+          changed := NEW.advertiser_id IS DISTINCT FROM OLD.advertiser_id;
+        END IF;
+        IF changed THEN NEW.fixture_identity_generation := OLD.fixture_identity_generation + 1; END IF;
+        RETURN NEW;
+      END;
+      $advertiser_generation$`);
+    for (const table of ["fixture_advertiser_links", "idempotency_keys", "campaigns"]) {
+      await sql("CREATE TRIGGER fixture_advertiser_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON " +
+        table + " FOR EACH ROW EXECUTE FUNCTION fixture_advertiser_identity_generation()");
+    }
+    await sql(`CREATE TABLE fixture_advertiser_session (
+      session_id uuid PRIMARY KEY, auth_user_id uuid NOT NULL,
+      advertiser_id uuid NOT NULL REFERENCES advertisers(id),
+      correlation text NOT NULL, campaign_id uuid NOT NULL,
+      link_generation bigint NOT NULL, receipt_generation bigint NOT NULL, campaign_generation bigint NOT NULL
+    )`);
+    await sql(`CREATE FUNCTION fixture_advertiser_session_immutable()
+      RETURNS trigger LANGUAGE plpgsql AS $advertiser_session$
+      BEGIN RAISE EXCEPTION 'FIXTURE_ADVERTISER_SESSION_IMMUTABLE'; END;
+      $advertiser_session$`);
+    await sql(`CREATE TRIGGER fixture_advertiser_session_guard BEFORE UPDATE OR DELETE ON fixture_advertiser_session
+      FOR EACH ROW EXECUTE FUNCTION fixture_advertiser_session_immutable()`);
+    // This is a synthetic transactional decision probe, not a payment writer.
+    await sql(`CREATE TABLE fixture_advertiser_decisions (
+      operation_id uuid PRIMARY KEY, advertiser_id uuid NOT NULL, committed_at timestamptz NOT NULL DEFAULT clock_timestamp()
+    )`);
+
+    async function lockSources(tx) {
+      // Stable row identity before mutable values; never lock by a stale
+      // subject alone. The receipt is validated again after obtaining locks.
+      const [link] = await tx.$queryRaw`
+        SELECT auth_user_id AS subject, correlation, fixture_identity_generation AS generation
+        FROM fixture_advertiser_links WHERE advertiser_id = ${advertiserId}::uuid FOR SHARE
+      `;
+      if (!link || link.subject !== subject || link.correlation !== correlation)
+        throw new Error("FIXTURE_ADVERTISER_AUTHORITY_DENIED");
+      const [receipt] = await tx.$queryRaw`
+        SELECT fixture_identity_generation AS generation FROM idempotency_keys
+        WHERE key = ${correlation} FOR SHARE
+      `;
+      const [originalCampaign] = await tx.$queryRaw`
+        SELECT advertiser_id AS owner, fixture_identity_generation AS generation
+        FROM campaigns WHERE id = ${campaign.id}::uuid FOR SHARE
+      `;
+      const accounts = await tx.$queryRaw`
+        SELECT id FROM advertisers WHERE id = ${advertiserId}::uuid FOR SHARE
+      `;
+      if (!receipt || !originalCampaign || originalCampaign.owner !== advertiserId ||
+          accounts.length !== 1) throw new Error("FIXTURE_ADVERTISER_AUTHORITY_DENIED");
+      // Bind the reviewed original campaign, not an arbitrary replacement
+      // belonging to the same advertiser.
+      const stored = await tx.idempotencyKey.findUnique({ where: { key: correlation }, select: { response: true } });
+      if (Buffer.byteLength(stored?.response || "", "utf8") > 4096)
+        throw new Error("FIXTURE_ADVERTISER_AUTHORITY_DENIED");
+      let decoded;
+      try { decoded = JSON.parse(stored?.response || ""); }
+      catch { throw new Error("FIXTURE_ADVERTISER_AUTHORITY_DENIED"); }
+      if (decoded?.campaignId !== campaign.id ||
+          (await resolve(tx)).kind !== "advertiser-committed-link")
+        throw new Error("FIXTURE_ADVERTISER_AUTHORITY_DENIED");
+      return { link: link.generation, receipt: receipt.generation, campaign: originalCampaign.generation };
+    }
+
+    const transaction = (client, body) => client.$transaction(body,
+      { isolationLevel: "ReadCommitted" });
+    async function enroll(client) {
+      return transaction(client, async tx => {
+        const g = await lockSources(tx), id = randomUUID();
+        await tx.$executeRaw`
+          INSERT INTO fixture_advertiser_session
+            (session_id, auth_user_id, advertiser_id, correlation, campaign_id, link_generation, receipt_generation, campaign_generation)
+          VALUES (${id}::uuid, ${subject}::uuid, ${advertiserId}::uuid, ${correlation}, ${campaign.id}::uuid,
+            ${g.link}::bigint, ${g.receipt}::bigint, ${g.campaign}::bigint)
+        `;
+        return id;
+      });
+    }
+
+    async function decide(client, id, op, hooks = {}, fail = false) {
+      return transaction(client, async tx => {
+        const [session] = await tx.$queryRaw`
+          SELECT * FROM fixture_advertiser_session
+          WHERE session_id = ${id}::uuid AND auth_user_id = ${subject}::uuid
+            AND advertiser_id = ${advertiserId}::uuid AND correlation = ${correlation}
+            AND campaign_id = ${campaign.id}::uuid FOR SHARE
+        `;
+        if (!session) throw new Error("FIXTURE_ADVERTISER_AUTHORITY_DENIED");
+        if (hooks.before) await hooks.before(tx);
+        const g = await lockSources(tx);
+        const check = current => {
+          if (session.link_generation !== current.link || session.receipt_generation !== current.receipt ||
+              session.campaign_generation !== current.campaign)
+            throw new Error("FIXTURE_ADVERTISER_AUTHORITY_DENIED");
+        };
+        check(g);
+        if (hooks.after) await hooks.after(tx);
+        const inserted = await tx.$executeRaw`
+          INSERT INTO fixture_advertiser_decisions (operation_id, advertiser_id)
+          VALUES (${op}::uuid, ${advertiserId}::uuid) ON CONFLICT DO NOTHING
+        `;
+        const [row] = await tx.$queryRaw`
+          SELECT advertiser_id, committed_at FROM fixture_advertiser_decisions WHERE operation_id = ${op}::uuid
+        `;
+        if (!row || row.advertiser_id !== advertiserId) throw new Error("FIXTURE_ADVERTISER_AUTHORITY_DENIED");
+        check(await lockSources(tx));
+        if (fail) throw new Error("FIXTURE_ADVERTISER_DECISION_ROLLBACK");
+        return { replay: inserted === 0, committedAt: row.committed_at };
+      });
+    }
+
+    async function race(holder, waiter) {
+      let enter, release, attempt;
+      const entered = new Promise(r => { enter = r; });
+      const resume = new Promise(r => { release = r; });
+      const attempting = new Promise(r => { attempt = r; });
+      const pid = async tx => (await tx.$queryRaw`SELECT pg_backend_pid() AS pid`)[0].pid;
+      const settle = p => Promise.allSettled([p]).then(([v]) => v);
+      const h = settle(holder({ async after(tx) { enter(await pid(tx)); await resume; } }));
+      let w;
+      try {
+        const hp = await Promise.race([entered, h.then(v => { throw new Error("FIXTURE_HOLDER_EXITED", { cause: v.reason }); })]);
+        w = settle(waiter({ async before(tx) { attempt(await pid(tx)); } }));
+        const wp = await Promise.race([attempting, w.then(v => { throw new Error("FIXTURE_WAITER_EXITED", { cause: v.reason }); })]);
+        assert.notEqual(hp, wp);
+        const deadline = Date.now() + 2500;
+        let observed = false;
+        do {
+          observed = await sql("SELECT " + hp + " = ANY(pg_blocking_pids(" + wp + "))") === "t";
+          if (observed) break;
+          await delay(30);
+        } while (Date.now() < deadline);
+        assert.ok(observed, "FIXTURE_ADVERTISER_ROW_WAIT_NOT_OBSERVED");
+      } finally { release(); await h; if (w) await w; }
+      return [await h, await w];
+    }
+
+    async function changeSource(tx, source, restore = true) {
+      if (source === "link") {
+        await tx.$executeRaw`
+          UPDATE fixture_advertiser_links SET auth_user_id = ${otherAuth}::uuid WHERE advertiser_id = ${advertiserId}::uuid
+        `;
+        if (restore) await tx.$executeRaw`
+          UPDATE fixture_advertiser_links SET auth_user_id = ${subject}::uuid WHERE advertiser_id = ${advertiserId}::uuid
+        `;
+      } else if (source === "receipt") {
+        await tx.idempotencyKey.update({ where: { key: correlation }, data: { isLocked: true } });
+        if (restore) await tx.idempotencyKey.update({ where: { key: correlation }, data: { isLocked: false } });
+      } else {
+        await tx.campaign.update({ where: { id: campaign.id }, data: { advertiserId: other.id } });
+        if (restore) await tx.campaign.update({ where: { id: campaign.id }, data: { advertiserId } });
+      }
+    }
+
+    // All three sources undergo an ABA in a single transaction. Real locks
+    // prove both orders; old sessions cannot authorize even historical replay.
+    let decisionCount = 0;
+    for (const source of ["link", "receipt", "campaign"]) {
+      for (const writerFirst of [true, false]) {
+        const session = await enroll(first), op = randomUUID();
+        const write = hooks => transaction(first, async tx => {
+          if (hooks.before) await hooks.before(tx);
+          await changeSource(tx, source);
+          if (hooks.after) await hooks.after(tx);
+        });
+        const operation = hooks => decide(second, session, op, hooks);
+        const [h, w] = await (writerFirst ? race(write, operation) : race(operation, write));
+        const [writer, result] = writerFirst ? [h, w] : [w, h];
+        assert.equal(writer.status, "fulfilled");
+        if (writerFirst) {
+          assert.equal(result.status, "rejected");
+          assert.equal(result.reason.message, "FIXTURE_ADVERTISER_AUTHORITY_DENIED");
+        } else {
+          assert.equal(result.status, "fulfilled");
+          assert.equal(result.value.replay, false);
+          decisionCount++;
+        }
+        assert.deepEqual(await resolve(second), linked);
+        await assert.rejects(decide(second, session, op), /FIXTURE_ADVERTISER_AUTHORITY_DENIED/);
+        const current = await enroll(first);
+        if (writerFirst) {
+          const rows = await second.$queryRaw`SELECT operation_id FROM fixture_advertiser_decisions WHERE operation_id = ${op}::uuid`;
+          assert.equal(rows.length, 0);
+        } else {
+          assert.deepEqual(await decide(second, current, op), { replay: true, committedAt: result.value.committedAt });
+        }
+      }
+      // A rolled-back ABA must not invalidate the session.
+      const session = await enroll(first);
+      await assert.rejects(transaction(first, async tx => {
+        await changeSource(tx, source);
+        throw new Error("FIXTURE_ADVERTISER_SOURCE_ROLLBACK");
+      }), /FIXTURE_ADVERTISER_SOURCE_ROLLBACK/);
+      await assert.rejects(decide(second, session, randomUUID(), {}, true), /FIXTURE_ADVERTISER_DECISION_ROLLBACK/);
+      const result = await decide(second, session, randomUUID());
+      assert.equal(result.replay, false);
+      decisionCount++;
+      // A committed inconsistent source denies even trusted enrollment.
+      await transaction(first, tx => changeSource(tx, source, false));
+      await assert.rejects(enroll(second), /FIXTURE_ADVERTISER_AUTHORITY_DENIED/);
+      if (source === "link") await first.$executeRaw`
+        UPDATE fixture_advertiser_links SET auth_user_id = ${subject}::uuid WHERE advertiser_id = ${advertiserId}::uuid
+      `;
+      else if (source === "receipt") await first.idempotencyKey.update({ where: { key: correlation }, data: { isLocked: false } });
+      else await first.campaign.update({ where: { id: campaign.id }, data: { advertiserId } });
+      await assert.rejects(decide(second, session, randomUUID()), /FIXTURE_ADVERTISER_AUTHORITY_DENIED/);
+    }
+    const stable = await enroll(first);
+    await first.advertiser.update({ where: { id: advertiserId }, data: { companyName: "Fixture identity unchanged" } });
+    await first.idempotencyKey.update({ where: { key: correlation }, data: { isLocked: false } });
+    await first.campaign.update({ where: { id: campaign.id }, data: { advertiserId } });
+    assert.equal((await decide(second, stable, randomUUID())).replay, false);
+    decisionCount++;
+    await assert.rejects(second.$executeRaw`
+      UPDATE fixture_advertiser_links SET fixture_identity_generation = fixture_identity_generation + 1
+      WHERE advertiser_id = ${advertiserId}::uuid
+    `, /FIXTURE_ADVERTISER_GENERATION_IMMUTABLE/);
+    await assert.rejects(second.$executeRaw`
+      UPDATE fixture_advertiser_session SET link_generation = link_generation + 1 WHERE session_id = ${stable}::uuid
+    `, /FIXTURE_ADVERTISER_SESSION_IMMUTABLE/);
+    assert.equal(await sql("SELECT count(*) FROM fixture_advertiser_decisions"), String(decisionCount));
+    assert.equal(decisionCount, 7);
+    assert.equal(await first.campaign.count(), 1);
+    assert.equal(await first.advertiser.count(), 2);
+    assert.equal(await first.idempotencyKey.count(), 1010);
+    assert.deepEqual(JSON.parse((await first.idempotencyKey.findUniqueOrThrow({ where: { key: correlation } })).response), JSON.parse(marker.response));
+    console.log("PASS fixture advertiser transactional identity: three source ABA races, rollback and fresh-session replay");
+
   } finally {
     const disconnected = await Promise.allSettled(clients.map(client => client.$disconnect()));
     // PostgreSQL must shut down cleanly to unlink its own Unix socket and lock

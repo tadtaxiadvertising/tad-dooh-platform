@@ -2838,6 +2838,214 @@ async function verify() {
         assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "67");
         assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "20");
         console.log("PASS fixture financial driver link: unique subject, rollback, reassignment and stale identity denial");
+
+        // Synthetic authority only: deliberately not a replica of auth.sessions.
+        await sql(`CREATE TABLE fixture_financial_sessions (
+          session_id uuid PRIMARY KEY,
+          auth_user_id uuid NOT NULL,
+          valid_until timestamptz NOT NULL,
+          revoked_at timestamptz,
+          revoked_by text,
+          CHECK ((revoked_at IS NULL AND revoked_by IS NULL) OR
+            (revoked_at IS NOT NULL AND revoked_by IS NOT NULL AND length(btrim(revoked_by)) > 0))
+        )`);
+        await sql(`CREATE FUNCTION fixture_guard_financial_session()
+          RETURNS trigger LANGUAGE plpgsql AS $fixture_session$
+          BEGIN
+            IF TG_OP = 'DELETE' THEN
+              RAISE EXCEPTION 'FIXTURE_SESSION_HISTORY_IMMUTABLE';
+            END IF;
+            IF OLD.revoked_at IS NOT NULL OR NEW.revoked_at IS NULL OR
+              ROW(OLD.session_id, OLD.auth_user_id, OLD.valid_until)
+              IS DISTINCT FROM ROW(NEW.session_id, NEW.auth_user_id, NEW.valid_until) THEN
+              RAISE EXCEPTION 'FIXTURE_SESSION_HISTORY_IMMUTABLE';
+            END IF;
+            RETURN NEW;
+          END;
+          $fixture_session$`);
+        await sql(`CREATE TRIGGER fixture_financial_session_guard
+          BEFORE UPDATE OR DELETE ON fixture_financial_sessions FOR EACH ROW
+          EXECUTE FUNCTION fixture_guard_financial_session()`);
+
+        async function enrollSession(client, subject, expiry = new Date(Date.now() + 600000)) {
+          const id = randomUUID();
+          await client.$executeRaw`
+            INSERT INTO fixture_financial_sessions (session_id, auth_user_id, valid_until)
+            VALUES (${id}::uuid, ${subject}::uuid, ${expiry}::timestamptz)
+          `;
+          return { authUserId: subject, sessionId: id };
+        }
+
+        async function readSession(client, identity, lock = false) {
+          if (lock) {
+            const rows = await client.$queryRaw`
+              SELECT session_id FROM fixture_financial_sessions
+              WHERE session_id = ${identity.sessionId}::uuid AND auth_user_id = ${identity.authUserId}::uuid
+              FOR SHARE
+            `;
+            if (rows.length !== 1) throw new Error("FIXTURE_SESSION_ACCESS_DENIED");
+          }
+          // Evaluate expiry after any lock wait, using the database clock.
+          const [row] = await client.$queryRaw`
+            SELECT auth_user_id AS "authUserId", session_id AS "sessionId",
+              (revoked_at IS NULL AND valid_until > clock_timestamp()) AS active
+            FROM fixture_financial_sessions
+            WHERE session_id = ${identity.sessionId}::uuid AND auth_user_id = ${identity.authUserId}::uuid
+          `;
+          if (!row || row.active !== true) throw new Error("FIXTURE_SESSION_ACCESS_DENIED");
+          return row;
+        }
+
+        async function revokeSession(client, identity, operator, hooks = {}, fail = false) {
+          return client.$transaction(async tx => {
+            if (hooks.beforeEvidence) await hooks.beforeEvidence(tx);
+            const [row] = await tx.$queryRaw`
+              SELECT revoked_at, revoked_by FROM fixture_financial_sessions
+              WHERE session_id = ${identity.sessionId}::uuid AND auth_user_id = ${identity.authUserId}::uuid
+              FOR UPDATE
+            `;
+            if (!row) throw new Error("FIXTURE_SESSION_ACCESS_DENIED");
+            if (row.revoked_at) {
+              if (row.revoked_by !== operator) throw new Error("FIXTURE_SESSION_REVOCATION_CONFLICT");
+              return { replay: true, ...row };
+            }
+            const [changed] = await tx.$queryRaw`
+              UPDATE fixture_financial_sessions SET revoked_at = clock_timestamp(), revoked_by = ${operator}
+              WHERE session_id = ${identity.sessionId}::uuid
+              RETURNING revoked_at, revoked_by
+            `;
+            if (hooks.afterEvidence) await hooks.afterEvidence(tx);
+            if (fail) throw new Error("FIXTURE_SESSION_REVOCATION_ROLLBACK");
+            return { replay: false, ...changed };
+          }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+        }
+
+        // New test-only path: require the session lock before the account,
+        // reservation, evidence, task and intent locks. Legacy fixture helpers
+        // remain separate; this is not a production endpoint.
+        const sessionPrincipal = { role: "DRIVER", id: unlinked.id };
+        await enrollFixtureAccess(first, sessionPrincipal);
+        const otherSession = await enrollSession(first, authA);
+        const expiredSession = await enrollSession(first, authA, new Date(Date.now() - 60000));
+        const foreignSession = await enrollSession(first, authB);
+        await assert.rejects(readSession(second, expiredSession), /FIXTURE_SESSION_ACCESS_DENIED/);
+        await assert.rejects(readSession(second, { ...foreignSession, authUserId: authA }), /FIXTURE_SESSION_ACCESS_DENIED/);
+        await assert.rejects(readSession(second, { authUserId: authA, sessionId: randomUUID() }), /FIXTURE_SESSION_ACCESS_DENIED/);
+
+        async function verifySessionIdentity(session, client = second) {
+          // Same fresh Auth subject and entity; only the durable session varies.
+          const adapter = new FinancialOwnerIdentityAdapter({
+            decode: () => ({ sub: authA, session_id: session.sessionId,
+              role: "authenticated", aud: "authenticated", exp: Math.floor(Date.now() / 1000) + 600 }),
+            getFreshUser: async () => ({ kind: "verified", user: {
+              id: authA, is_anonymous: false, app_metadata: { role: "DRIVER", entityId: unlinked.id },
+            } }),
+            resolveAuthority: async identity => {
+              const link = await resolveFinancialDriverLink(client, identity.authUserId, identity.entityId);
+              if (link.kind !== "driver-auth-link") return link;
+              try {
+                const current = await readSession(client, identity);
+                await assertActivePrincipal(client, sessionPrincipal);
+                return { kind: "verified", link, session: current, accessActive: true };
+              } catch (error) {
+                if (["FIXTURE_SESSION_ACCESS_DENIED", "FIXTURE_OWNER_ACCESS_DENIED"].includes(error.message)) return { kind: "denied" };
+                throw error;
+              }
+            },
+          });
+          return adapter.verify({ ...request, user: { id: authA, role: "DRIVER", entityId: unlinked.id } }, false);
+        }
+
+        function sessionHooks(identity, hooks = {}) {
+          return { principal: sessionPrincipal, async beforeAccess(tx) {
+            if (hooks.beforeEvidence) await hooks.beforeEvidence(tx);
+            await readSession(tx, identity, true);
+            if (hooks.afterEvidence) await hooks.afterEvidence(tx);
+          } };
+        }
+
+        async function sessionCapture(client, identity, input, hooks = {}) {
+          return captureAndReserve(client, input, sessionHooks(identity, hooks));
+        }
+        async function sessionFinalize(client, identity, binding, hooks = {}) {
+          return finalize(client, binding, false, sessionHooks(identity, hooks));
+        }
+
+        for (const kind of ["capture", "finalize"]) {
+          for (const revokeFirst of [true, false]) {
+            const activeSession = await enrollSession(first, authA);
+            assert.equal((await verifySessionIdentity(activeSession)).kind, "identity-verified");
+            await assert.rejects(revokeSession(first, activeSession, "fixture-session-operator", {}, true),
+              /FIXTURE_SESSION_REVOCATION_ROLLBACK/);
+            assert.equal((await verifySessionIdentity(activeSession)).kind, "identity-verified");
+
+            const sessionLead = await lead("DRIVER");
+            const sessionPayment = await payment(sessionLead, "DRIVER_SUBSCRIPTION");
+            await assignAttestedOwner(first, sessionPayment, sessionPrincipal, attestation);
+            const sessionRequest = { ...captureRequest(sessionPayment), actor_id: principalActor(sessionPrincipal) };
+            const before = await financialSnapshot(sessionPayment);
+            let sessionBinding;
+            if (kind === "finalize") {
+              sessionBinding = (await sessionCapture(first, activeSession, sessionRequest)).binding;
+              await createLocal(first, sessionRequest.actor_id, sessionRequest, bytes, sessionPrincipal);
+            }
+
+            const operation = hooks => kind === "capture"
+              ? sessionCapture(second, activeSession, sessionRequest, hooks)
+              : sessionFinalize(second, activeSession, sessionBinding, hooks);
+            const revoke = hooks => revokeSession(first, activeSession, "fixture-session-operator", hooks);
+            const [holder, waiter] = await (revokeFirst ? raceOnRow(revoke, operation) : raceOnRow(operation, revoke));
+            const [revocation, result] = revokeFirst ? [holder, waiter] : [waiter, holder];
+            assert.equal(revocation.status, "fulfilled");
+            assert.equal(revocation.value.replay, false);
+            const stored = await recoveredClient.$queryRaw`
+              SELECT * FROM fixture_receipt_reservations WHERE operation_id = ${sessionRequest.operation_id}
+            `;
+            if (revokeFirst) {
+              assert.equal(result.status, "rejected");
+              assert.equal(result.reason.message, "FIXTURE_SESSION_ACCESS_DENIED");
+              assert.equal(stored.length, kind === "capture" ? 0 : 1);
+              if (kind === "finalize") assert.equal(stored[0].committed_at, null);
+            } else {
+              assert.equal(result.status, "fulfilled");
+              assert.equal(result.value.replay, false);
+              assert.equal(stored.length, 1);
+              if (kind === "capture") checkReservation(stored[0], result.value.binding);
+              else assert.equal(stored[0].committed_at.getTime(), result.value.committedAt.getTime());
+            }
+            assert.deepEqual(await verifySessionIdentity(activeSession, recoveredClient), { kind: "denied", status: 403 });
+            assert.equal((await verifySessionIdentity(otherSession, recoveredClient)).kind, "identity-verified");
+            await assert.rejects(sessionCapture(recoveredClient, activeSession, sessionRequest), /FIXTURE_SESSION_ACCESS_DENIED/);
+            if (sessionBinding) await assert.rejects(sessionFinalize(recoveredClient, activeSession, sessionBinding), /FIXTURE_SESSION_ACCESS_DENIED/);
+            if (!revokeFirst) {
+              // A distinct still-active session of the SAME owner may replay.
+              const replay = kind === "capture"
+                ? await sessionCapture(recoveredClient, otherSession, sessionRequest)
+                : await sessionFinalize(recoveredClient, otherSession, sessionBinding);
+              assert.equal(replay.replay, true);
+              if (kind === "finalize") assert.equal(replay.committedAt.getTime(), stored[0].committed_at.getTime());
+            }
+            assert.deepEqual(await revokeSession(second, activeSession, "fixture-session-operator"),
+              { ...revocation.value, replay: true });
+            await assert.rejects(revokeSession(second, activeSession, "fixture-other-operator"), /FIXTURE_SESSION_REVOCATION_CONFLICT/);
+            await assert.rejects(second.$executeRaw`
+              UPDATE fixture_financial_sessions SET revoked_at = NULL, revoked_by = NULL
+              WHERE session_id = ${activeSession.sessionId}::uuid
+            `, /FIXTURE_SESSION_HISTORY_IMMUTABLE/);
+            await assert.rejects(second.$executeRaw`
+              DELETE FROM fixture_financial_sessions WHERE session_id = ${activeSession.sessionId}::uuid
+            `, /FIXTURE_SESSION_HISTORY_IMMUTABLE/);
+            assert.deepEqual(await financialSnapshot(sessionPayment), before);
+            await verifyCommission(sessionLead, 0);
+          }
+        }
+        assert.deepEqual(await verifySessionIdentity(expiredSession), { kind: "denied", status: 403 });
+        assert.deepEqual(await verifySessionIdentity(foreignSession), { kind: "denied", status: 403 });
+        await revokeFixtureAccess(first, sessionPrincipal, "fixture-security-operator", "fixture-account-wide-revoke");
+        assert.deepEqual(await verifySessionIdentity(otherSession), { kind: "denied", status: 403 });
+        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "70");
+        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "21");
+        console.log("PASS fixture financial session authority: subject, expiry, independent sessions, revocation races and historical replay");
       } finally {
         await fs.promises.rm(recoveryRoot, { recursive: true });
       }

@@ -302,3 +302,35 @@ current multi-read resolver is not an atomic grant and requires transaction
 revalidation of authority and evidence before a financial action. No scan of
 all receipts, live account lookup, migration, runtime registration, route,
 production storage or release hold change is introduced.
+
+### Disposable financial session authority
+
+Following the independent Auth-session fixture used for #727, the payment
+rehearsal adds a synthetic session authority table keyed by session UUID,
+bound to an Auth subject, with a database-clock expiry and one-way audited
+revocation. It is not the Supabase auth.sessions schema and establishes no
+claim about the live provider's session state, expiry or logout behavior.
+
+The new test-only path acquires a shared session row lock before account,
+reservation, evidence, task and intent locks, and checks the subject/entity
+link. Revocation acquires an exclusive session lock without touching financial
+rows. Expiry is checked after the session lock wait, using clock_timestamp().
+The two-client rehearsal exercises capture and finalization in both lock
+orders, expired/missing/foreign sessions, rollback, exact revocation replay,
+immutable revocation history and a different active session of the same owner.
+An account-wide revocation still overrides an active session. An operation
+that commits before revocation keeps its original result; replay through the
+revoked session is denied, while another currently authorized session of the
+same owner can replay the same binding without a new financial effect.
+
+The adapter is exercised with the real Driver link resolver and generated
+Prisma against the disposable database, but fresh Auth and session enrollment
+remain synthetic. This iteration does not integrate the session fence into
+all local-byte operations, demonstrate the Advertiser session composition,
+lock the Driver link against concurrent reassignment, guarantee expiry after
+subsequent financial lock waits, or prove immediate live-provider revocation.
+Before activation, confirm actual Auth session semantics, restricted
+permissions, transaction-time identity revalidation, expiry policy and
+storage authorization. Existing test-only legacy helpers are not a permitted
+production bypass. No migration, runtime registration, production sessions,
+credentials, provider operations or release hold changes.

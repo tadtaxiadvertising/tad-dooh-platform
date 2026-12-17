@@ -2104,6 +2104,211 @@ async function verify() {
       assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "53");
       assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "11");
       console.log("PASS fixture receipt atomic capture: rollback, exact replay, inconsistent snapshot denial and real writer races");
+
+      // Combine real local create-only bytes with durable PostgreSQL state.
+      // No storage provider, ambient database, or runtime endpoint is used.
+      const { assertReceiptBytesMatch } = require("../src/modules/payments/services/receipt-byte-integrity.ts");
+      const { assertReceiptEvidenceBindingMatches } = require("../src/modules/payments/services/receipt-evidence-binding.ts");
+      const recoveryRoot = await fs.promises.mkdtemp(path.join(directory, "receipt-recovery-"));
+      try {
+        await fs.promises.mkdir(path.join(recoveryRoot, "receipts"));
+        const bytes = Buffer.from("synthetic receipt");
+        let reads = 0;
+        let writes = 0;
+
+        function localObject(binding) {
+          const evidenceBinding = {
+            paymentIntentId: binding.intent_id, evidenceId: binding.evidence_id,
+            submittedAt: binding.evidence_version.toISOString(),
+            object: { bucket: "payment-receipts", key: binding.object_key },
+            digest: { size: binding.size_bytes, sha256: binding.digest },
+          };
+          assertReceiptEvidenceBindingMatches(evidenceBinding, evidenceBinding);
+          return path.join(recoveryRoot, binding.object_key);
+        }
+
+        async function loadRecoveryBinding(client, actor, request) {
+          // Synthetic actor authentication; deny before touching the filesystem.
+          if (actor !== "fixture-operator" || actor !== request.actor_id) {
+            throw new Error("FIXTURE_RECOVERY_ACCESS_DENIED");
+          }
+          const prior = await capturedReplay(client, request);
+          if (!prior) throw new Error("FIXTURE_RECOVERY_RESERVATION_MISSING");
+          return prior.binding;
+        }
+
+        async function createLocal(client, actor, request, content) {
+          const binding = await loadRecoveryBinding(client, actor, request);
+          const measured = await measureReceiptBytes((async function* () { yield content; })(), 1024);
+          assertReceiptBytesMatch(measured, { size: binding.size_bytes, sha256: binding.digest });
+          const filename = localObject(binding);
+          writes += 1;
+          await fs.promises.writeFile(filename, content, { flag: "wx" });
+        }
+
+        async function observeRecovery(client, actor, request, open = fs.createReadStream) {
+          const binding = await loadRecoveryBinding(client, actor, request);
+          const filename = localObject(binding);
+          reads += 1;
+          let missing = false;
+          try {
+            const actual = await measureReceiptBytes(open(filename), 1024);
+            assertReceiptBytesMatch(actual, { size: binding.size_bytes, sha256: binding.digest });
+          } catch (error) {
+            if (error.code !== "ENOENT") throw error;
+            missing = true;
+          }
+          // Read durable commitment after byte observation. This is an
+          // observation, not permission to upload or approve a payment.
+          const [stored] = await client.$queryRaw`
+            SELECT * FROM fixture_receipt_reservations WHERE operation_id = ${binding.operation_id}
+          `;
+          checkReservation(stored, binding);
+          if (missing) {
+            if (stored.committed_at) throw new Error("FIXTURE_COMMITTED_BYTES_MISSING");
+            return { state: "MISSING_OBSERVATION" };
+          }
+          return stored.committed_at
+            ? { state: "COMMITTED", binding, committedAt: stored.committed_at }
+            : { state: "VERIFIED_UNBOUND", binding };
+        }
+
+        async function recoverVerified(client, actor, request, failBeforeCommit = false) {
+          const observation = await observeRecovery(client, actor, request);
+          if (observation.state === "MISSING_OBSERVATION") return observation;
+          // The local fixture assumes create-only immutable bytes. The
+          // finalizer revalidates the financial snapshot under its own locks.
+          return finalize(client, observation.binding, failBeforeCommit);
+        }
+
+        // Lose the successful capture response; a fresh database client must
+        // recover the same immutable operation rather than allocate another.
+        const recoveryLead = await lead();
+        const recoveryPayment = await payment(recoveryLead);
+        const recoveryRequest = captureRequest(recoveryPayment);
+        const beforeRecovery = await financialSnapshot(recoveryPayment);
+        await assert.rejects((async () => {
+          await captureAndReserve(first, recoveryRequest);
+          throw new Error("FIXTURE_LOST_CAPTURE_RESPONSE");
+        })(), /FIXTURE_LOST_CAPTURE_RESPONSE/);
+        const recoveredClient = new PrismaClient({ datasources: { db: { url: url.href } } });
+        clients.push(recoveredClient);
+        await recoveredClient.$connect();
+        const recoveredIdentity = await recoveredClient.$queryRawUnsafe(
+          "SELECT current_database() AS db, inet_server_addr() IS NULL AS socket");
+        assert.deepEqual(recoveredIdentity, [{ db, socket: true }]);
+        const replayCapture = await captureAndReserve(recoveredClient, recoveryRequest);
+        assert.equal(replayCapture.replay, true);
+        const recoveredBinding = replayCapture.binding;
+        assert.deepEqual(await observeRecovery(recoveredClient, "fixture-operator", recoveryRequest),
+          { state: "MISSING_OBSERVATION" });
+        const readsBeforeDenial = reads;
+        await assert.rejects(observeRecovery(recoveredClient, "other-actor", recoveryRequest),
+          /FIXTURE_RECOVERY_ACCESS_DENIED/);
+        await assert.rejects(observeRecovery(recoveredClient, "fixture-operator", {
+          ...recoveryRequest, object_key: createReceiptObjectIdentity().key,
+        }), /FIXTURE_RESERVATION_CONFLICT/);
+        await assert.rejects(observeRecovery(recoveredClient, "fixture-operator", {
+          ...recoveryRequest, operation_id: randomUUID(),
+        }), /FIXTURE_RECOVERY_RESERVATION_MISSING/);
+        assert.equal(reads, readsBeforeDenial);
+        assert.equal(writes, 0);
+
+        // Upload completed but its response was lost. Never issue a second
+        // write during reconciliation, even when persistence first rolls back.
+        await assert.rejects((async () => {
+          await createLocal(first, "fixture-operator", recoveryRequest, bytes);
+          throw new Error("FIXTURE_LOST_UPLOAD_RESPONSE");
+        })(), /FIXTURE_LOST_UPLOAD_RESPONSE/);
+        assert.equal((await observeRecovery(recoveredClient, "fixture-operator", recoveryRequest)).state,
+          "VERIFIED_UNBOUND");
+        await assert.rejects(recoverVerified(first, "fixture-operator", recoveryRequest, true),
+          /FIXTURE_BEFORE_COMMIT/);
+        assert.equal((await observeRecovery(recoveredClient, "fixture-operator", recoveryRequest)).state,
+          "VERIFIED_UNBOUND");
+        await assert.rejects((async () => {
+          await recoverVerified(first, "fixture-operator", recoveryRequest);
+          throw new Error("FIXTURE_LOST_FINALIZE_RESPONSE");
+        })(), /FIXTURE_LOST_FINALIZE_RESPONSE/);
+        const observedCommit = await observeRecovery(recoveredClient, "fixture-operator", recoveryRequest);
+        assert.equal(observedCommit.state, "COMMITTED");
+        assert.deepEqual(await recoverVerified(recoveredClient, "fixture-operator", recoveryRequest),
+          { replay: true, committedAt: observedCommit.committedAt });
+        assert.equal(writes, 1);
+        assert.deepEqual(await fs.promises.readFile(localObject(recoveredBinding)), bytes);
+        assert.deepEqual(await financialSnapshot(recoveryPayment), beforeRecovery);
+        await verifyCommission(recoveryLead, 0);
+
+        // Missing committed bytes are an incident, never a fresh write.
+        await fs.promises.unlink(localObject(recoveredBinding));
+        await assert.rejects(recoverVerified(second, "fixture-operator", recoveryRequest),
+          /FIXTURE_COMMITTED_BYTES_MISSING/);
+        assert.equal(writes, 1);
+        const [retained] = await second.$queryRaw`
+          SELECT committed_at FROM fixture_receipt_reservations WHERE operation_id = ${recoveryRequest.operation_id}
+        `;
+        assert.equal(retained.committed_at.getTime(), observedCommit.committedAt.getTime());
+
+        // Two recovery workers independently verify the same complete bytes.
+        // Both reach the durable finalizer; exactly one commits.
+        const concurrentLead = await lead();
+        const concurrentPayment = await payment(concurrentLead);
+        const concurrentRequest = captureRequest(concurrentPayment);
+        await captureAndReserve(first, concurrentRequest);
+        await createLocal(first, "fixture-operator", concurrentRequest, bytes);
+        const outcomes = await Promise.all([
+          recoverVerified(first, "fixture-operator", concurrentRequest),
+          recoverVerified(recoveredClient, "fixture-operator", concurrentRequest),
+        ]);
+        assert.deepEqual(outcomes.map(result => result.replay).sort(), [false, true]);
+        assert.equal(outcomes[0].committedAt.getTime(), outcomes[1].committedAt.getTime());
+        assert.equal(writes, 2);
+        await verifyCommission(concurrentLead, 0);
+
+        // Partial data or a transient read failure is not authoritative absence.
+        const partialLead = await lead();
+        const partialPayment = await payment(partialLead);
+        const partialRequest = captureRequest(partialPayment);
+        const partialBinding = (await captureAndReserve(first, partialRequest)).binding;
+        const partial = bytes.subarray(0, 4);
+        await fs.promises.writeFile(localObject(partialBinding), partial, { flag: "wx" });
+        await assert.rejects(recoverVerified(second, "fixture-operator", partialRequest),
+          /RECEIPT_BYTE_MISMATCH/);
+        await assert.rejects(observeRecovery(second, "fixture-operator", partialRequest,
+          async function* () { throw Object.assign(new Error("fixture transient read"), { code: "EIO" }); }),
+          error => error.code === "EIO");
+        assert.deepEqual(await fs.promises.readFile(localObject(partialBinding)), partial);
+        const [partialRow] = await second.$queryRaw`
+          SELECT committed_at FROM fixture_receipt_reservations WHERE operation_id = ${partialRequest.operation_id}
+        `;
+        assert.equal(partialRow.committed_at, null);
+        assert.equal(writes, 2);
+        await verifyCommission(partialLead, 0);
+
+        // Verified orphan bytes do not authorize finalizing a stale version.
+        const staleLead = await lead();
+        const stalePayment = await payment(staleLead);
+        const staleRequest = captureRequest(stalePayment);
+        const staleBinding = (await captureAndReserve(first, staleRequest)).binding;
+        await createLocal(first, "fixture-operator", staleRequest, bytes);
+        await service.submitEvidence(resubmit(stalePayment));
+        assert.equal((await observeRecovery(second, "fixture-operator", staleRequest)).state,
+          "VERIFIED_UNBOUND");
+        await assert.rejects(recoverVerified(second, "fixture-operator", staleRequest),
+          /FIXTURE_EVIDENCE_CHANGED/);
+        assert.deepEqual(await fs.promises.readFile(localObject(staleBinding)), bytes);
+        const [staleRow] = await second.$queryRaw`
+          SELECT committed_at FROM fixture_receipt_reservations WHERE operation_id = ${staleRequest.operation_id}
+        `;
+        assert.equal(staleRow.committed_at, null);
+        assert.equal(writes, 3);
+        await verifyCommission(staleLead, 0);
+        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "57");
+        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "13");
+        console.log("PASS fixture receipt durable recovery: lost responses, fresh client, verified bytes, concurrent replay and containment");
+      } finally {
+        await fs.promises.rm(recoveryRoot, { recursive: true });
+      }
     }
 
   } finally {

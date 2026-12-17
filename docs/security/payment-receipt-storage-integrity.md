@@ -292,3 +292,29 @@ production ownership or remote object verification. It does not prove every lock
 schedule, protect against privileged/direct key rewrites or task ABA, or solve
 provider recovery or stale evidence reconciliation. No migration, runtime wiring,
 production provisioning or release-hold change is authorized.
+
+## Disposable durable recovery rehearsal
+
+This fixture combines the persisted reservation and finalizer with actual local
+create-only files in a private temporary directory. Recovery checks the synthetic
+actor and exact immutable reservation before file access, independently streams and
+verifies the stored bytes, then observes the durable commitment. Missing pending
+bytes are only an observation; missing committed bytes are an incident. Partial
+bytes and transient read errors fail closed. Recovery never uploads, overwrites,
+or deletes an object, and verified unbound bytes must still pass finalization's
+locked financial and review checks. Fixture-only fault injection and cleanup may
+remove or corrupt synthetic objects to exercise denial paths.
+
+The tests simulate lost capture, upload and finalization responses by discarding
+successful results, recover from a newly constructed Prisma client, exercise a
+real transaction rollback, and require two recovery clients to share one commit
+timestamp with one fresh finalization. They also verify denial before file access,
+missing committed bytes, partial data, transient I/O and stale evidence. No payment
+approval or commission creation is performed by recovery.
+
+This is a local create-only filesystem rehearsal, not a process crash test, a
+provider emulator, or evidence of remote read-after-write/immutability guarantees.
+The actor and expected byte measurement remain synthetic. No automatic retry of
+missing objects, provider-specific error mapping, orphan cleanup policy, production
+ownership, migration, runtime wiring or storage provisioning is authorized. The
+release hold remains in effect.

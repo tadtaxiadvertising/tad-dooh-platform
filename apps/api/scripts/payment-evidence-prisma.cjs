@@ -2750,6 +2750,94 @@ async function verify() {
         assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "67");
         assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "20");
         console.log("PASS fixture receipt access revocation: account-wide denial, immutable audit, lock races and mid-read containment");
+
+        // Real Prisma unique lookup, using separate disposable account rows.
+        const { resolveFinancialDriverLink } = require("../src/modules/auth/financial-driver-link.ts");
+        const { FinancialOwnerIdentityAdapter } = require("../src/modules/auth/financial-owner-identity.adapter.ts");
+        const authA = randomUUID(), authB = randomUUID(), sessionId = randomUUID();
+        const linkedA = await first.driver.create({ data: {
+          fullName: "Fixture financial link A", phone: "8095550161", authUserId: authA,
+        } });
+        const linkedB = await first.driver.create({ data: {
+          fullName: "Fixture financial link B", phone: "8095550162", authUserId: authB,
+        } });
+        const unlinked = await first.driver.create({ data: {
+          fullName: "Fixture financial link missing", phone: "8095550163",
+        } });
+        const expectedA = { kind: "driver-auth-link", authUserId: authA, entityId: linkedA.id };
+        const denied = { kind: "denied" };
+        assert.equal(linkedA.status, "PENDIENTE_PAGO");
+        assert.deepEqual(await resolveFinancialDriverLink(second, authA, linkedA.id), expectedA);
+        assert.deepEqual(await resolveFinancialDriverLink(second, authA, linkedB.id), denied);
+        assert.deepEqual(await resolveFinancialDriverLink(second, authB, linkedA.id), denied);
+        assert.deepEqual(await resolveFinancialDriverLink(second, randomUUID(), unlinked.id), denied);
+        assert.deepEqual(await resolveFinancialDriverLink(second, authA, unlinked.id), denied);
+        assert.deepEqual(await resolveFinancialDriverLink(second, linkedA.id, linkedA.id), denied);
+        assert.deepEqual(await resolveFinancialDriverLink(second, "", linkedA.id), denied);
+        assert.deepEqual(await resolveFinancialDriverLink(second, authA, linkedA.phone), denied);
+        assert.deepEqual(await resolveFinancialDriverLink({
+          driver: { findUnique: async () => { throw new Error("fixture database unavailable"); } },
+        }, authA, linkedA.id), { kind: "unavailable" });
+
+        await assert.rejects(second.driver.update({
+          where: { id: linkedB.id }, data: { authUserId: authA },
+        }), error => error.code === "P2002");
+        assert.deepEqual(await resolveFinancialDriverLink(second, authA, linkedA.id), expectedA);
+
+        // Actual adapter with the real link port, but synthetic Auth and
+        // session/access ports. A link alone is not a durable permission.
+        const request = {
+          headers: { authorization: "Bearer fixture.header.signature" },
+          rawHeaders: ["Authorization", "Bearer fixture.header.signature"],
+          user: { id: authA, role: "DRIVER", entityId: linkedA.id },
+          supabaseSessionVerified: true,
+        };
+        let accessActive = true;
+        const identityAdapter = new FinancialOwnerIdentityAdapter({
+          decode: () => ({
+            sub: authA, session_id: sessionId, role: "authenticated",
+            aud: "authenticated", exp: Math.floor(Date.now() / 1000) + 600,
+          }),
+          getFreshUser: async () => ({
+            kind: "verified", user: { id: authA, is_anonymous: false,
+              app_metadata: { role: "DRIVER", entityId: linkedA.id } },
+          }),
+          resolveAuthority: async identity => {
+            const link = await resolveFinancialDriverLink(second, identity.authUserId, identity.entityId);
+            if (link.kind !== "driver-auth-link") return link;
+            return { kind: "verified", link, accessActive,
+              session: { authUserId: authA, sessionId, active: true } };
+          },
+        });
+        const verified = { kind: "identity-verified", authUserId: authA,
+          sessionId, role: "DRIVER", entityId: linkedA.id };
+        assert.deepEqual(await identityAdapter.verify(request, false), verified);
+        accessActive = false;
+        assert.deepEqual(await identityAdapter.verify(request, false), { kind: "denied", status: 403 });
+        accessActive = true;
+
+        await assert.rejects(first.$transaction(async tx => {
+          await tx.driver.update({ where: { id: linkedA.id }, data: { authUserId: null } });
+          assert.deepEqual(await resolveFinancialDriverLink(tx, authA, linkedA.id), denied);
+          // Another client must see the committed link until rollback.
+          assert.deepEqual(await resolveFinancialDriverLink(second, authA, linkedA.id), expectedA);
+          throw new Error("FIXTURE_DRIVER_LINK_ROLLBACK");
+        }), /FIXTURE_DRIVER_LINK_ROLLBACK/);
+        assert.deepEqual(await identityAdapter.verify(request, false), verified);
+
+        await first.$transaction(async tx => {
+          await tx.driver.update({ where: { id: linkedA.id }, data: { authUserId: null } });
+          await tx.driver.update({ where: { id: unlinked.id }, data: { authUserId: authA } });
+        });
+        assert.deepEqual(await resolveFinancialDriverLink(second, authA, linkedA.id), denied);
+        assert.deepEqual(await identityAdapter.verify(request, false), { kind: "denied", status: 403 });
+        assert.deepEqual(await resolveFinancialDriverLink(second, authA, unlinked.id),
+          { kind: "driver-auth-link", authUserId: authA, entityId: unlinked.id });
+        assert.deepEqual(await resolveFinancialDriverLink(second, authB, linkedB.id),
+          { kind: "driver-auth-link", authUserId: authB, entityId: linkedB.id });
+        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "67");
+        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "20");
+        console.log("PASS fixture financial driver link: unique subject, rollback, reassignment and stale identity denial");
       } finally {
         await fs.promises.rm(recoveryRoot, { recursive: true });
       }

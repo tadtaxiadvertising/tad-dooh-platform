@@ -2643,7 +2643,7 @@ async function verify() {
             const historicCommit = await recoverVerified(first, historyRequest.actor_id, historyRequest, false, principal);
             await service.reviewEvidence(decision(historic, "PAYMENT_CONFIRMED", "fixture-revocation-reviewer"));
             await verifyPayment(historic, "PAYMENT_CONFIRMED");
-            await verifyCommission(historicLead, 1);
+            await verifyCommission(historicLead, 1, role === "DRIVER" ? "DRIVER_REFERRAL" : "ADVERTISER_SALE");
             const historyBefore = await financialSnapshot(historic);
 
             const targetLead = await lead(role);
@@ -2722,7 +2722,7 @@ async function verify() {
             assert.deepEqual(await fs.promises.readFile(localObject(historyBinding)), bytes);
             assert.deepEqual(await financialSnapshot(historic), historyBefore);
             assert.deepEqual(await financialSnapshot(target), targetBefore);
-            await verifyCommission(historicLead, 1);
+            await verifyCommission(historicLead, 1, role === "DRIVER" ? "DRIVER_REFERRAL" : "ADVERTISER_SALE");
             await verifyCommission(targetLead, 0);
           }
         }

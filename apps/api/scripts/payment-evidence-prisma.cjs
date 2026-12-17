@@ -3402,6 +3402,176 @@ async function verify() {
           await verifyCommission(fileLead, 0);
         }
 
+        // Server-mediated, disposable one-attempt capability. Never a
+        // provider signed URL, and no plaintext token is persisted.
+        const { randomBytes: capabilityRandom, createHash: capabilityHash } = require("node:crypto");
+        const hashCapability = token => capabilityHash("sha256").update(token).digest("hex");
+        await sql(`CREATE TABLE fixture_receipt_capabilities (
+          token_hash text PRIMARY KEY CHECK (length(token_hash) = 64),
+          session_id uuid NOT NULL, auth_user_id uuid NOT NULL,
+          actor_id text NOT NULL, operation_id text NOT NULL REFERENCES fixture_receipt_reservations(operation_id),
+          object_key text NOT NULL, purpose text NOT NULL CHECK (purpose IN ('CREATE', 'OBSERVE', 'RECOVER')),
+          expires_at timestamptz NOT NULL, consumed_at timestamptz,
+          CHECK (consumed_at IS NULL OR consumed_at < expires_at)
+        )`);
+        await sql(`CREATE FUNCTION fixture_receipt_capability_guard() RETURNS trigger LANGUAGE plpgsql AS $receipt_capability$
+          BEGIN
+            IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'FIXTURE_CAPABILITY_IMMUTABLE'; END IF;
+            IF OLD.consumed_at IS NOT NULL OR NEW.consumed_at IS NULL OR
+              ROW(OLD.token_hash, OLD.session_id, OLD.auth_user_id, OLD.actor_id, OLD.operation_id,
+                OLD.object_key, OLD.purpose, OLD.expires_at)
+              IS DISTINCT FROM ROW(NEW.token_hash, NEW.session_id, NEW.auth_user_id, NEW.actor_id, NEW.operation_id,
+                NEW.object_key, NEW.purpose, NEW.expires_at)
+            THEN RAISE EXCEPTION 'FIXTURE_CAPABILITY_IMMUTABLE'; END IF;
+            RETURN NEW;
+          END;
+          $receipt_capability$`);
+        await sql(`CREATE TRIGGER fixture_receipt_capability_guard BEFORE UPDATE OR DELETE ON fixture_receipt_capabilities
+          FOR EACH ROW EXECUTE FUNCTION fixture_receipt_capability_guard()`);
+        const denyCapability = () => new Error("FIXTURE_CAPABILITY_DENIED");
+        function capabilityShape(purpose, ttl) {
+          if (!["CREATE", "OBSERVE", "RECOVER"].includes(purpose) ||
+              !Number.isInteger(ttl) || ttl < 1 || ttl > 30) throw denyCapability();
+        }
+        // The identity and hooks are server-created together by the fixture
+        // adapter, never taken from capability token or request fields.
+        async function issueCapability(client, principal, identity, hooksFor, request, purpose, ttl = 30) {
+          capabilityShape(purpose, ttl);
+          const token = capabilityRandom(32).toString("hex"), hash = hashCapability(token);
+          const hooks = hooksFor(identity);
+          await client.$transaction(async tx => {
+            await lockPrincipalAccess(tx, hooks);
+            const binding = await loadRecoveryBinding(tx, request.actor_id, request, principal);
+            localObject(binding);
+            await tx.$executeRaw`
+              INSERT INTO fixture_receipt_capabilities
+                (token_hash, session_id, auth_user_id, actor_id, operation_id, object_key, purpose, expires_at)
+              VALUES (${hash}, ${identity.sessionId}::uuid, ${identity.authUserId}::uuid, ${binding.actor_id},
+                ${binding.operation_id}, ${binding.object_key}, ${purpose}, clock_timestamp() + ${ttl}::int * interval '1 second')
+            `;
+            await hooks.beforeResult(tx);
+          }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+          return token;
+        }
+        async function consumeCapability(client, principal, identity, hooksFor, request, purpose, token) {
+          capabilityShape(purpose, 1);
+          if (typeof token !== "string" || token.length !== 64 || !/^[a-f0-9]{64}$/.test(token))
+            throw denyCapability();
+          const hash = hashCapability(token), hooks = hooksFor(identity);
+          await client.$transaction(async tx => {
+            // Session and identity locks precede account and capability locks.
+            // No file operation is performed in this transaction.
+            await lockPrincipalAccess(tx, hooks);
+            const binding = await loadRecoveryBinding(tx, request.actor_id, request, principal);
+            const [row] = await tx.$queryRaw`
+              SELECT * FROM fixture_receipt_capabilities WHERE token_hash = ${hash} FOR UPDATE
+            `;
+            if (!row || row.consumed_at || row.session_id !== identity.sessionId ||
+                row.auth_user_id !== identity.authUserId || row.actor_id !== binding.actor_id ||
+                row.operation_id !== binding.operation_id || row.object_key !== binding.object_key ||
+                row.purpose !== purpose) throw denyCapability();
+            await hooks.beforeResult(tx);
+            // Evaluate expiration after the exclusive lock wait. Use one
+            // DB clock value for the predicate and recorded consumption time.
+            const changed = await tx.$executeRaw`
+              WITH tick AS (SELECT clock_timestamp() AS at)
+              UPDATE fixture_receipt_capabilities SET consumed_at = tick.at FROM tick
+              WHERE token_hash = ${hash} AND consumed_at IS NULL AND expires_at > tick.at
+            `;
+            if (changed !== 1) throw denyCapability();
+          }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+          return hooks;
+        }
+        async function useCapability(client, principal, identity, hooksFor, request, purpose, token, options = {}) {
+          const hooks = await consumeCapability(client, principal, identity, hooksFor, request, purpose, token);
+          if (options.afterConsume) await options.afterConsume();
+          if (purpose === "CREATE") return createLocal(client, request.actor_id, request, options.content || bytes,
+            principal, { hooks, afterWrite: options.afterWrite });
+          if (purpose === "OBSERVE") return observeRecovery(client, request.actor_id, request, options.open || fs.createReadStream,
+            principal, hooks);
+          return recoverVerified(client, request.actor_id, request, false, principal, { hooks, open: options.open });
+        }
+        async function exerciseCapabilities({ principal, type, enroll, revoke, hooksFor, errorPattern }) {
+          const fileLead = await lead(type === "DRIVER_SUBSCRIPTION" ? "DRIVER" : "ADVERTISER");
+          const filePayment = await payment(fileLead, type);
+          await assignAttestedOwner(first, filePayment, principal, attestation);
+          const input = { ...captureRequest(filePayment), actor_id: principalActor(principal) };
+          const before = await financialSnapshot(filePayment);
+          const session = await enroll(), another = await enroll(), revoked = await enroll();
+          const binding = (await captureAndReserve(first, input, hooksFor(session))).binding;
+          const issue = (identity, purpose, ttl = 30) => issueCapability(first, principal, identity, hooksFor, input, purpose, ttl);
+          const use = (client, identity, purpose, token, options = {}, request = input) =>
+            useCapability(client, principal, identity, hooksFor, request, purpose, token, options);
+          const stored = async token => (await second.$queryRaw`
+            SELECT * FROM fixture_receipt_capabilities WHERE token_hash = ${hashCapability(token)}
+          `)[0];
+          const create = await issue(session, "CREATE");
+          const initial = { reads, writes };
+          await assert.rejects(use(second, another, "CREATE", create), /FIXTURE_CAPABILITY_DENIED/);
+          await assert.rejects(use(second, session, "OBSERVE", create), /FIXTURE_CAPABILITY_DENIED/);
+          await assert.rejects(use(second, session, "RECOVER", create), /FIXTURE_CAPABILITY_DENIED/);
+          await assert.rejects(use(second, session, "CREATE", "x".repeat(64)), /FIXTURE_CAPABILITY_DENIED/);
+          await assert.rejects(use(second, session, "CREATE", capabilityRandom(32).toString("hex")), /FIXTURE_CAPABILITY_DENIED/);
+          await assert.rejects(use(second, session, "CREATE", create, {}, { ...input, object_key: createReceiptObjectIdentity().key }),
+            /FIXTURE_RESERVATION_CONFLICT/);
+          assert.deepEqual({ reads, writes }, initial);
+          assert.equal((await stored(create)).consumed_at, null);
+          assert.notEqual((await stored(create)).token_hash, create);
+          await assert.rejects(issue(session, "DELETE"), /FIXTURE_CAPABILITY_DENIED/);
+          await assert.rejects(issue(session, "CREATE", 31), /FIXTURE_CAPABILITY_DENIED/);
+          // One durable consumption even with two independent clients.
+          const attempts = await Promise.allSettled([use(first, session, "CREATE", create), use(second, session, "CREATE", create)]);
+          assert.equal(attempts.filter(x => x.status === "fulfilled").length, 1);
+          assert.equal(attempts.find(x => x.status === "rejected").reason.message, "FIXTURE_CAPABILITY_DENIED");
+          assert.equal(writes, initial.writes + 1);
+          assert.ok((await stored(create)).consumed_at instanceof Date);
+          assert.deepEqual(await fs.promises.readFile(localObject(binding)), bytes);
+          await assert.rejects(second.$executeRaw`
+            UPDATE fixture_receipt_capabilities SET consumed_at = NULL WHERE token_hash = ${hashCapability(create)}
+          `, /FIXTURE_CAPABILITY_IMMUTABLE/);
+          const observe = await issue(session, "OBSERVE", 1);
+          await second.$queryRaw`
+            SELECT 1::int AS waited FROM pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM
+              ((SELECT expires_at FROM fixture_receipt_capabilities WHERE token_hash = ${hashCapability(observe)}) - clock_timestamp()))) + 0.02)
+          `;
+          const preExpired = { reads, writes };
+          await assert.rejects(use(second, session, "OBSERVE", observe), /FIXTURE_CAPABILITY_DENIED/);
+          assert.equal((await stored(observe)).consumed_at, null);
+          assert.deepEqual({ reads, writes }, preExpired);
+
+          const revokedToken = await issue(revoked, "OBSERVE");
+          await revoke(revoked);
+          await assert.rejects(use(second, revoked, "OBSERVE", revokedToken), errorPattern);
+          assert.equal((await stored(revokedToken)).consumed_at, null);
+          const late = await enroll(), lateToken = await issue(late, "RECOVER");
+          // A revoke after consumption but before I/O still denies at the
+          // existing session gate. Consumption remains durable.
+          await assert.rejects(use(first, late, "RECOVER", lateToken, { afterConsume: () => revoke(late) }), errorPattern);
+          assert.ok((await stored(lateToken)).consumed_at instanceof Date);
+          assert.deepEqual({ reads, writes }, preExpired);
+          const failedRead = await issue(session, "OBSERVE");
+          await assert.rejects(use(first, session, "OBSERVE", failedRead, {
+            open: async function* () { throw Object.assign(new Error("fixture I/O"), { code: "EIO" }); },
+          }), /fixture I\/O/);
+          assert.ok((await stored(failedRead)).consumed_at instanceof Date);
+          await assert.rejects(use(second, session, "OBSERVE", failedRead), /FIXTURE_CAPABILITY_DENIED/);
+          const recovery = await issue(another, "RECOVER");
+          const completed = await use(recoveredClient, another, "RECOVER", recovery);
+          assert.equal(completed.replay, false);
+          await assert.rejects(use(second, another, "RECOVER", recovery), /FIXTURE_CAPABILITY_DENIED/);
+          const replayToken = await issue(another, "RECOVER");
+          assert.deepEqual(await use(second, another, "RECOVER", replayToken), { replay: true, committedAt: completed.committedAt });
+          assert.deepEqual(await financialSnapshot(filePayment), before);
+          await verifyCommission(fileLead, 0);
+        }
+
+        await exerciseCapabilities({
+          principal: sessionPrincipal, type: "DRIVER_SUBSCRIPTION",
+          enroll: () => enrollSession(first, authA),
+          revoke: identity => revokeSession(second, identity, "fixture-capability-operator"),
+          hooksFor: sessionHooks, errorPattern: /FIXTURE_SESSION_ACCESS_DENIED/,
+        });
+        console.log("PASS fixture driver receipt capability: exact binding, one-attempt consumption, expiry and revocation");
         await exerciseSessionFiles({
           principal: sessionPrincipal, type: "DRIVER_SUBSCRIPTION",
           enroll: () => enrollSession(first, authA),
@@ -3411,8 +3581,8 @@ async function verify() {
         console.log("PASS fixture driver session file access: pre-I/O denial, mid-write/read revocation and authorized recovery");
         await revokeFixtureAccess(first, sessionPrincipal, "fixture-security-operator", "fixture-account-wide-revoke");
         assert.deepEqual(await verifySessionIdentity(otherSession), { kind: "denied", status: 403 });
-        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "77");
-        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "25");
+        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "78");
+        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "26");
         console.log("PASS fixture financial session authority: subject, expiry, independent sessions, revocation races and historical replay");
 
         // Compose the real onboarding receipt and resolver with the same
@@ -3649,12 +3819,19 @@ async function verify() {
             hooksFor: advertiserHooks, errorPattern: /FIXTURE_ADVERTISER_AUTHORITY_DENIED/,
           });
           console.log("PASS fixture advertiser session file access: pre-I/O denial, mid-write/read revocation and authorized recovery");
+          await exerciseCapabilities({
+            principal: composedPrincipal, type: "ADVERTISER_CAMPAIGN",
+            enroll: () => enrollAdvertiser(first),
+            revoke: identity => revokeAdvertiser(second, identity),
+            hooksFor: advertiserHooks, errorPattern: /FIXTURE_ADVERTISER_AUTHORITY_DENIED/,
+          });
+          console.log("PASS fixture advertiser receipt capability: exact binding, one-attempt consumption, expiry and revocation");
           await revokeFixtureAccess(first, composedPrincipal, "fixture-security-operator", "fixture-composed-account-revoked");
           assert.deepEqual(await verifyAdvertiser(current), { kind: "denied", status: 403 });
           await assert.rejects(capture(second, current, abaInput), /FIXTURE_OWNER_ACCESS_DENIED/);
           await assert.rejects(finish(second, current, abaBinding), /FIXTURE_OWNER_ACCESS_DENIED/);
-          assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "82");
-          assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "28");
+          assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "84");
+          assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "30");
           assert.deepEqual(JSON.parse((await first.idempotencyKey.findUniqueOrThrow({ where: { key: correlation } })).response), JSON.parse(receipt.response));
           console.log("PASS fixture advertiser financial composition: actual onboarding, session revocation races, source ABA and historical replay");
         }

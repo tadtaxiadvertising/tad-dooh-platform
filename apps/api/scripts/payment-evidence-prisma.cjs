@@ -2062,7 +2062,7 @@ async function verify() {
       assert.deepEqual(captures.map(result => result.replay).sort(), [false, true]);
       assert.deepEqual(captures[0].binding, captures[1].binding);
       await assert.rejects(captureAndReserve(second, { ...request, actor_id: "other-fixture-actor" }),
-        /FIXTURE_RESERVATION_CONFLICT/);
+        /FIXTURE_OWNER_ACCESS_DENIED/);
       await assert.rejects(captureAndReserve(second, captureRequest(capturePayment)),
         /FIXTURE_EVIDENCE_VERSION_CONFLICT/);
       const captured = captures[0].binding;
@@ -2204,6 +2204,7 @@ async function verify() {
           if (actor !== request.actor_id || (principal ? principalActor(principal) !== actor : actor !== "fixture-operator")) {
             throw new Error("FIXTURE_RECOVERY_ACCESS_DENIED");
           }
+          if (principal) await authorizeOwner(client, principal, request);
           const prior = await capturedReplay(client, request);
           if (!prior) throw new Error("FIXTURE_RECOVERY_RESERVATION_MISSING");
           await assertOwnerBinding(client, principal, prior.binding);
@@ -2455,6 +2456,11 @@ async function verify() {
           assert.equal(assigned[0].id, assigned[1].id);
           await assert.rejects(assignAttestedOwner(second, payerPayment, outsider, attestation),
             /FIXTURE_OWNER_ATTESTATION_CONFLICT/);
+          const wrongRole = { role: role === "DRIVER" ? "ADVERTISER" : "DRIVER", id: role === "DRIVER" ? advertiser.id : driver.id };
+          await assert.rejects(assignAttestedOwner(second, payerPayment, wrongRole, attestation),
+            /FIXTURE_OWNER_TYPE_MISMATCH/);
+          await assert.rejects(captureAndReserve(second, { ...ownedRequest, actor_id: principalActor(wrongRole) },
+            { principal: wrongRole }), /FIXTURE_OWNER_ACCESS_DENIED/);
           await assert.rejects(assignAttestedOwner(second, payerPayment, principal, { ...attestation, version: randomUUID() }),
             /FIXTURE_OWNER_ATTESTATION_CONFLICT/);
           await assert.rejects(captureAndReserve(second, ownedRequest, { principal: outsider }), /FIXTURE_OWNER_ACCESS_DENIED/);
@@ -2471,6 +2477,11 @@ async function verify() {
             /FIXTURE_RECOVERY_ACCESS_DENIED/);
           await assert.rejects(createLocal(second, ownedRequest.actor_id, ownedRequest, bytes, outsider),
             /FIXTURE_RECOVERY_ACCESS_DENIED/);
+          const spoofed = { ...ownedRequest, actor_id: principalActor(outsider) };
+          await assert.rejects(observeRecovery(second, spoofed.actor_id, spoofed, fs.createReadStream, outsider),
+            /FIXTURE_OWNER_ACCESS_DENIED/);
+          await assert.rejects(createLocal(second, spoofed.actor_id, spoofed, bytes, outsider),
+            /FIXTURE_OWNER_ACCESS_DENIED/);
           assert.deepEqual({ reads, writes }, accessBefore);
           await createLocal(first, ownedRequest.actor_id, ownedRequest, bytes, principal);
           const recovered = await recoverVerified(second, ownedRequest.actor_id, ownedRequest, false, principal);

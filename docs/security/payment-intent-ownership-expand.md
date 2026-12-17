@@ -459,8 +459,14 @@ or generation changes, authorized replay by another compatible session,
 account-wide denial, unchanged financial snapshots and zero new commissions.
 All historical commitments and the original onboarding receipt are preserved.
 
-This is still a rehearsal: the generation/source-lock code is duplicated
-between the two fixtures and should be consolidated before further expansion.
+This is still a rehearsal. Both fixtures now share the reviewed-link table,
+generation triggers, authority lookup and source-lock protocol through
+apps/api/scripts/financial-advertiser-authority-fixture.cjs. The helper
+receives the existing isolated SQL runner and transaction client; it never
+connects to an ambient database. Both callers preserve their original
+session and decision/payment tests. The shared lock order remains association,
+receipt, campaign, advertiser, followed by the existing resolver check.
+The fixture-specific session contracts remain separate.
 No real Auth issuance, production account entitlement, session-gated byte
 I/O or full provider/session integration is established. The finalization
 tests operate on synthetic receipt bindings, not a live storage object;

@@ -318,3 +318,44 @@ The actor and expected byte measurement remain synthetic. No automatic retry of
 missing objects, provider-specific error mapping, orphan cleanup policy, production
 ownership, migration, runtime wiring or storage provisioning is authorized. The
 release hold remains in effect.
+
+## Disposable server-mediated one-attempt capability
+
+The session-gated local receipt fixture adds an opaque 256-bit random
+capability, persisted only by its SHA-256 hash. Issuance binds the exact
+synthetic Auth subject and session, attested actor, immutable reservation
+operation and object key, purpose (CREATE, OBSERVE or RECOVER), and a
+database-clock deadline of at most 30 seconds. The existing session gate
+checks identity generations and account entitlement; the capability never
+replaces those checks. No provider URL or transferable anonymous grant is
+issued.
+
+Consumption locks session/identity/account first and then the capability
+row, rechecks the exact reservation and purpose, and uses a database-clock
+predicate to record a single durable consumption before any file I/O.
+Consumed bindings and history cannot be reset by the fixture's normal
+UPDATE/DELETE path. Only the winning internal invocation receives the
+session hooks extended with the capability deadline, which is rechecked at
+the existing authorization boundaries including finalization. No locks are
+held across bytes. Failed I/O or lost responses do not restore a consumed
+capability; a separately authorized fresh capability can recover the same
+immutable operation. The 30-second maximum is a fixture parameter, not a
+measured production SLA or provider TTL.
+
+Both roles exercise wrong session/purpose/object, unknown or malformed
+capability, concurrent consumption, tampering, expiry before consumption,
+expiry after consumption and during reading, session revocation before or
+after consumption, I/O error and authorized fresh-capability recovery/replay.
+Denial before I/O preserves read/write counters. The original bytes,
+financial snapshots and commission counts are preserved. No raw token is
+printed or stored in the fixture registry.
+
+This is a server-mediated local-file rehearsal, not a signed-upload URL or
+proof of external Storage revocation, interruption or object-version
+guarantees. The final deadline check is not an exact commit-time clock
+guarantee; an already persisted object cannot be recalled. Real issuance,
+provider permissions, generation provenance, quotas, retention/cleanup of
+capability history and production authorization are unresolved. Existing
+fixture-only account/session helpers are not a permissible runtime bypass.
+No production schema, Storage, credentials, endpoints or release hold
+changes.

@@ -125,10 +125,9 @@ The experiment locks reservation, then evidence, then payment intent; it
 never acquires an intent lock before waiting on evidence. It leaves payment,
 review task and evidence unchanged. The current writers lock evidence,
 review task, then intent; any real writer updating the task must preserve
-that order. This experiment does not race the real submit/review writers
-against finalization and does not implement financial-term CAS or actual
-evidence publication. Before deployment, verify those races, full tuple
-comparison, authenticated reservation
+that order. The initial experiment does not implement financial-term CAS or actual
+evidence publication. See the isolated writer-race rehearsal below. Before
+deployment, verify full tuple comparison, authenticated reservation
 resolution, durable verified object provenance, and recovery of ambiguous
 provider outcomes. The synthetic digest is computed before the transaction;
 it is not evidence of a real private storage object. No schema pin, migration,
@@ -146,3 +145,23 @@ that may be reserved with a new key without changing the historical binding.
 This is a fixture constraint, not an approved production schema or proof of
 provider immutability, ownership, full financial CAS or submit/review races.
 No runtime or release-hold changes.
+
+## Disposable actual writer lock-race rehearsal
+
+The fixture uses the actual PaymentEvidenceService submit and review methods
+with two independent Prisma clients. Test-only gates pause the holder after
+its evidence-row write or lock and signal the competing transaction before
+its evidence-row statement. PostgreSQL pg_blocking_pids must report the
+expected wait-for edge before release; a bounded observation fails if no
+edge is observed. No production transaction timeout is increased.
+
+The four schedules cover submit-first, review-first, finalizer-before-submit
+and finalizer-before-review. When the writer wins, the stale finalizer must
+reject and leave its reservation uncommitted. When the finalizer wins, the
+later real writer may advance evidence; the committed reservation remains
+historical and replays its original timestamp, not a new authorization.
+Check the real evidence, task, intent, verification and commission outcomes.
+This is an isolated rehearsal, not a proof against every lock cycle or an
+approval to publish evidence, enable self-service, or add a runtime writer.
+Full financial CAS, provider recovery, production ownership and release
+holds remain unresolved.

@@ -1006,7 +1006,7 @@ async function verify() {
       // The synthetic measurement is assumed verified before this transaction.
       // Never hold a payment intent lock while waiting for its evidence row.
       // Existing review/submit writers do not acquire a reservation lock.
-      async function finalize(client, input, failBeforeCommit = false) {
+      async function finalize(client, input, failBeforeCommit = false, hooks = {}) {
         return client.$transaction(async tx => {
           const [row] = await tx.$queryRaw`
             SELECT * FROM fixture_receipt_reservations
@@ -1015,6 +1015,7 @@ async function verify() {
           checkReservation(row, input);
           if (row.committed_at) return { replay: true, committedAt: row.committed_at };
 
+          if (hooks.beforeEvidence) await hooks.beforeEvidence(tx);
           const [evidence] = await tx.$queryRaw`
             SELECT payment_intent_id, submitted_at, review_status
             FROM payment_evidence WHERE id = ${input.evidence_id} FOR UPDATE
@@ -1024,6 +1025,7 @@ async function verify() {
               !["SUBMITTED", "UNDER_REVIEW"].includes(evidence.review_status)) {
             throw new Error("FIXTURE_EVIDENCE_CHANGED");
           }
+          if (hooks.afterEvidence) await hooks.afterEvidence(tx);
           const [intent] = await tx.$queryRaw`
             SELECT status FROM payment_intents WHERE id = ${input.intent_id} FOR UPDATE
           `;
@@ -1131,6 +1133,151 @@ async function verify() {
       assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "4");
       assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "1");
       console.log("PASS fixture receipt reservation: uniqueness, rollback, concurrent finalization and stale evidence");
+
+      // Gate only the real evidence-row write, not the service's predicates,
+      // transaction, or subsequent financial writes.
+      function writerWithHooks(client, hooks) {
+        return new PaymentEvidenceService({
+          paymentEvidence: client.paymentEvidence,
+          $transaction(callback, options) {
+            return client.$transaction(tx => callback({
+              paymentIntent: tx.paymentIntent,
+              paymentEvidence: {
+                findFirst: tx.paymentEvidence.findFirst.bind(tx.paymentEvidence),
+                findUnique: tx.paymentEvidence.findUnique.bind(tx.paymentEvidence),
+                findUniqueOrThrow: tx.paymentEvidence.findUniqueOrThrow.bind(tx.paymentEvidence),
+                async updateMany(args) {
+                  if (hooks.beforeEvidence) await hooks.beforeEvidence(tx);
+                  const result = await tx.paymentEvidence.updateMany(args);
+                  if (hooks.afterEvidence) {
+                    assert.equal(result.count, 1);
+                    await hooks.afterEvidence(tx);
+                  }
+                  return result;
+                },
+              },
+              humanReviewTask: tx.humanReviewTask,
+              paymentVerification: tx.paymentVerification,
+              lead: tx.lead,
+              commission: tx.commission,
+              referralAttribution: tx.referralAttribution,
+            }), options);
+          },
+        }, {});
+      }
+
+      async function backendPid(tx) {
+        const [{ pid }] = await tx.$queryRaw`SELECT pg_backend_pid() AS pid`;
+        assert.ok(Number.isSafeInteger(pid) && pid > 0);
+        return pid;
+      }
+
+      // Observe a real PostgreSQL wait-for edge before releasing the holder.
+      // Bound the observation, do not extend service transaction timeouts.
+      async function raceOnEvidence(startHolder, startWaiter) {
+        let entered, release, attempting;
+        const held = new Promise(resolve => { entered = resolve; });
+        const resume = new Promise(resolve => { release = resolve; });
+        const attempted = new Promise(resolve => { attempting = resolve; });
+        const settle = promise => Promise.allSettled([promise]).then(([result]) => result);
+        const holder = settle(startHolder({
+          async afterEvidence(tx) {
+            entered(await backendPid(tx));
+            await resume;
+          },
+        }));
+        let waiter;
+        try {
+          const holderPid = await Promise.race([
+            held,
+            holder.then(result => { throw new Error("FIXTURE_HOLDER_EXITED_BEFORE_GATE", { cause: result.reason }); }),
+          ]);
+          waiter = settle(startWaiter({
+            async beforeEvidence(tx) { attempting(await backendPid(tx)); },
+          }));
+          const waiterPid = await Promise.race([
+            attempted,
+            waiter.then(result => { throw new Error("FIXTURE_WAITER_EXITED_BEFORE_GATE", { cause: result.reason }); }),
+          ]);
+          assert.notEqual(holderPid, waiterPid);
+          const deadline = Date.now() + 2500;
+          let observed = false;
+          do {
+            observed = await sql("SELECT " + holderPid + " = ANY(pg_blocking_pids(" + waiterPid + "))") === "t";
+            if (observed) break;
+            await delay(30);
+          } while (Date.now() < deadline);
+          assert.ok(observed, "FIXTURE_EVIDENCE_LOCK_WAIT_NOT_OBSERVED");
+        } finally {
+          release();
+          await holder;
+          if (waiter) await waiter;
+        }
+        return [await holder, await waiter];
+      }
+
+      for (const kind of ["submit", "review"]) {
+        for (const writerFirst of [true, false]) {
+          const raceLead = await lead();
+          const racePayment = await payment(raceLead);
+          const raceReservation = reservationFor(racePayment);
+          await reserve(first, raceReservation);
+          const runWriter = hooks => {
+            const writer = writerWithHooks(first, hooks);
+            return kind === "submit"
+              ? writer.submitEvidence(resubmit(racePayment))
+              : writer.reviewEvidence(decision(racePayment, "PAYMENT_CONFIRMED", "fixture-race-reviewer"));
+          };
+          const runFinalizer = hooks => finalize(second, raceReservation, false, hooks);
+          const [holder, waiter] = await (writerFirst
+            ? raceOnEvidence(runWriter, runFinalizer)
+            : raceOnEvidence(runFinalizer, runWriter));
+          const [writerResult, finalizerResult] = writerFirst ? [holder, waiter] : [waiter, holder];
+          assert.equal(writerResult.status, "fulfilled");
+          const [stored] = await first.$queryRaw`
+            SELECT * FROM fixture_receipt_reservations WHERE operation_id = ${raceReservation.operation_id}
+          `;
+          checkReservation(stored, raceReservation);
+          if (writerFirst) {
+            assert.equal(finalizerResult.status, "rejected");
+            assert.equal(finalizerResult.reason.message, "FIXTURE_EVIDENCE_CHANGED");
+            assert.equal(stored.committed_at, null);
+          } else {
+            assert.equal(finalizerResult.status, "fulfilled");
+            assert.equal(finalizerResult.value.replay, false);
+            assert.equal(stored.committed_at.getTime(), finalizerResult.value.committedAt.getTime());
+            // Historical commit replay is not a fresh authorization or review.
+            assert.deepEqual(await finalize(second, raceReservation),
+              { replay: true, committedAt: stored.committed_at });
+          }
+          if (kind === "review") {
+            await verifyPayment(racePayment, "PAYMENT_CONFIRMED");
+            await verifyCommission(raceLead, 1);
+          } else {
+            const current = await first.paymentIntent.findUniqueOrThrow({
+              where: { id: racePayment.intent.id },
+              include: { paymentEvidence: true, paymentVerification: true },
+            });
+            assert.equal(current.status, "UNDER_REVIEW");
+            assert.equal(current.paymentVerification, null);
+            assert.equal(current.paymentEvidence.reviewStatus, "SUBMITTED");
+            assert.ok(current.paymentEvidence.submittedAt > raceReservation.evidence_version);
+            assert.equal(current.paymentEvidence.fileUrl, resubmit(racePayment).fileUrl);
+            const tasks = await first.humanReviewTask.findMany({
+              where: { entityId: racePayment.evidence.id, entityType: "PaymentEvidence" },
+            });
+            assert.equal(tasks.length, 1);
+            assert.equal(tasks[0].status, "PENDING");
+            assert.equal(tasks[0].payload.submittedAt, current.paymentEvidence.submittedAt.toISOString());
+            assert.equal(tasks[0].payload.fileUrl, current.paymentEvidence.fileUrl);
+            await verifyCommission(raceLead, 0);
+          }
+          console.log("PASS fixture receipt actual writer lock race: " + kind + " " +
+            (writerFirst ? "writer-first" : "finalizer-first"));
+        }
+      }
+      assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "8");
+      assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "3");
     }
 
   } finally {

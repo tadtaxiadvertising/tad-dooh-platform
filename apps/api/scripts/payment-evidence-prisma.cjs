@@ -931,7 +931,7 @@ async function verify() {
       await sql(`ALTER TABLE payment_intents ADD COLUMN fixture_financial_revision
         bigint NOT NULL DEFAULT 0 CHECK (fixture_financial_revision >= 0)`);
       await sql(`CREATE FUNCTION fixture_advance_financial_revision()
-        RETURNS trigger LANGUAGE plpgsql AS $
+        RETURNS trigger LANGUAGE plpgsql AS $fixture_revision$
         BEGIN
           IF TG_OP = 'INSERT' THEN
             IF NEW.fixture_financial_revision <> 0 THEN
@@ -948,7 +948,7 @@ async function verify() {
           END IF;
           RETURN NEW;
         END;
-        $`);
+        $fixture_revision$`);
       await sql(`CREATE TRIGGER fixture_financial_revision_guard
         BEFORE INSERT OR UPDATE ON payment_intents FOR EACH ROW
         EXECUTE FUNCTION fixture_advance_financial_revision()`);

@@ -404,3 +404,44 @@ reconciliation, retention, live provider/session guarantees and production
 wiring remain separate gates. Existing unversioned fixture paths do not
 authorize a production fallback. No production migration, Storage access,
 credential, endpoint or release hold change is introduced.
+
+## Disposable interrupted staging and reconciliation
+
+The version-aware local fixture now rehearses a durable staging intent
+allocated before any bytes are written. Its immutable version ID, operation,
+attested actor, exact object key, expected SHA-256 and size establish the
+provenance required for recovery. Point-in-time inspection distinguishes
+awaiting bytes, incomplete or mismatched bytes, unattributed bytes, verified
+unregistered versions, registered unpublished versions, published versions,
+committed versions and missing or mismatched committed bytes. Unknown I/O
+is not proof of absence. Legacy versions without a staging intent are
+unclassified, not automatically adopted.
+
+Registration recovery consumes a fresh RECOVER capability and reuses the
+existing session and owner checks. It independently measures the exact
+staged version outside database locks, then serializes registration on the
+immutable staging row and checks the stored binding again. Two independent
+clients may recover the same version but only one inserts the version row.
+A rolled-back registration does not erase the staging intent or bytes.
+Registration never publishes a head, commits a reservation or creates a
+payment/commission. Explicit trusted fixture publication and authorized
+finalization remain separate operations.
+
+Both roles simulate missing, partial and complete bytes, unknown objects
+with identical content, registration rollback and concurrent recovery,
+publication followed by commitment, and deliberate loss of committed bytes.
+The last case must be reported as an incident without relabeling or
+deleting the historical commitment. The fixture's only deliberate file
+removal is fault injection against synthetic data.
+
+This is a point-query rehearsal, not a complete inventory, a real process
+crash or an external Storage emulator. Staging writes are controlled fault
+injection, not an implemented upload endpoint. Inspection is not exposed
+to users and its classifications do not authorize deletion, quarantine or
+publication. Capabilities still bind reservation/key rather than a specific
+staged version at issuance; registration checks the immutable staging
+provenance for the selected version. The trusted local file immutability
+assumption remains. Real upload orchestration, bounded inventory
+reconciliation, in-flight transfer discrimination, retention, provider
+semantics and production permissions remain unresolved. No production
+Storage, migration, credential, endpoint or release hold change.

@@ -9,21 +9,40 @@ import type { MediaAsset } from "./types";
  * report optimistic counts. Therefore those counts are NOT a durability ACK.
  */
 export async function prepareOfflinePlaylist(
+  cache: Pick<CacheManager, "cacheVideos" | "hasMissingAssets">,
+  assets: MediaAsset[],
+  signal?: AbortSignal,
+): Promise<boolean> {
+  if (signal?.aborted) return false;
+  if (assets.length === 0) return true;
+
+  const result = await cache.cacheVideos(assets);
+  if (signal?.aborted || result.failed > 0) return false;
+
+  // Verify the durable local cache, not the asynchronous worker queue.
+  if (await cache.hasMissingAssets(assets)) return false;
+  return !signal?.aborted;
+}
+
+/** Preserve the previous files until the current session confirms playback. */
+export async function activateOfflinePlaylist(
   cache: Pick<
     CacheManager,
     "cacheVideos" | "hasMissingAssets" | "evictStaleAssets"
   >,
   assets: MediaAsset[],
+  signal: AbortSignal,
+  publish: () => Promise<boolean>,
+  confirm: () => void,
 ): Promise<boolean> {
-  if (assets.length === 0) return true;
+  if (!(await prepareOfflinePlaylist(cache, assets, signal))) return false;
+  if (signal.aborted || !(await publish()) || signal.aborted) return false;
 
-  const result = await cache.cacheVideos(assets);
-  if (result.failed > 0) return false;
-
-  // Verify the durable local cache, not the asynchronous worker queue.
-  if (await cache.hasMissingAssets(assets)) return false;
-
-  // Only a fully staged playlist can replace the offline fallback.
-  await cache.evictStaleAssets(assets);
-  return true;
+  // Record the accepted hash before non-authoritative cache housekeeping.
+  confirm();
+  // Empty manifests clear playback, not the retained offline media.
+  if (assets.length > 0 && !signal.aborted) {
+    await cache.evictStaleAssets(assets, signal);
+  }
+  return !signal.aborted;
 }

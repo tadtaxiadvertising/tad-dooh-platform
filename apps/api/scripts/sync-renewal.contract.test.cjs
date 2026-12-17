@@ -50,23 +50,33 @@ test("player handles commands and JWT renewal before unchanged-media early retur
   const sync = between(player, "async executeFullSync()", "async executeManifestSync()");
   const delta = sync.indexOf("if (!payload.update)");
   assert.ok(delta > 0);
-  assert.ok(sync.indexOf("this.persistOfflineLicense(") < delta);
-  assert.ok(sync.indexOf("this.onCommands(payload.commands)") < delta);
+  const renewal = sync.indexOf("this.persistOfflineLicense(");
+  const commands = sync.indexOf("this.onCommands(payload.commands)");
+  assert.ok(renewal >= 0 && renewal < delta);
+  assert.ok(commands >= 0 && commands < delta);
 });
 
 test("manifest path renews license before checking the media ETag", () => {
-  const sync = between(player, "async executeManifestSync()", "private async postDeviceSync()");
-  assert.ok(sync.indexOf("this.persistOfflineLicense(") < sync.indexOf("manifest.etag === this.lastSyncHash"));
+  const sync = between(player, "private async runManifestSync(", "private applySyncAuthorization(");
+  const renewal = sync.indexOf("this.persistOfflineLicense(");
+  const delta = sync.indexOf("manifest.etag === this.lastSyncHash");
+  assert.ok(renewal >= 0 && delta > renewal);
   assert.match(sync, /response\.status === 402/);
   assert.match(sync, /response\.status === 403/);
 });
 
 test("server-blocked devices revoke JWT without wiping local media files", () => {
-  const sync = between(player, "async executeFullSync()", "async executeManifestSync()");
-  assert.match(sync, /this\.revokeOfflineLicense\(\)/);
-  assert.match(player, /localStorage\.removeItem\("TAD_OFFLINE_LICENSE"\)/);
-  const revoke = between(player, "private revokeOfflineLicense()", "private persistOfflineLicense(");
-  assert.doesNotMatch(revoke, /evictStaleAssets|cacheVideos|indexedDB/);
+  const full = between(player, "private async runFullSync(", "async executeManifestSync()");
+  const manifest = between(player, "private async runManifestSync(", "private applySyncAuthorization(");
+  const authorization = between(player, "private applySyncAuthorization(", "private async postDeviceSync(");
+  assert.match(full, /!this\.applySyncAuthorization\(\s*signal,\s*payload\.blocked,/);
+  assert.match(manifest, /this\.applySyncAuthorization\(signal, true, reason\);\s*return;/);
+  assert.match(manifest, /manifest\.killSwitch !== undefined\s*&&\s*!this\.applySyncAuthorization\(\s*signal,\s*manifest\.killSwitch,/);
+  assert.match(authorization, /if \(signal\.aborted\) return false;/);
+  assert.match(authorization, /if \(blocked === true\) \{\s*this\.lastSyncHash = "";\s*this\.revokeOfflineLicense\(\);\s*this\.cacheManager\.retirePendingDownloads\(\);\s*this\.onKillSwitch\(reason\);\s*return false;/);
+  const revoke = between(player, "private revokeOfflineLicense()", "private restoreOfflineLicense()");
+  assert.match(revoke, /localStorage\.removeItem\("TAD_OFFLINE_LICENSE"\)/);
+  assert.doesNotMatch(authorization + revoke, /evictStaleAssets|cacheVideos|indexedDB/);
 });
 
 test("manifest issuance requires a device-bound DEVICE_AUTH token", () => {

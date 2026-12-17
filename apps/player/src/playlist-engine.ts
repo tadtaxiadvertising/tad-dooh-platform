@@ -28,6 +28,9 @@ export class PlaylistEngine {
   private watchdogTimer: ReturnType<typeof setTimeout> | null = null;
   private intermissionTimer: ReturnType<typeof setTimeout> | null = null;
   private isTransitioning: boolean = false;
+  private playbackAttempt = 0;
+  private activeVideoSource: string | null = null;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private errorBackoffMs: number = 2000;
   private consecutiveErrors: number = 0;
   private deviceId: string = "";
@@ -74,26 +77,40 @@ export class PlaylistEngine {
     this.startScheduleCheckLoop();
   }
 
-  setPlaylist(assets: MediaAsset[], schedules?: CampaignSchedule[]): void {
-    // FIX LEAK-1: Clean up existing timers before rebuilding playlist
+  setPlaylist(
+    assets: MediaAsset[],
+    schedules?: CampaignSchedule[],
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    if (signal?.aborted) return Promise.resolve(false);
+    this.invalidatePlaybackAttempt();
+    // Cancel callbacks from the previous playlist before rebuilding.
     this.clearWatchdog();
     if (this._scheduleCheckTimer) {
       clearInterval(this._scheduleCheckTimer);
       this._scheduleCheckTimer = null;
     }
 
-    if (assets.length === 0) {
-      this.showFallback();
-      return;
-    }
-
     this.playlist = assets;
     this.schedules = schedules || [];
     this.currentIndex = 0;
+
+    if (assets.length === 0) {
+      this.activePlaylist = [];
+      this.showFallback();
+      return Promise.resolve(true);
+    }
+
     this.rebuildActivePlaylist();
-    // playNext() is async now but we fire-and-forget here;
-    // errors are handled inside playNext()
-    void this.playNext();
+    return this.playNext(signal);
+  }
+
+  private invalidatePlaybackAttempt(): void {
+    this.playbackAttempt++;
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
   }
 
   getPlaylistLength(): number {
@@ -204,21 +221,73 @@ export class PlaylistEngine {
     this.videoElement.addEventListener("waiting", () => this.resetWatchdog());
   }
 
-  private async playNext(): Promise<void> {
-    if (this.activePlaylist.length === 0 || !this.videoElement) return;
-    if (window.tadKillSwitchActive) return;
+  private async playNext(signal?: AbortSignal): Promise<boolean> {
+    if (signal?.aborted || !this.videoElement || window.tadKillSwitchActive) {
+      return false;
+    }
 
     const asset = this.activePlaylist[this.currentIndex];
+    if (!asset) return false;
+
+    this.invalidatePlaybackAttempt();
+    this.clearWatchdog();
+    const attempt = this.playbackAttempt;
+    const video = this.videoElement;
+    const isCurrent = () =>
+      attempt === this.playbackAttempt &&
+      !signal?.aborted &&
+      !window.tadKillSwitchActive &&
+      this.videoElement === video;
+
+    let source: string;
+    let cachedSource = true;
+    try {
+      source = await this.cacheManager.getVideoSource(asset);
+    } catch {
+      if (!isCurrent()) return false;
+      console.warn("[PlaylistEngine] Cache unavailable; trying CDN.");
+      source = asset.url;
+      cachedSource = false;
+    }
+    if (!isCurrent()) {
+      if (cachedSource) this.cacheManager.releaseVideoSource(source);
+      return false;
+    }
+
+    const previousSource = this.activeVideoSource;
+    try {
+      video.src = source;
+    } catch {
+      if (cachedSource) this.cacheManager.releaseVideoSource(source);
+      return false;
+    }
+    this.activeVideoSource = cachedSource ? source : null;
+    if (previousSource && previousSource !== this.activeVideoSource) {
+      this.cacheManager.releaseVideoSource(previousSource);
+    }
+
+    try {
+      await video.play();
+    } catch {
+      if (!isCurrent()) return false;
+      video.muted = true;
+      try {
+        await video.play();
+      } catch {
+        if (isCurrent()) this.onPlaybackError();
+        return false;
+      }
+    }
+    if (!isCurrent()) return false;
+
+    // A queued request or a resolved source is not proof of playback.
     this.setStatus("playing");
-    // C4: un intento de reproducción exitoso resetea el backoff de errores.
     this.consecutiveErrors = 0;
     this.errorBackoffMs = 2000;
-    // Fixed 30s slot: transition even if the video is longer
     this.startWatchdog(
       Math.min(asset.duration * 1000 + 5000, AD_SLOT_DURATION_MS),
     );
 
-    // Generate QR URL for the current campaign
     const qrUrl = this.generateQrUrl(asset);
     if (qrUrl) {
       this.showQrOverlay(qrUrl);
@@ -226,7 +295,6 @@ export class PlaylistEngine {
       this.hideQrOverlay();
     }
 
-    // Track playback start
     this.playbackQueue
       .saveToQueue({
         device_id: this.deviceId,
@@ -235,32 +303,13 @@ export class PlaylistEngine {
         event_type: "play_start",
       })
       .catch(() => {
-        // Persist failures must be observable; do not print event data.
         console.error(
           "[PlaylistEngine] PoP START not persisted to offline queue",
         );
       });
 
-    // FIX LEAK-2: Resolve video source from CacheManager (IndexedDB blob URL)
-    // instead of streaming directly from CDN. This enables true offline playback.
-    try {
-      const blobUrl = await this.cacheManager.getVideoSource(asset);
-      this.videoElement.src = blobUrl;
-    } catch (err) {
-      console.warn(
-        `[PlaylistEngine] Cache miss for ${asset.filename}, falling back to CDN:`,
-        err,
-      );
-      // Fallback: try direct CDN URL (may fail if offline)
-      this.videoElement.src = asset.url;
-    }
-
-    this.videoElement.play().catch((err) => {
-      console.warn("[PlaylistEngine] Auto-play blocked:", err);
-      // Retry with muted (bypass browser policy)
-      this.videoElement!.muted = true;
-      this.videoElement!.play().catch(() => this.onPlaybackError());
-    });
+    // CDN fallback may play, but does not certify an offline handoff.
+    return cachedSource;
   }
 
   private handleTransition(): void {
@@ -368,6 +417,9 @@ export class PlaylistEngine {
   }
 
   private onPlaybackError(): void {
+    if (this.activePlaylist.length === 0 || window.tadKillSwitchActive) return;
+    this.invalidatePlaybackAttempt();
+    this.clearWatchdog();
     console.error(
       "[PlaylistEngine] Playback error on asset:",
       this.activePlaylist[this.currentIndex]?.filename,
@@ -392,19 +444,34 @@ export class PlaylistEngine {
     this.currentIndex = (this.currentIndex + 1) % this.activePlaylist.length;
     const delay = Math.min(this.errorBackoffMs, 60_000);
     this.errorBackoffMs = this.errorBackoffMs * 2;
-    setTimeout(() => void this.playNext(), delay);
+    const attempt = this.playbackAttempt;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      if (attempt === this.playbackAttempt) void this.playNext();
+    }, delay);
   }
 
   private showFallback(): void {
+    this.invalidatePlaybackAttempt();
+    this.clearWatchdog();
     this.setStatus("idle");
-    if (this.videoElement) {
-      this.videoElement.src = "";
-      this.videoElement.poster = "";
-    }
+    this.detachVideoSource();
     if (this.intermissionScreen) {
       this.intermissionScreen.style.display = "none";
     }
     console.log("[PlaylistEngine] No playlist — showing fallback/idle");
+  }
+
+  private detachVideoSource(): void {
+    if (this.videoElement) {
+      this.videoElement.pause();
+      this.videoElement.removeAttribute("src");
+      this.videoElement.poster = "";
+      this.videoElement.load();
+    }
+    const source = this.activeVideoSource;
+    this.activeVideoSource = null;
+    if (source) this.cacheManager.releaseVideoSource(source);
   }
 
   private startWatchdog(timeoutMs: number): void {
@@ -442,7 +509,12 @@ export class PlaylistEngine {
   }
 
   destroy(): void {
+    this.invalidatePlaybackAttempt();
     this.clearWatchdog();
+    this.playlist = [];
+    this.activePlaylist = [];
+    this.currentIndex = 0;
+    this.detachVideoSource();
     if (this._scheduleCheckTimer) {
       clearInterval(this._scheduleCheckTimer);
       this._scheduleCheckTimer = null;

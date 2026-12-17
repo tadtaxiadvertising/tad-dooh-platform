@@ -4,18 +4,22 @@
 
 import type { MediaAsset, CachedVideo } from "./types";
 import env from "./config";
+import { commitCacheEntry } from "./cache-transaction";
+import { MediaSourceRegistry } from "./media-source-registry";
+import {
+  legacyMediaCacheKey,
+  mediaCacheKey,
+  mediaChecksum,
+} from "./media-cache-key";
 
 const DB_NAME = "tad_video_cache";
 const DB_VERSION = 1;
 const STORE_NAME = "videos";
+type WorkerWindow = Record<string, Worker | undefined>;
 
 export class CacheManager {
   private dbReady: Promise<IDBDatabase>;
-  // Fix #6: Track active blob URLs to revoke them when assets are evicted.
-  // Without this, blob URLs created via URL.createObjectURL() leak memory
-  // across multiple sync cycles. The browser keeps the underlying blob alive
-  // until either the URL is revoked or the document is unloaded.
-  private activeObjectUrls = new Map<string, string>();
+  private readonly videoSources = new MediaSourceRegistry();
 
   constructor() {
     this.dbReady = this.openDB();
@@ -36,67 +40,78 @@ export class CacheManager {
   }
 
   async getVideoSource(asset: MediaAsset): Promise<string> {
-    // 1. Check IndexedDB
-    const cached = await this.getFromIndexedDB(asset.url);
-    if (cached) {
-      if (asset.checksum && cached.checksum !== asset.checksum) {
-        // Integrity mismatch — evict stale entry
-        await this.evict(asset.url);
-      } else {
-        return this.trackBlobUrl(asset.url, cached.blob);
-      }
-    }
+    return this.videoSources.acquire(await this.getVideoBlob(asset));
+  }
 
-    // 2. Check Cache API (browser cache)
-    try {
-      const cache = await caches.open("tad-player-videos");
-      const response = await cache.match(asset.url);
-      if (response) {
-        const blob = await response.blob();
-        if (blob.size <= env.MAX_VIDEO_SIZE_BYTES) {
-          await this.saveToIndexedDB(asset, blob);
-          return this.trackBlobUrl(asset.url, blob);
+  releaseVideoSource(source: string): void {
+    this.videoSources.release(source);
+  }
+
+  private async getVideoBlob(asset: MediaAsset): Promise<Blob> {
+    // 1. Check IndexedDB
+    const cached = await this.findCachedAsset(asset);
+    if (cached) return cached.blob;
+
+    // An unversioned Cache API response cannot prove that its bytes belong
+    // to the requested checksum. Do not re-label old bytes as a new version.
+    // Keep earlier versions in independent rows until a confirmed handoff.
+    const hasChecksum = mediaChecksum(asset) !== "no-checksum";
+    const unversioned = !hasChecksum && legacyMediaCacheKey(asset) !== null;
+    if (unversioned) {
+      try {
+        const cache = await caches.open("tad-player-videos");
+        const response = await cache.match(asset.url);
+        if (response) {
+          const blob = await response.blob();
+          if (blob.size > 0 && blob.size <= env.MAX_VIDEO_SIZE_BYTES) {
+            await this.saveToIndexedDB(asset, blob);
+            return blob;
+          }
         }
+      } catch {
+        // Cache API unavailable — proceed to network.
       }
-    } catch {
-      // Cache API unavailable — proceed to network
     }
 
     // 3. Network fetch (online-only path)
     try {
-      const response = await fetch(asset.url);
+      const response = await fetch(asset.url, { cache: "no-store" });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const blob = await response.blob();
-      if (blob.size <= env.MAX_VIDEO_SIZE_BYTES) {
+      if (blob.size > 0 && blob.size <= env.MAX_VIDEO_SIZE_BYTES) {
         await this.saveToIndexedDB(asset, blob);
-        // Also store in Cache API for dual-layer resilience
-        try {
-          const cache = await caches.open("tad-player-videos");
-          await cache.put(asset.url, new Response(blob));
-        } catch {
-          /* non-critical */
+        // Retain the legacy secondary fallback only for unversioned media.
+        if (unversioned) {
+          try {
+            const cache = await caches.open("tad-player-videos");
+            await cache.put(asset.url, new Response(blob));
+          } catch {
+            /* non-critical */
+          }
         }
-        return this.trackBlobUrl(asset.url, blob);
+        return blob;
       }
     } catch (err) {
-      console.error(
-        `[CacheManager] Network fetch failed for ${asset.filename}:`,
-        err,
-      );
+      console.error("[CacheManager] Media fetch or cache write failed.");
       throw err;
     }
 
     throw new Error(`No video source available for ${asset.filename}`);
   }
 
-  // Fix #6: Register a new blob URL while revoking any prior URL for the
-  // same asset key — prevents memory leaks across sync cycles.
-  private trackBlobUrl(key: string, blob: Blob): string {
-    const existing = this.activeObjectUrls.get(key);
-    if (existing) URL.revokeObjectURL(existing);
-    const objectUrl = URL.createObjectURL(blob);
-    this.activeObjectUrls.set(key, objectUrl);
-    return objectUrl;
+  retirePendingDownloads(): void {
+    // A cancellation retires queue metadata only; committed media stays local.
+    try {
+      if (typeof window === "undefined") return;
+      const worker = (window as unknown as WorkerWindow).__tadVideoWorker;
+      worker?.postMessage({
+        type: "SYNC_ASSETS",
+        requestId: `retire-${Date.now()}`,
+        payload: { assets: [] },
+      });
+    } catch {
+      console.warn("[CacheManager] Media worker retirement unavailable.");
+    }
   }
 
   async cacheVideos(
@@ -116,7 +131,8 @@ export class CacheManager {
             id: asset.id,
             url: asset.url,
             filename: asset.filename,
-            checksum: asset.checksum ?? null,
+            checksum: mediaChecksum(asset),
+            version: asset.version,
             duration: asset.duration,
             campaignId: asset.campaignId,
           })),
@@ -130,12 +146,12 @@ export class CacheManager {
 
     for (const asset of assets) {
       try {
-        const existing = await this.getFromIndexedDB(asset.url);
-        if (existing && existing.checksum === asset.checksum) {
+        const existing = await this.findCachedAsset(asset);
+        if (existing) {
           cached++;
           continue;
         }
-        await this.getVideoSource(asset);
+        await this.getVideoBlob(asset);
         cached++;
       } catch {
         failed++;
@@ -145,38 +161,68 @@ export class CacheManager {
     return { cached, failed };
   }
 
+  private matchesCachedAsset(
+    cached: CachedVideo | null,
+    asset: MediaAsset,
+  ): cached is CachedVideo {
+    const expected = mediaChecksum(asset);
+    return Boolean(
+      cached &&
+      cached.blob &&
+      cached.blob.size > 0 &&
+      cached.blob.size <= env.MAX_VIDEO_SIZE_BYTES &&
+      (cached.checksum === expected ||
+        (expected === "no-checksum" && cached.checksum === "manual-upload")),
+    );
+  }
+
+  private async findCachedAsset(
+    asset: MediaAsset,
+  ): Promise<CachedVideo | null> {
+    const current = await this.getFromIndexedDB(mediaCacheKey(asset));
+    if (this.matchesCachedAsset(current, asset)) return current;
+    const legacyKey = legacyMediaCacheKey(asset);
+    if (legacyKey === null) return null;
+    const legacy = await this.getFromIndexedDB(legacyKey);
+    return this.matchesCachedAsset(legacy, asset) ? legacy : null;
+  }
+
   async hasAssetAvailable(asset: MediaAsset): Promise<boolean> {
-    const cached = await this.getFromIndexedDB(asset.url);
-    if (!cached) return false;
-    if (asset.checksum && cached.checksum !== asset.checksum) return false;
-    return true;
+    return (await this.findCachedAsset(asset)) !== null;
   }
 
   async hasMissingAssets(assets: MediaAsset[]): Promise<boolean> {
     for (const asset of assets) {
-      const cached = await this.getFromIndexedDB(asset.url);
-      if (!cached || (asset.checksum && cached.checksum !== asset.checksum)) {
+      if (!(await this.findCachedAsset(asset))) {
         return true;
       }
     }
     return false;
   }
 
-  async evictStaleAssets(currentAssets: MediaAsset[]): Promise<number> {
+  async evictStaleAssets(
+    currentAssets: MediaAsset[],
+    signal?: AbortSignal,
+  ): Promise<number> {
     const db = await this.dbReady;
+    if (signal?.aborted) return 0;
     const tx = db.transaction(STORE_NAME, "readonly");
     const store = tx.objectStore(STORE_NAME);
-    const allKeys = await new Promise<string[]>((resolve) => {
+    const allKeys = await new Promise<string[]>((resolve, reject) => {
       const req = store.getAllKeys();
       req.onsuccess = () => resolve(req.result as string[]);
+      req.onerror = () => reject(req.error ?? new Error("CACHE_KEYS_FAILED"));
     });
 
-    const currentUrls = new Set(currentAssets.map((a) => a.url));
+    // Retain legacy rows for current URLs to permit a compatible rollback.
+    const currentUrls = new Set(
+      currentAssets.flatMap((asset) => [asset.url, mediaCacheKey(asset)]),
+    );
     let evicted = 0;
 
     for (const key of allKeys) {
-      if (!currentUrls.has(key as string)) {
-        await this.evict(key as string);
+      if (signal?.aborted) break;
+      if (!currentUrls.has(key) && (await this.evict(key, signal))) {
         evicted++;
       }
     }
@@ -196,39 +242,29 @@ export class CacheManager {
 
   private async saveToIndexedDB(asset: MediaAsset, blob: Blob): Promise<void> {
     const db = await this.dbReady;
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, "readwrite");
-      const store = tx.objectStore(STORE_NAME);
-      const entry: CachedVideo = {
-        url: asset.url,
-        blob,
-        checksum: asset.checksum || asset.hashMd5 || "no-checksum",
-        cachedAt: Date.now(),
-        size: blob.size,
-      };
-      const req = store.put(entry);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
-    });
+    const entry: CachedVideo = {
+      url: mediaCacheKey(asset),
+      blob,
+      checksum: mediaChecksum(asset),
+      cachedAt: Date.now(),
+      size: blob.size,
+    };
+    await commitCacheEntry(db, STORE_NAME, entry);
   }
 
-  private async evict(url: string): Promise<void> {
+  private async evict(url: string, signal?: AbortSignal): Promise<boolean> {
     const db = await this.dbReady;
+    if (signal?.aborted) return false;
 
-    // Fix #6: Liberar el objeto URL del blob antes de borrar el registro.
-    // Sin esto, el blob permanece en RAM hasta que se descargue el documento.
-    const activeUrl = this.activeObjectUrls.get(url);
-    if (activeUrl) {
-      URL.revokeObjectURL(activeUrl);
-      this.activeObjectUrls.delete(url);
-    }
-
-    return new Promise((resolve) => {
+    // Retain exclusive sync ownership until the deletion transaction settles.
+    await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, "readwrite");
-      const store = tx.objectStore(STORE_NAME);
-      const req = store.delete(url);
-      req.onsuccess = () => resolve();
-      req.onerror = () => resolve(); // Non-critical
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error ?? new Error("CACHE_DELETE_ABORTED"));
+      tx.objectStore(STORE_NAME).delete(url);
     });
+
+    // Storage eviction must not revoke a URL held by the media element.
+    return true;
   }
 }

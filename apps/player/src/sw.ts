@@ -115,7 +115,20 @@ async function trimVideoCache(cache: Cache): Promise<void> {
 self.addEventListener("fetch", (event: FetchEvent) => {
   const url = new URL(event.request.url);
 
-  // Video assets — cache-first (long-term cache, immutable)
+  // Authorization, commands and telemetry must never be replayed from a
+  // cached response. Keep explicit fresh media downloads out of cache-first.
+  if (
+    event.request.cache === "no-store" ||
+    url.pathname.startsWith("/device/") ||
+    url.pathname.startsWith("/sync/") ||
+    url.pathname.startsWith("/telemetry/") ||
+    url.pathname.startsWith("/fleet/")
+  ) {
+    event.respondWith(fetch(event.request));
+    return;
+  }
+
+  // Video assets — cache-first for legacy unversioned playback.
   if (
     url.pathname.includes("/campaign-videos/") ||
     url.pathname.endsWith(".mp4") ||
@@ -128,29 +141,6 @@ self.addEventListener("fetch", (event: FetchEvent) => {
   // Supabase Storage — cache-first
   if (url.hostname.includes("supabase") && url.pathname.includes("/storage/")) {
     event.respondWith(cacheVideoRequest(event.request));
-    return;
-  }
-
-  // API calls — network-first with cache fallback
-  if (
-    url.pathname.startsWith("/device/") ||
-    url.pathname.startsWith("/sync/") ||
-    url.pathname.startsWith("/telemetry/") ||
-    url.pathname.startsWith("/fleet/")
-  ) {
-    event.respondWith(
-      fetch(event.request)
-        .then((response) => {
-          if (response.ok) {
-            const clone = response.clone();
-            caches
-              .open(CACHE_NAME)
-              .then((cache) => cache.put(event.request, clone));
-          }
-          return response;
-        })
-        .catch(() => caches.match(event.request) as Promise<Response>),
-    );
     return;
   }
 

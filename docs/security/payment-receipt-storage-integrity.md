@@ -165,3 +165,26 @@ This is an isolated rehearsal, not a proof against every lock cycle or an
 approval to publish evidence, enable self-service, or add a runtime writer.
 Full financial CAS, provider recovery, production ownership and release
 holds remain unresolved.
+
+## Disposable financial-term CAS rehearsal
+
+The experimental reservation persists the amount (matching the current
+Prisma Float mapping), currency, payment type and nullable lead ID from
+trusted fixture intent records. Exact-operation replay must match this
+immutable tuple. Fresh finalization compares it with the current parent
+row under FOR UPDATE, after the reservation and evidence locks. A mismatch
+rejects without committing the reservation or changing financial rows.
+
+The fixture independently mutates each term, exercises lead reassignment
+and both NULL transitions, verifies unchanged lead-less finalization,
+rejects modified retry tuples and observes real PostgreSQL lock contention
+for amount changes in both orders. A prior committed result remains a
+historical replay, not a new financial decision. Synthetic direct mutations
+are not approved runtime write paths.
+
+This is equality CAS for the four terms used by current submit/review
+writers, not an immutable financial revision counter: change-and-restore
+(ABA), provider/reference identity, review-task CAS by the finalizer,
+trusted production snapshot capture, actual object bytes and authoritative
+ownership remain outside this rehearsal. No production migration, runtime
+writer, provider integration or release-hold change is authorized.

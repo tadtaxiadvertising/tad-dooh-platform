@@ -983,6 +983,36 @@ async function verify() {
         BEFORE UPDATE OR DELETE ON fixture_owner_attestations FOR EACH ROW
         EXECUTE FUNCTION fixture_immutable_owner_assignment()`);
 
+      // Explicit account-level security gate, independent of operating/payment
+      // status. This is a disposable candidate, not the live session registry.
+      await sql(`CREATE TABLE fixture_owner_access (
+        owner_role text NOT NULL CHECK (owner_role IN ('DRIVER', 'ADVERTISER')),
+        owner_id text NOT NULL CHECK (length(btrim(owner_id)) > 0),
+        revoked_at timestamp(3),
+        revoked_by text,
+        reason text,
+        PRIMARY KEY (owner_role, owner_id),
+        CHECK ((revoked_at IS NULL AND revoked_by IS NULL AND reason IS NULL)
+          OR (revoked_at IS NOT NULL AND revoked_by IS NOT NULL AND reason IS NOT NULL
+            AND length(btrim(revoked_by)) > 0 AND length(btrim(reason)) > 0))
+      )`);
+      await sql(`CREATE FUNCTION fixture_guard_owner_access()
+        RETURNS trigger LANGUAGE plpgsql AS $fixture_access$
+        BEGIN
+          IF TG_OP = 'DELETE' THEN
+            RAISE EXCEPTION 'FIXTURE_ACCESS_HISTORY_IMMUTABLE';
+          END IF;
+          IF OLD.revoked_at IS NOT NULL OR NEW.revoked_at IS NULL
+            OR ROW(OLD.owner_role, OLD.owner_id) IS DISTINCT FROM ROW(NEW.owner_role, NEW.owner_id) THEN
+            RAISE EXCEPTION 'FIXTURE_ACCESS_HISTORY_IMMUTABLE';
+          END IF;
+          RETURN NEW;
+        END;
+        $fixture_access$`);
+      await sql(`CREATE TRIGGER fixture_owner_access_guard
+        BEFORE UPDATE OR DELETE ON fixture_owner_access FOR EACH ROW
+        EXECUTE FUNCTION fixture_guard_owner_access()`);
+
       function principalActor(principal) {
         if (!principal || !["DRIVER", "ADVERTISER"].includes(principal.role) ||
             typeof principal.id !== "string" || !principal.id.trim()) {
@@ -991,8 +1021,30 @@ async function verify() {
         return principal.role + ":" + principal.id;
       }
 
+      async function assertActivePrincipal(client, principal, lock = false) {
+        principalActor(principal);
+        const rows = lock ? await client.$queryRaw`
+          SELECT revoked_at FROM fixture_owner_access
+          WHERE owner_role = ${principal.role} AND owner_id = ${principal.id} FOR SHARE
+        ` : await client.$queryRaw`
+          SELECT revoked_at FROM fixture_owner_access
+          WHERE owner_role = ${principal.role} AND owner_id = ${principal.id}
+        `;
+        if (rows.length !== 1 || rows[0].revoked_at !== null) {
+          throw new Error("FIXTURE_OWNER_ACCESS_DENIED");
+        }
+      }
+
+      async function lockPrincipalAccess(tx, hooks) {
+        if (!hooks.principal) return;
+        if (hooks.beforeAccess) await hooks.beforeAccess(tx);
+        await assertActivePrincipal(tx, hooks.principal, true);
+        if (hooks.afterAccess) await hooks.afterAccess(tx);
+      }
+
       async function authorizeOwner(client, principal, request) {
         if (principalActor(principal) !== request.actor_id) throw new Error("FIXTURE_OWNER_ACCESS_DENIED");
+        await assertActivePrincipal(client, principal);
         const [owner] = await client.$queryRaw`
           SELECT p.type, o.driver_id, o.advertiser_id, a.id, a.owner_role, a.owner_id
           FROM payment_intents p
@@ -1158,6 +1210,7 @@ async function verify() {
       // Existing review/submit writers do not acquire a reservation lock.
       async function finalize(client, input, failBeforeCommit = false, hooks = {}) {
         return client.$transaction(async tx => {
+          await lockPrincipalAccess(tx, hooks);
           const [row] = await tx.$queryRaw`
             SELECT * FROM fixture_receipt_reservations
             WHERE operation_id = ${input.operation_id} FOR UPDATE
@@ -1993,6 +2046,7 @@ async function verify() {
           // Do not lock a reservation after acquiring evidence: finalization
           // acquires the reservation first. A historical read is sufficient.
           const owned = hooks.principal || request.actor_id !== "fixture-operator";
+          await lockPrincipalAccess(tx, hooks);
           if (owned) await authorizeOwner(tx, hooks.principal, request);
           else await assertNoAttestedOwner(tx, request.intent_id);
           const prior = await capturedReplay(tx, request);
@@ -2228,8 +2282,10 @@ async function verify() {
           const measured = await measureReceiptBytes((async function* () { yield content; })(), 1024);
           assertReceiptBytesMatch(measured, { size: binding.size_bytes, sha256: binding.digest });
           const filename = localObject(binding);
+          await assertOwnerBinding(client, principal, binding);
           writes += 1;
           await fs.promises.writeFile(filename, content, { flag: "wx" });
+          await assertOwnerBinding(client, principal, binding);
         }
 
         async function observeRecovery(client, actor, request, open = fs.createReadStream, principal) {
@@ -2441,6 +2497,40 @@ async function verify() {
         const ownerAdvertiserB = await first.advertiser.create({ data: {
           companyName: "Fixture receipt owner B", contactName: "Fixture", email: "owner-c@example.invalid",
         } });
+        async function enrollFixtureAccess(client, principal) {
+          principalActor(principal);
+          await client.$executeRaw`
+            INSERT INTO fixture_owner_access (owner_role, owner_id)
+            VALUES (${principal.role}, ${principal.id})
+          `;
+        }
+
+        async function revokeFixtureAccess(client, principal, actor, reason, hooks = {}) {
+          principalActor(principal);
+          assert.ok(typeof actor === "string" && actor.trim() && typeof reason === "string" && reason.trim());
+          return client.$transaction(async tx => {
+            if (hooks.beforeEvidence) await hooks.beforeEvidence(tx);
+            const [existing] = await tx.$queryRaw`
+              SELECT revoked_at, revoked_by, reason FROM fixture_owner_access
+              WHERE owner_role = ${principal.role} AND owner_id = ${principal.id} FOR UPDATE
+            `;
+            if (!existing) throw new Error("FIXTURE_ACCESS_GATE_MISSING");
+            if (existing.revoked_at) {
+              if (existing.revoked_by !== actor || existing.reason !== reason) {
+                throw new Error("FIXTURE_REVOCATION_CONFLICT");
+              }
+              return { replay: true, ...existing };
+            }
+            const [changed] = await tx.$queryRaw`
+              UPDATE fixture_owner_access SET revoked_at = CURRENT_TIMESTAMP, revoked_by = ${actor}, reason = ${reason}
+              WHERE owner_role = ${principal.role} AND owner_id = ${principal.id}
+              RETURNING revoked_at, revoked_by, reason
+            `;
+            if (hooks.afterEvidence) await hooks.afterEvidence(tx);
+            return { replay: false, ...changed };
+          }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+        }
+
         const attestation = { source: "fixture-reviewed-payer-record", version: randomUUID(), operator: "fixture-verified-operator" };
         for (const [role, owner, other, type] of [
           ["DRIVER", driver.id, ownerDriverB.id, "DRIVER_SUBSCRIPTION"],
@@ -2448,6 +2538,8 @@ async function verify() {
         ]) {
           const principal = { role, id: owner };
           const outsider = { role, id: other };
+          await enrollFixtureAccess(first, principal);
+          await enrollFixtureAccess(first, outsider);
           const payerLead = await lead(role);
           const payerPayment = await payment(payerLead, type);
           const ownedRequest = { ...captureRequest(payerPayment), actor_id: principalActor(principal) };
@@ -2521,6 +2613,143 @@ async function verify() {
         assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "59");
         assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "15");
         console.log("PASS fixture receipt attested ownership: atomic assignment, same-role denial, provenance and protected recovery");
+
+        // Exercise account-wide revocation for capture and finalization in
+        // both lock orders, for both payer roles across the four schedules.
+        let schedule = 0;
+        for (const kind of ["capture", "finalize"]) {
+          for (const revokeFirst of [true, false]) {
+            schedule += 1;
+            const role = revokeFirst ? "DRIVER" : "ADVERTISER";
+            const entity = role === "DRIVER"
+              ? await first.driver.create({ data: {
+                fullName: "Fixture revocation driver " + schedule, phone: "809555017" + schedule,
+              } })
+              : await first.advertiser.create({ data: {
+                companyName: "Fixture revocation advertiser " + schedule,
+                contactName: "Fixture", email: "revocation-" + schedule + "@example.invalid",
+              } });
+            const principal = { role, id: entity.id };
+            const type = role === "DRIVER" ? "DRIVER_SUBSCRIPTION" : "ADVERTISER_CAMPAIGN";
+            const historicLead = await lead(role);
+            const historic = await payment(historicLead, type);
+            const historyRequest = { ...captureRequest(historic), actor_id: principalActor(principal) };
+            await assignAttestedOwner(first, historic, principal, attestation);
+            await assert.rejects(captureAndReserve(first, historyRequest, { principal }),
+              /FIXTURE_OWNER_ACCESS_DENIED/);
+            await enrollFixtureAccess(first, principal);
+            const historyBinding = (await captureAndReserve(first, historyRequest, { principal })).binding;
+            await createLocal(first, historyRequest.actor_id, historyRequest, bytes, principal);
+            const historicCommit = await recoverVerified(first, historyRequest.actor_id, historyRequest, false, principal);
+            await service.reviewEvidence(decision(historic, "PAYMENT_CONFIRMED", "fixture-revocation-reviewer"));
+            await verifyPayment(historic, "PAYMENT_CONFIRMED");
+            await verifyCommission(historicLead, 1, role === "DRIVER" ? "DRIVER_REFERRAL" : "ADVERTISER_SALE");
+            const historyBefore = await financialSnapshot(historic);
+
+            const targetLead = await lead(role);
+            const target = await payment(targetLead, type);
+            await assignAttestedOwner(first, target, principal, attestation);
+            const targetRequest = { ...captureRequest(target), actor_id: principalActor(principal) };
+            const targetBefore = await financialSnapshot(target);
+            let targetBinding;
+            if (kind === "finalize") {
+              targetBinding = (await captureAndReserve(first, targetRequest, { principal })).binding;
+              await createLocal(first, targetRequest.actor_id, targetRequest, bytes, principal);
+            }
+
+            const runRevoke = hooks => revokeFixtureAccess(first, principal,
+              "fixture-security-operator", "fixture-account-revoked", hooks);
+            const runOperation = hooks => {
+              const gateHooks = { principal, beforeAccess: hooks.beforeEvidence, afterAccess: hooks.afterEvidence };
+              return kind === "capture"
+                ? captureAndReserve(second, targetRequest, gateHooks)
+                : finalize(second, targetBinding, false, gateHooks);
+            };
+            const [holder, waiter] = await (revokeFirst
+              ? raceOnRow(runRevoke, runOperation)
+              : raceOnRow(runOperation, runRevoke));
+            const [revocation, operation] = revokeFirst ? [holder, waiter] : [waiter, holder];
+            assert.equal(revocation.status, "fulfilled");
+            assert.equal(revocation.value.replay, false);
+            const persisted = await recoveredClient.$queryRaw`
+              SELECT * FROM fixture_receipt_reservations WHERE operation_id = ${targetRequest.operation_id}
+            `;
+            if (revokeFirst) {
+              assert.equal(operation.status, "rejected");
+              assert.equal(operation.reason.message, "FIXTURE_OWNER_ACCESS_DENIED");
+              assert.equal(persisted.length, kind === "capture" ? 0 : 1);
+              if (kind === "finalize") assert.equal(persisted[0].committed_at, null);
+            } else {
+              assert.equal(operation.status, "fulfilled");
+              assert.equal(operation.value.replay, false);
+              assert.equal(persisted.length, 1);
+              if (kind === "capture") checkReservation(persisted[0], operation.value.binding);
+              else assert.equal(persisted[0].committed_at.getTime(), operation.value.committedAt.getTime());
+            }
+
+            const accessBefore = { reads, writes };
+            await assert.rejects(captureAndReserve(recoveredClient, targetRequest, { principal }),
+              /FIXTURE_OWNER_ACCESS_DENIED/);
+            await assert.rejects(captureAndReserve(recoveredClient, historyRequest, { principal }),
+              /FIXTURE_OWNER_ACCESS_DENIED/);
+            await assert.rejects(observeRecovery(recoveredClient, historyRequest.actor_id, historyRequest, fs.createReadStream, principal),
+              /FIXTURE_OWNER_ACCESS_DENIED/);
+            await assert.rejects(createLocal(recoveredClient, targetRequest.actor_id, targetRequest, bytes, principal),
+              /FIXTURE_OWNER_ACCESS_DENIED/);
+            await assert.rejects(recoverVerified(recoveredClient, historyRequest.actor_id, historyRequest, false, principal),
+              /FIXTURE_OWNER_ACCESS_DENIED/);
+            await assert.rejects(finalize(recoveredClient, historyBinding, false, { principal }),
+              /FIXTURE_OWNER_ACCESS_DENIED/);
+            if (targetBinding) await assert.rejects(finalize(recoveredClient, targetBinding, false, { principal }),
+              /FIXTURE_OWNER_ACCESS_DENIED/);
+            assert.deepEqual({ reads, writes }, accessBefore);
+            assert.deepEqual(await revokeFixtureAccess(second, principal, "fixture-security-operator", "fixture-account-revoked"),
+              { ...revocation.value, replay: true });
+            await assert.rejects(revokeFixtureAccess(second, principal, "fixture-other-operator", "fixture-account-revoked"),
+              /FIXTURE_REVOCATION_CONFLICT/);
+            await assert.rejects(second.$executeRaw`
+              UPDATE fixture_owner_access SET revoked_at = NULL, revoked_by = NULL, reason = NULL
+              WHERE owner_role = ${role} AND owner_id = ${principal.id}
+            `, /FIXTURE_ACCESS_HISTORY_IMMUTABLE/);
+            await assert.rejects(second.$executeRaw`
+              DELETE FROM fixture_owner_access WHERE owner_role = ${role} AND owner_id = ${principal.id}
+            `, /FIXTURE_ACCESS_HISTORY_IMMUTABLE/);
+            const [historyRow] = await second.$queryRaw`
+              SELECT * FROM fixture_receipt_reservations WHERE operation_id = ${historyRequest.operation_id}
+            `;
+            checkReservation(historyRow, historyBinding);
+            assert.equal(historyRow.committed_at.getTime(), historicCommit.committedAt.getTime());
+            assert.deepEqual(await fs.promises.readFile(localObject(historyBinding)), bytes);
+            assert.deepEqual(await financialSnapshot(historic), historyBefore);
+            assert.deepEqual(await financialSnapshot(target), targetBefore);
+            await verifyCommission(historicLead, 1, role === "DRIVER" ? "DRIVER_REFERRAL" : "ADVERTISER_SALE");
+            await verifyCommission(targetLead, 0);
+          }
+        }
+
+        // A revocation while bytes are being read cannot retract those bytes
+        // internally, but must suppress the successful observation and commit.
+        const readPrincipal = { role: "ADVERTISER", id: ownerAdvertiserB.id };
+        const readLead = await lead();
+        const readPayment = await payment(readLead);
+        await assignAttestedOwner(first, readPayment, readPrincipal, attestation);
+        const readRequest = { ...captureRequest(readPayment), actor_id: principalActor(readPrincipal) };
+        const readBinding = (await captureAndReserve(first, readRequest, { principal: readPrincipal })).binding;
+        await createLocal(first, readRequest.actor_id, readRequest, bytes, readPrincipal);
+        await assert.rejects(observeRecovery(first, readRequest.actor_id, readRequest,
+          async function* (filename) {
+            const content = await fs.promises.readFile(filename);
+            await revokeFixtureAccess(second, readPrincipal, "fixture-security-operator", "fixture-mid-read-revoke");
+            yield content;
+          }, readPrincipal), /FIXTURE_OWNER_ACCESS_DENIED/);
+        const [readRow] = await second.$queryRaw`
+          SELECT committed_at FROM fixture_receipt_reservations WHERE operation_id = ${readBinding.operation_id}
+        `;
+        assert.equal(readRow.committed_at, null);
+        await verifyCommission(readLead, 0);
+        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "67");
+        assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "20");
+        console.log("PASS fixture receipt access revocation: account-wide denial, immutable audit, lock races and mid-read containment");
       } finally {
         await fs.promises.rm(recoveryRoot, { recursive: true });
       }

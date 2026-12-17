@@ -134,3 +134,30 @@ payer evidence verifier. Account revocation, real source provenance, dispute or
 correction workflow, privileged bypass, real provider storage and production
 schema/role activation remain unresolved. No existing migration, Prisma schema
 pin, runtime endpoint, credentials or release hold changes are authorized.
+
+## Disposable account-level receipt access revocation rehearsal
+
+The candidate adds a separate fixture access gate keyed by role and entity ID.
+Missing gates and revoked accounts fail closed. The gate is deliberately not
+inferred from driver operational or payment status. A one-way revocation stores
+the actor, reason and timestamp; identical retries replay the original audit,
+while conflicting retries, resets and deletion are rejected. No reactivation
+policy is introduced.
+
+Owned capture and finalization acquire a shared gate lock before reservation,
+evidence, review and intent locks. Revocation takes an exclusive gate lock
+without acquiring financial locks. If revocation wins, the operation is denied;
+if a previously authorized operation wins, its result is preserved and future
+access is denied. The four observed PostgreSQL lock schedules exercise capture
+and finalization in both orders, with both payer roles represented. Historical
+payment confirmation, commission and ownership records remain unchanged.
+
+Local recovery checks current access before opening bytes and again after
+reading; local creation also rechecks before and after writing. Revocation
+mid-read suppresses the successful observation. These are bounded local tests,
+not cancellation or recall of already-read bytes, atomic remote storage writes,
+or revocation of previously distributed signed URLs. The fixture principal,
+operator and enrollment remain synthetic; live session/account revocation,
+reactivation, privileged bypass, provider behavior and production authorization
+require separate evidence. No production schema, runtime, release hold or
+existing migration is changed.

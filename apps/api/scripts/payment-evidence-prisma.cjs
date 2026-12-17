@@ -1036,45 +1036,50 @@ async function verify() {
       }
 
       async function reserve(client, input) {
-        return client.$transaction(async tx => {
-          const inserted = await tx.$executeRaw`
-            INSERT INTO fixture_receipt_reservations
-              (operation_id, object_key, actor_id, intent_id, evidence_id,
-               evidence_version, intent_amount, intent_currency, intent_type,
-               intent_lead_id, intent_provider, intent_provider_ref, intent_reference,
-               intent_idempotency_key, intent_revision, review_task_id, digest, size_bytes)
-            VALUES (${input.operation_id}, ${input.object_key}, ${input.actor_id},
-              ${input.intent_id}, ${input.evidence_id}, ${input.evidence_version},
-              ${input.intent_amount}::double precision, ${input.intent_currency},
-              ${input.intent_type}, ${input.intent_lead_id},
-              ${input.intent_provider}, ${input.intent_provider_ref}, ${input.intent_reference},
-              ${input.intent_idempotency_key}, ${input.intent_revision}::bigint, ${input.review_task_id},
-              ${input.digest}, ${input.size_bytes}::integer)
-            ON CONFLICT DO NOTHING
+        return client.$transaction(tx => reserveWithin(tx, input),
+          { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+      }
+
+      // Keep the low-level insertion path for deliberately inconsistent
+      // negative fixtures; the candidate capture path below supplies its data.
+      async function reserveWithin(tx, input) {
+        const inserted = await tx.$executeRaw`
+          INSERT INTO fixture_receipt_reservations
+            (operation_id, object_key, actor_id, intent_id, evidence_id,
+             evidence_version, intent_amount, intent_currency, intent_type,
+             intent_lead_id, intent_provider, intent_provider_ref, intent_reference,
+             intent_idempotency_key, intent_revision, review_task_id, digest, size_bytes)
+          VALUES (${input.operation_id}, ${input.object_key}, ${input.actor_id},
+            ${input.intent_id}, ${input.evidence_id}, ${input.evidence_version},
+            ${input.intent_amount}::double precision, ${input.intent_currency},
+            ${input.intent_type}, ${input.intent_lead_id},
+            ${input.intent_provider}, ${input.intent_provider_ref}, ${input.intent_reference},
+            ${input.intent_idempotency_key}, ${input.intent_revision}::bigint, ${input.review_task_id},
+            ${input.digest}, ${input.size_bytes}::integer)
+          ON CONFLICT DO NOTHING
+        `;
+        const [row] = await tx.$queryRaw`
+          SELECT * FROM fixture_receipt_reservations
+          WHERE operation_id = ${input.operation_id}
+        `;
+        // An exact operation may replay. Otherwise classify the conflicting
+        // immutable binding, prioritizing object collision if both match.
+        if (!row) {
+          const [object] = await tx.$queryRaw`
+            SELECT operation_id FROM fixture_receipt_reservations
+            WHERE object_key = ${input.object_key}
           `;
-          const [row] = await tx.$queryRaw`
-            SELECT * FROM fixture_receipt_reservations
-            WHERE operation_id = ${input.operation_id}
+          if (object) throw new Error("FIXTURE_OBJECT_KEY_CONFLICT");
+          const [version] = await tx.$queryRaw`
+            SELECT operation_id FROM fixture_receipt_reservations
+            WHERE evidence_id = ${input.evidence_id}
+              AND evidence_version = ${input.evidence_version}
           `;
-          // An exact operation may replay. Otherwise classify the conflicting
-          // immutable binding, prioritizing object collision if both match.
-          if (!row) {
-            const [object] = await tx.$queryRaw`
-              SELECT operation_id FROM fixture_receipt_reservations
-              WHERE object_key = ${input.object_key}
-            `;
-            if (object) throw new Error("FIXTURE_OBJECT_KEY_CONFLICT");
-            const [version] = await tx.$queryRaw`
-              SELECT operation_id FROM fixture_receipt_reservations
-              WHERE evidence_id = ${input.evidence_id}
-                AND evidence_version = ${input.evidence_version}
-            `;
-            if (version) throw new Error("FIXTURE_EVIDENCE_VERSION_CONFLICT");
-            throw new Error("FIXTURE_RESERVATION_MISSING");
-          }
-          checkReservation(row, input);
-          return { replay: inserted === 0 };
-        }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+          if (version) throw new Error("FIXTURE_EVIDENCE_VERSION_CONFLICT");
+          throw new Error("FIXTURE_RESERVATION_MISSING");
+        }
+        checkReservation(row, input);
+        return { replay: inserted === 0 };
       }
 
       // The synthetic measurement is assumed verified before this transaction.
@@ -1883,6 +1888,222 @@ async function verify() {
       assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "49");
       assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "10");
       console.log("PASS fixture receipt payment identity: provider, reference, idempotency, ABA and settlement replay");
+
+      // The request is a server-issued synthetic reservation identity with
+      // an expected evidence version. Actor and byte provenance remain fixtures.
+      function captureRequest(payment) {
+        return {
+          operation_id: randomUUID(), object_key: createReceiptObjectIdentity().key,
+          actor_id: "fixture-operator", intent_id: payment.intent.id,
+          evidence_id: payment.evidence.id, evidence_version: payment.evidence.submittedAt,
+          digest: digest.sha256, size_bytes: digest.size,
+        };
+      }
+
+      async function capturedReplay(tx, request) {
+        const [existing] = await tx.$queryRaw`
+          SELECT * FROM fixture_receipt_reservations WHERE operation_id = ${request.operation_id}
+        `;
+        if (!existing) return null;
+        for (const key of ["operation_id", "object_key", "actor_id", "intent_id",
+          "evidence_id", "evidence_version", "digest", "size_bytes"]) {
+          if (!require("node:util").isDeepStrictEqual(existing[key], request[key])) {
+            throw new Error("FIXTURE_RESERVATION_CONFLICT");
+          }
+        }
+        const { committed_at, ...binding } = existing;
+        return { replay: true, binding };
+      }
+
+      async function captureAndReserve(client, request, hooks = {}, failBeforeCommit = false) {
+        return client.$transaction(async tx => {
+          // Do not lock a reservation after acquiring evidence: finalization
+          // acquires the reservation first. A historical read is sufficient.
+          const prior = await capturedReplay(tx, request);
+          if (prior) return prior;
+          if (hooks.beforeEvidence) await hooks.beforeEvidence(tx);
+          // NO KEY UPDATE conflicts with real evidence writers but permits
+          // FK key-share checks from the low-level reservation insert.
+          const [evidence] = await tx.$queryRaw`
+            SELECT payment_intent_id, submitted_at, review_status, file_url
+            FROM payment_evidence WHERE id = ${request.evidence_id} FOR NO KEY UPDATE
+          `;
+          if (hooks.afterEvidence) await hooks.afterEvidence(tx);
+          // Another capture of this operation could have committed while
+          // this transaction was waiting for the evidence row.
+          const concurrent = await capturedReplay(tx, request);
+          if (concurrent) return concurrent;
+          if (!evidence || evidence.payment_intent_id !== request.intent_id ||
+              evidence.submitted_at.getTime() !== request.evidence_version.getTime() ||
+              !["SUBMITTED", "UNDER_REVIEW"].includes(evidence.review_status)) {
+            throw new Error("FIXTURE_CAPTURE_EVIDENCE_CHANGED");
+          }
+          const tasks = await tx.$queryRaw`
+            SELECT id, payload FROM human_review_tasks
+            WHERE type = 'PAYMENT_VERIFICATION' AND entity_type = 'PaymentEvidence'
+              AND entity_id = ${request.evidence_id} AND status = 'PENDING'
+            ORDER BY id FOR UPDATE
+          `;
+          if (tasks.length !== 1) throw new Error("FIXTURE_CAPTURE_TASK_CHANGED");
+          const [intent] = await tx.$queryRaw`
+            SELECT status, amount, currency, type, lead_id, provider, provider_ref,
+              reference, idempotency_key, fixture_financial_revision
+            FROM payment_intents WHERE id = ${request.intent_id} FOR NO KEY UPDATE
+          `;
+          if (!intent || intent.status !== "UNDER_REVIEW") {
+            throw new Error("FIXTURE_CAPTURE_INTENT_CHANGED");
+          }
+          const expected = {
+            paymentIntentId: request.intent_id, fileUrl: evidence.file_url,
+            amount: intent.amount, currency: intent.currency, type: intent.type,
+            leadId: intent.lead_id, submittedAt: evidence.submitted_at.toISOString(),
+          };
+          if (!require("node:util").isDeepStrictEqual(tasks[0].payload, expected)) {
+            throw new Error("FIXTURE_CAPTURE_SNAPSHOT_CHANGED");
+          }
+          const binding = {
+            ...request,
+            evidence_version: evidence.submitted_at,
+            intent_amount: intent.amount, intent_currency: intent.currency,
+            intent_type: intent.type, intent_lead_id: intent.lead_id,
+            intent_provider: intent.provider, intent_provider_ref: intent.provider_ref,
+            intent_reference: intent.reference, intent_idempotency_key: intent.idempotency_key,
+            intent_revision: intent.fixture_financial_revision, review_task_id: tasks[0].id,
+          };
+          const result = await reserveWithin(tx, binding);
+          if (failBeforeCommit) throw new Error("FIXTURE_CAPTURE_BEFORE_COMMIT");
+          return { ...result, binding };
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+      }
+
+      const captureLead = await lead();
+      const capturePayment = await payment(captureLead);
+      const request = captureRequest(capturePayment);
+      const captureBefore = await financialSnapshot(capturePayment);
+      await assert.rejects(captureAndReserve(first, request, {}, true), /FIXTURE_CAPTURE_BEFORE_COMMIT/);
+      assert.equal((await second.$queryRaw`
+        SELECT operation_id FROM fixture_receipt_reservations WHERE operation_id = ${request.operation_id}
+      `).length, 0);
+      const captures = await Promise.all([
+        captureAndReserve(first, request), captureAndReserve(second, request),
+      ]);
+      assert.deepEqual(captures.map(result => result.replay).sort(), [false, true]);
+      assert.deepEqual(captures[0].binding, captures[1].binding);
+      await assert.rejects(captureAndReserve(second, { ...request, actor_id: "other-fixture-actor" }),
+        /FIXTURE_RESERVATION_CONFLICT/);
+      await assert.rejects(captureAndReserve(second, captureRequest(capturePayment)),
+        /FIXTURE_EVIDENCE_VERSION_CONFLICT/);
+      const captured = captures[0].binding;
+      assert.equal((await finalize(second, captured)).replay, false);
+      assert.deepEqual(await financialSnapshot(capturePayment), captureBefore);
+      await verifyCommission(captureLead, 0);
+
+      const competingCaptureLead = await lead();
+      const competingCapturePayment = await payment(competingCaptureLead);
+      const competingRequests = [captureRequest(competingCapturePayment), captureRequest(competingCapturePayment)];
+      const competingCaptures = await Promise.allSettled([
+        captureAndReserve(first, competingRequests[0]),
+        captureAndReserve(second, competingRequests[1]),
+      ]);
+      const captureWinner = competingCaptures.findIndex(result => result.status === "fulfilled");
+      assert.notEqual(captureWinner, -1);
+      assert.equal(competingCaptures[captureWinner].value.replay, false);
+      const captureLoser = competingCaptures[1 - captureWinner];
+      assert.equal(captureLoser.status, "rejected");
+      assert.equal(captureLoser.reason.message, "FIXTURE_EVIDENCE_VERSION_CONFLICT");
+      const [uniqueCapture] = await second.$queryRaw`
+        SELECT * FROM fixture_receipt_reservations
+        WHERE evidence_id = ${competingCapturePayment.evidence.id}
+          AND evidence_version = ${competingCapturePayment.evidence.submittedAt}
+      `;
+      checkReservation(uniqueCapture, competingCaptures[captureWinner].value.binding);
+      assert.equal(uniqueCapture.committed_at, null);
+      await verifyCommission(competingCaptureLead, 0);
+
+      // No reservation may be created from inconsistent current records.
+      for (const mismatch of ["intent", "version", "task", "terms", "status"]) {
+        const captureLead = await lead();
+        const capturePayment = await payment(captureLead);
+        const request = captureRequest(capturePayment);
+        let error;
+        if (mismatch === "intent") {
+          request.intent_id = randomUUID();
+          error = /FIXTURE_CAPTURE_EVIDENCE_CHANGED/;
+        } else if (mismatch === "version") {
+          request.evidence_version = new Date(request.evidence_version.getTime() - 1);
+          error = /FIXTURE_CAPTURE_EVIDENCE_CHANGED/;
+        } else if (mismatch === "task") {
+          await second.humanReviewTask.deleteMany({ where: { entityId: request.evidence_id } });
+          error = /FIXTURE_CAPTURE_TASK_CHANGED/;
+        } else if (mismatch === "terms") {
+          await second.paymentIntent.update({ where: { id: request.intent_id }, data: { amount: 1001 } });
+          error = /FIXTURE_CAPTURE_SNAPSHOT_CHANGED/;
+        } else {
+          await second.paymentIntent.update({ where: { id: request.intent_id }, data: { status: "CANCELLED" } });
+          error = /FIXTURE_CAPTURE_INTENT_CHANGED/;
+        }
+        const before = await financialSnapshot(capturePayment);
+        await assert.rejects(captureAndReserve(first, request), error);
+        assert.equal((await second.$queryRaw`
+          SELECT operation_id FROM fixture_receipt_reservations WHERE operation_id = ${request.operation_id}
+        `).length, 0);
+        assert.deepEqual(await financialSnapshot(capturePayment), before);
+        await verifyCommission(captureLead, 0);
+      }
+
+      // Capture vs the actual service writers: require a real wait-for edge.
+      for (const kind of ["submit", "review"]) {
+        for (const writerFirst of [true, false]) {
+          const captureLead = await lead();
+          const capturePayment = await payment(captureLead);
+          const request = captureRequest(capturePayment);
+          const runWriter = hooks => {
+            const writer = writerWithHooks(first, hooks);
+            return kind === "submit"
+              ? writer.submitEvidence(resubmit(capturePayment))
+              : writer.reviewEvidence(decision(capturePayment, "PAYMENT_CONFIRMED", "fixture-capture-reviewer"));
+          };
+          const runCapture = hooks => captureAndReserve(second, request, hooks);
+          const [holder, waiter] = await (writerFirst
+            ? raceOnRow(runWriter, runCapture)
+            : raceOnRow(runCapture, runWriter));
+          const [writerResult, result] = writerFirst ? [holder, waiter] : [waiter, holder];
+          assert.equal(writerResult.status, "fulfilled");
+          const rows = await first.$queryRaw`
+            SELECT * FROM fixture_receipt_reservations WHERE operation_id = ${request.operation_id}
+          `;
+          if (writerFirst) {
+            assert.equal(result.status, "rejected");
+            assert.equal(result.reason.message, "FIXTURE_CAPTURE_EVIDENCE_CHANGED");
+            assert.equal(rows.length, 0);
+          } else {
+            assert.equal(result.status, "fulfilled");
+            assert.equal(result.value.replay, false);
+            const binding = result.value.binding;
+            assert.equal(rows.length, 1);
+            checkReservation(rows[0], binding);
+            assert.equal(rows[0].committed_at, null);
+            assert.deepEqual(await captureAndReserve(second, request), { replay: true, binding });
+            await assert.rejects(finalize(second, binding), /FIXTURE_EVIDENCE_CHANGED/);
+          }
+          if (kind === "review") {
+            await verifyPayment(capturePayment, "PAYMENT_CONFIRMED");
+            await verifyCommission(captureLead, 1);
+          } else {
+            const current = await financialSnapshot(capturePayment);
+            assert.equal(current.intent.status, "UNDER_REVIEW");
+            assert.equal(current.intent.paymentVerification, null);
+            assert.ok(current.intent.paymentEvidence.submittedAt > request.evidence_version);
+            assert.equal(current.tasks.length, 1);
+            assert.equal(current.tasks[0].payload.submittedAt,
+              current.intent.paymentEvidence.submittedAt.toISOString());
+            await verifyCommission(captureLead, 0);
+          }
+        }
+      }
+      assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations"), "53");
+      assert.equal(await sql("SELECT count(*) FROM fixture_receipt_reservations WHERE committed_at IS NOT NULL"), "11");
+      console.log("PASS fixture receipt atomic capture: rollback, exact replay, inconsistent snapshot denial and real writer races");
     }
 
   } finally {

@@ -128,8 +128,21 @@ review task, then intent; any real writer updating the task must preserve
 that order. This experiment does not race the real submit/review writers
 against finalization and does not implement financial-term CAS or actual
 evidence publication. Before deployment, verify those races, full tuple
-comparison, unique evidence-version binding, authenticated reservation
+comparison, authenticated reservation
 resolution, durable verified object provenance, and recovery of ambiguous
 provider outcomes. The synthetic digest is computed before the transaction;
 it is not evidence of a real private storage object. No schema pin, migration,
 runtime call site or release hold change is authorized.
+
+## Disposable evidence-version uniqueness rehearsal
+
+The experimental reservation table additionally constrains the pair
+(evidence_id, evidence_version). Two clients contend with different operation
+and object keys for the same version; exactly one binding is accepted, an
+exact operation replays, and a competing operation is rejected. Object-key
+collisions are distinguished from version conflicts (object collision takes
+precedence if both match). A real fixture resubmission creates a new version
+that may be reserved with a new key without changing the historical binding.
+This is a fixture constraint, not an approved production schema or proof of
+provider immutability, ownership, full financial CAS or submit/review races.
+No runtime or release-hold changes.

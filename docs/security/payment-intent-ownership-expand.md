@@ -234,3 +234,21 @@ request budget and explicit failure handling. Fresh verification adds latency;
 measure it in isolated tests, not by increasing timeouts or accepting stale
 authorization. This audit introduces no runtime code, authentication calls,
 schema changes, session revocations, migrations, storage or release changes.
+
+### Disabled financial identity adapter
+
+The standalone FinancialOwnerIdentityAdapter is a candidate boundary, with no
+Nest module registration, route, database implementation or Auth connection.
+It requires exact bearer provenance, fresh non-anonymous Auth subject and
+role/entity agreement, and an independent durable account/session authority
+port. Driver requires a matching Auth link; advertiser requires fresh
+correlation and an exact committed-link result. Missing, revoked or mismatched
+authority denies access; unavailable ports fail closed. The adapter returns
+identity only, not receipt ownership, payment permission or a durable grant.
+
+The Jest cases use synthetic ports. No live session verification, committed
+receipt lookup or durable session revocation source has been implemented by
+this change. Before wiring, prove those ports against real contracts and
+recheck authority under the financial transaction lock protocol. Existing
+ADMIN-only routes, immutable EXPAND migration and production holds remain
+unchanged.

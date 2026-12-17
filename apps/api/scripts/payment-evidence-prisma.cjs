@@ -2960,6 +2960,8 @@ async function verify() {
           return { principal: sessionPrincipal, async beforeAccess(tx) {
             if (hooks.beforeEvidence) await hooks.beforeEvidence(tx);
             await readSession(tx, identity, true);
+            const link = await resolveFinancialDriverLink(tx, identity.authUserId, sessionPrincipal.id);
+            if (link.kind !== "driver-auth-link") throw new Error("FIXTURE_SESSION_ACCESS_DENIED");
             if (hooks.afterEvidence) await hooks.afterEvidence(tx);
           } };
         }
@@ -2984,6 +2986,15 @@ async function verify() {
             await assignAttestedOwner(first, sessionPayment, sessionPrincipal, attestation);
             const sessionRequest = { ...captureRequest(sessionPayment), actor_id: principalActor(sessionPrincipal) };
             const before = await financialSnapshot(sessionPayment);
+            // A valid session belonging to a different subject is not authority
+            // for this owner, even if the reservation identifiers are known.
+            await assert.rejects(sessionCapture(second, foreignSession, sessionRequest),
+              /FIXTURE_SESSION_ACCESS_DENIED/);
+            await assert.rejects(sessionCapture(second, expiredSession, sessionRequest),
+              /FIXTURE_SESSION_ACCESS_DENIED/);
+            assert.equal((await second.$queryRaw`
+              SELECT operation_id FROM fixture_receipt_reservations WHERE operation_id = ${sessionRequest.operation_id}
+            `).length, 0);
             let sessionBinding;
             if (kind === "finalize") {
               sessionBinding = (await sessionCapture(first, activeSession, sessionRequest)).binding;

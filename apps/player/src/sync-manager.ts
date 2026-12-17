@@ -196,7 +196,8 @@ export class SyncManager {
         console.warn("[SyncManager] Offline playlist handoff not confirmed.");
       }
     } catch (err) {
-      if (!signal.aborted) console.error("[SyncManager] Full sync failed:", err);
+      if (!signal.aborted)
+        console.error("[SyncManager] Full sync failed:", err);
     }
   }
 
@@ -306,7 +307,9 @@ export class SyncManager {
     return true;
   }
 
-  private async postDeviceSync(signal: AbortSignal): Promise<DeviceSyncPayload> {
+  private async postDeviceSync(
+    signal: AbortSignal,
+  ): Promise<DeviceSyncPayload> {
     const response = await fetch(`${env.API_URL}/device/sync`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -557,7 +560,9 @@ export class SyncManager {
     this.lastSyncHash = "";
     this.cacheManager.retirePendingDownloads();
     this.onKillSwitch(
-      expiresAt === null ? "OFFLINE_LICENSE_MISSING" : "OFFLINE_LICENSE_EXPIRED",
+      expiresAt === null
+        ? "OFFLINE_LICENSE_MISSING"
+        : "OFFLINE_LICENSE_EXPIRED",
     );
   }
 

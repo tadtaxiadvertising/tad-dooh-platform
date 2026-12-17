@@ -176,7 +176,9 @@ export class CacheManager {
     );
   }
 
-  private async findCachedAsset(asset: MediaAsset): Promise<CachedVideo | null> {
+  private async findCachedAsset(
+    asset: MediaAsset,
+  ): Promise<CachedVideo | null> {
     const current = await this.getFromIndexedDB(mediaCacheKey(asset));
     if (this.matchesCachedAsset(current, asset)) return current;
     const legacyKey = legacyMediaCacheKey(asset);

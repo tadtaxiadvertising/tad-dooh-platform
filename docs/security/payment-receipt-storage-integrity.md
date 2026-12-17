@@ -485,3 +485,45 @@ inventory, durable scan checkpoints, total job budgets, activity leases,
 authorization, retention, quotas and provider semantics remain unproven.
 No production Storage, migration, credentials, endpoint or release hold
 changes.
+
+## Disposable staging recovery lease and generation fence
+
+The local fixture now records one current recovery-worker lease per immutable
+staging intent. Acquisition and heartbeat require the existing session,
+identity-generation, account and exact reservation checks. A lease binds the
+worker UUID, Auth subject, session and staging version, with a database-clock
+deadline and a monotonic generation. Acquisition serializes on the staging
+row; a current lease excludes competing acquisition. Heartbeat only extends
+the current unexpired matching generation. Reacquisition after expiration
+increments the generation even if the same worker and session return.
+
+Registration of leased versions requires a fresh RECOVER capability and the
+exact current lease. It checks the lease before measuring bytes, under
+the staging lock before registration, and again at the transaction result
+boundary. The lock order is session/identity/account, staging, lease.
+Earlier unleased fixture cases remain separate; a leased staging row
+cannot use the unleased registration path. No database locks are held
+during byte measurement. The generation fence prevents a stale worker from
+registering or replaying a newer grant.
+
+Inventory reports LEASE_CURRENT_UNRESOLVED or LEASE_EXPIRED_UNRESOLVED
+for pending staging observations with a known lease. These labels describe
+execution authority, not proof of physical transfer activity or abandonment.
+A lease expiration does not authorize deletion, overwriting, publication or
+payment settlement.
+
+Both roles exercise an observed concurrent claim, matching heartbeat,
+wrong-session denial, expired lease, same-worker/session reacquisition,
+stale generation denial, registration rollback and exact replay. Tests
+preserve bytes, financial snapshots and commission counts. Generation
+reset and deletion are denied by fixture triggers. The lease table stores
+the current generation, not a complete append-only acquisition audit.
+
+This is a recovery-registration fence, not a lease-aware upload endpoint
+or cancellation mechanism for an external transfer. The synthetic writer
+still performs a controlled create-only write; remote in-flight writers,
+version-level write capability binding, crash recovery, retention and
+durable job checkpoints remain unproven. The 1–30 second TTL is an
+experimental bound, not an operational production policy. Direct
+privileged SQL is outside the application trust boundary. No production
+Storage, schema migration, credentials, endpoint or release hold changes.

@@ -137,6 +137,13 @@ jobs:
           set -euo pipefail
           node --test scripts/impact-calculator-build-contract.test.cjs
 
+      - name: Private invoice download candidate (offline)
+        run: |
+          set -euo pipefail
+          cd apps/api/scripts/private-invoice
+          pnpm exec tsc --strict --target ES2022 --module commonjs --outDir build private-invoice-contract.ts
+          node --test private-invoice-contract.test.cjs
+
       - name: Run API tests
         run: |
           set -euo pipefail

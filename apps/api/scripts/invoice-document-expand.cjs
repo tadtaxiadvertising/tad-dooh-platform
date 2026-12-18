@@ -323,6 +323,43 @@ async function verify() {
         assert.equal(guarded.documentPath, documentPath);
         assert.equal(guarded.pdfUrl, "PAID-prisma-fixture");
         assert.equal(guarded.totalAmount, 118);
+        // Compile the same download contract used by the HTTP fixture.
+        const contractDir = path.join(directory, "download-contract");
+        try {
+          await exec(process.execPath, [require.resolve("typescript/bin/tsc"), "--strict", "--target", "ES2022", "--module", "commonjs", "--outDir", contractDir, path.join(api, "scripts/private-invoice/private-invoice-contract.ts")], { cwd: api, timeout: 60000, maxBuffer: 4194304 });
+          const { issueDownload } = require(path.join(contractDir, "private-invoice-contract.js"));
+          const origin = "https://storage.example.test";
+          const signed = origin + "/storage/v1/object/sign/invoices/" + documentPath + "?token=synthetic";
+          const calls = [];
+          const deps = {
+            principal: { role: "ADVERTISER", entityId: owner },
+            advertiserId: owner,
+            invoiceId: created.id,
+            storageOrigin: origin,
+            repository: {
+              findOwned: ({ advertiserId, invoiceId }) => peer.invoice.findFirst({
+                where: { id: invoiceId, advertiserId },
+                select: { id: true, advertiserId: true, documentPath: true, documentStatus: true, documentSha256: true },
+              }),
+            },
+            storage: {
+              getBucket: async id => { calls.push(["bucket", id]); return { id, public: false }; },
+              sign: async (...args) => { calls.push(["sign", ...args]); return signed; },
+            },
+          };
+          assert.equal(await issueDownload(deps), signed);
+          assert.deepEqual(calls, [["bucket", "invoices"], ["sign", "invoices", documentPath, 60]]);
+          calls.length = 0;
+          const other = "00000000-0000-4000-8000-000000000099";
+          await assert.rejects(issueDownload({ ...deps, advertiserId: other, principal: { role: "ADVERTISER", entityId: other } }), /INVOICE_DOCUMENT_UNAVAILABLE/);
+          await assert.rejects(issueDownload({ ...deps, invoiceId: paid.id }), /INVOICE_DOCUMENT_UNAVAILABLE/);
+          await assert.rejects(issueDownload({ ...deps, invoiceId: other }), /INVOICE_DOCUMENT_UNAVAILABLE/);
+          assert.deepEqual(calls, []);
+          assert.deepEqual(await peer.invoice.findUniqueOrThrow({ where: scope }), guarded);
+        } finally {
+          fs.rmSync(contractDir, { recursive: true, force: true });
+        }
+
       } finally {
         fs.rmSync(objectFile, { force: true });
         for (const entry of fs.readdirSync(directory)) {
@@ -356,6 +393,7 @@ async function verify() {
       }
     }
   }
+  console.log("TAD_INVOICE_PRISMA_DOWNLOAD_FIXTURE_PASS");
   console.log("TAD_INVOICE_DOCUMENT_ATOMIC_FILE_FIXTURE_PASS");
   console.log("TAD_INVOICE_DOCUMENT_IDENTITY_GUARD_FIXTURE_PASS");
   console.log("TAD_INVOICE_DOCUMENT_PROCESS_RECOVERY_FIXTURE_PASS");

@@ -102,12 +102,13 @@ async function verify() {
     const updated = await client.invoice.findUniqueOrThrow({ where: { id: created.id } });
     assert.equal(updated.pdfUrl, "PAID-prisma-fixture");
     assert.equal(updated.totalAmount, 118);
+    await sql("ALTER TABLE public.invoices ADD COLUMN document_sha256 TEXT CHECK (document_sha256 IS NULL OR document_sha256 ~ '^[0-9a-f]{64}$')");
     const schema = fs.readFileSync(path.join(api, "prisma/schema.prisma"), "utf8");
     const invoice = schema.match(/model Invoice \{[\s\S]*?\n\}/);
     assert.ok(invoice);
     assert.ok(!invoice[0].includes("documentPath"));
     const output = path.join(directory, "expanded-client");
-    const candidateSchema = schema.replace(invoice[0], invoice[0].replace("  pdfUrl", '  documentPath String? @map("document_path")\n  documentStatus String? @map("document_status")\n  pdfUrl')).replace(/generator client \{/, 'generator client {\n  output = ' + JSON.stringify(output));
+    const candidateSchema = schema.replace(invoice[0], invoice[0].replace("  pdfUrl", '  documentPath String? @map("document_path")\n  documentStatus String? @map("document_status")\n  documentSha256 String? @map("document_sha256")\n  pdfUrl')).replace(/generator client \{/, 'generator client {\n  output = ' + JSON.stringify(output));
     // Resolve the installed pnpm client from the API workspace, not /tmp.
     generationDirectory = fs.mkdtempSync(path.join(api, ".invoice-prisma-fixture-"));
     const schemaPath = path.join(generationDirectory, "candidate.prisma");
@@ -133,9 +134,9 @@ async function verify() {
     assert.equal(await sql("SELECT count(*) FROM invoices WHERE document_path IS NULL AND document_status IS NULL"), "4");
     // Candidate metadata publication only; no object storage calls.
     const scope = { id: created.id, advertiserId: owner };
-    const publish = async (dbClient, advertiserId) => {
+    const publish = async (dbClient, advertiserId, documentSha256 = null) => {
       const result = await dbClient.invoice.updateMany({
-        where: { id: created.id, advertiserId, documentStatus: "PENDING", documentPath },
+        where: { id: created.id, advertiserId, documentStatus: "PENDING", documentPath, documentSha256 },
         data: { documentStatus: "READY" },
       });
       return result.count;
@@ -158,20 +159,25 @@ async function verify() {
       const expected = Buffer.from("%PDF-fixture");
       const expectedHash = digest(expected);
       const objects = new Map();
-      await expanded.invoice.update({ where: scope, data: { documentStatus: "PENDING" } });
+      assert.equal(historical.documentSha256, null);
+      await assert.rejects(expanded.invoice.update({ where: scope, data: { documentSha256: "invalid" } }));
+      await expanded.invoice.update({ where: scope, data: { documentStatus: "PENDING", documentSha256: expectedHash } });
+      assert.equal(await publish(peer, owner, "0".repeat(64)), 0);
+      await client.invoice.update({ where: { id: created.id }, data: { status: "OVERDUE" } });
       async function recover(dbClient, advertiserId, interrupt) {
         const row = await dbClient.invoice.findFirst({ where: { id: created.id, advertiserId } });
         if (!row || row.documentPath !== documentPath || !["PENDING", "READY"].includes(row.documentStatus)) throw new Error("DOCUMENT_UNAVAILABLE");
+        if (!/^[0-9a-f]{64}$/.test(row.documentSha256 || "")) throw new Error("DOCUMENT_UNAVAILABLE");
         if (!objects.has(documentPath)) {
           if (row.documentStatus === "READY") throw new Error("DOCUMENT_MISSING");
           objects.set(documentPath, Buffer.from(expected));
         }
-        if (digest(objects.get(documentPath)) !== expectedHash) throw new Error("DOCUMENT_CONFLICT");
+        if (digest(objects.get(documentPath)) !== row.documentSha256) throw new Error("DOCUMENT_CONFLICT");
         if (interrupt === "after-upload") throw new Error("INTERRUPTED");
-        const count = await publish(dbClient, advertiserId);
+        const count = await publish(dbClient, advertiserId, row.documentSha256);
         if (interrupt === "after-commit") throw new Error("INTERRUPTED");
         const current = await dbClient.invoice.findFirst({ where: { id: created.id, advertiserId } });
-        if (current?.documentStatus !== "READY" || current.documentPath !== documentPath) throw new Error("DOCUMENT_UNAVAILABLE");
+        if (current?.documentStatus !== "READY" || current.documentPath !== documentPath || current.documentSha256 !== row.documentSha256) throw new Error("DOCUMENT_UNAVAILABLE");
         return count;
       }
       await assert.rejects(recover(peer, "00000000-0000-4000-8000-000000000099"), /DOCUMENT_UNAVAILABLE/);
@@ -189,6 +195,7 @@ async function verify() {
       await assert.rejects(recover(peer, owner), /DOCUMENT_MISSING/);
       const recovered = await peer.invoice.findUniqueOrThrow({ where: scope });
       assert.equal(recovered.documentStatus, "READY");
+      assert.equal(recovered.documentSha256, expectedHash);
       assert.equal(recovered.pdfUrl, "PAID-prisma-fixture");
       assert.equal(recovered.totalAmount, 118);
       assert.equal(recovered.status, "OVERDUE");
@@ -219,6 +226,7 @@ async function verify() {
       }
     }
   }
+  console.log("TAD_INVOICE_DOCUMENT_DURABLE_DIGEST_FIXTURE_PASS");
   console.log("TAD_INVOICE_DOCUMENT_RECOVERY_FIXTURE_PASS");
   console.log("TAD_INVOICE_DOCUMENT_CAS_FIXTURE_PASS");
   console.log("TAD_INVOICE_PRISMA_DUAL_COMPAT_FIXTURE_PASS");

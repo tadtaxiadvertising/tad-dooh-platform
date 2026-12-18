@@ -51,7 +51,6 @@ jobs:
           if [ -d packages/ui/src ]; then
             pnpm dlx prettier@3.9.10 --check "packages/ui/src/**/*.{ts,tsx}"
           fi
-          pnpm dlx prettier@3.9.10 apps/api/src/modules/auth/guards/private-invoice-storage.spec.ts
           pnpm dlx prettier@3.9.10 --check "apps/**/*.{ts,tsx}"
 
       - name: Lint (ESLint)

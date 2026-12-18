@@ -1,0 +1,46 @@
+name: Isolated health HTTP contract 988
+on:
+  push:
+    branches: [validation/988-http-contract]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NODE_ENV: test
+      ALLOW_DEV_BYPASS: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.34.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm --filter api exec prisma generate
+      - name: Health regression tests
+        run: pnpm --filter api exec jest --runInBand --runTestsByPath src/health/health.controller.spec.ts src/health/health-http.spec.ts
+      - name: API type check
+        run: pnpm --filter api exec tsc --noEmit
+      - name: Verify formatting and generate candidate
+        run: |
+          set -euo pipefail
+          file=apps/api/src/health/health-http.spec.ts
+          pnpm dlx prettier@3.9.10 --check apps/api/src/health/health.controller.spec.ts apps/api/src/health/health.controller.ts
+          pnpm dlx prettier@3.9.10 --write "$file"
+          pnpm dlx prettier@3.9.10 --check "$file"
+          git diff --check
+          git diff -- "$file"
+          mkdir -p /tmp/health-988
+          cp "$file" /tmp/health-988/
+          sha256sum "$file"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: health-988
+          path: /tmp/health-988/
+          retention-days: 3

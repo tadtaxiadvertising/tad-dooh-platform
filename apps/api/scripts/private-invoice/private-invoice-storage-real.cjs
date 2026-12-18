@@ -127,6 +127,40 @@ async function main() {
   denied(await files.upload(path, replacement, { upsert: false }));
   check(digest(Buffer.from(await success(await files.download(path)).arrayBuffer())) === hash, "Original bytes changed");
 
+  stage = "retry identical bytes without overwrite";
+  denied(await files.upload(path, bytes, { contentType: "application/pdf", upsert: false }));
+  check(digest(Buffer.from(await success(await files.download(path)).arrayBuffer())) === hash, "Retry changed original bytes");
+
+  stage = "privileged signer and signed token object scope";
+  const otherPath = other.id + "/" + randomUUID() + ".pdf";
+  const otherBytes = Buffer.from("%PDF-1.4\nother synthetic invoice\n%%EOF\n");
+  const otherHash = digest(otherBytes);
+  success(await files.upload(otherPath, otherBytes, { contentType: "application/pdf", upsert: false }));
+  check(hash !== otherHash, "Fixture documents must differ");
+  check(digest(Buffer.from(await success(await otherFiles.download(otherPath)).arrayBuffer())) === otherHash, "Second document not readable by owner");
+  denied(await ownerFiles.download(otherPath));
+  denied(await ownerFiles.createSignedUrl(otherPath, 60));
+
+  // The privileged SDK is the server-side signing boundary, not an authorization check.
+  const privileged = new URL(success(await files.createSignedUrl(path, 60)).signedUrl);
+  const second = new URL(success(await files.createSignedUrl(otherPath, 60)).signedUrl);
+  const signPrefix = "/storage/v1/object/sign/" + bucket + "/";
+  for (const [url, key, expectedHash] of [[privileged, path, hash], [second, otherPath, otherHash]]) {
+    check(url.origin === api.origin && url.pathname === signPrefix + key &&
+      url.searchParams.getAll("token").length === 1 &&
+      Boolean(url.searchParams.get("token")), "Unexpected privileged signed URL");
+    const response = await get(url);
+    check(response.status === 200, "Privileged signed URL must download");
+    check(digest(Buffer.from(await response.arrayBuffer())) === expectedHash, "Privileged signed bytes differ");
+  }
+  const wrongObject = new URL(privileged);
+  wrongObject.pathname = signPrefix + otherPath;
+  await rejectedResponse(wrongObject);
+  const reverse = new URL(second);
+  reverse.pathname = signPrefix + path;
+  await rejectedResponse(reverse);
+  console.log("PASS: privileged signed download, bidirectional token/object binding, duplicate retry preserves bytes");
+
   stage = "signed URL issuance and real download";
   const signed = new URL(success(await ownerFiles.createSignedUrl(path, 10)).signedUrl);
   check(

@@ -101,8 +101,6 @@ async function verify() {
     assert.equal(updated.pdfUrl, "PAID-prisma-fixture");
     assert.equal(updated.totalAmount, 118);
     assert.equal(await sql("SELECT count(*) FROM invoices WHERE document_path IS NULL AND document_status IS NULL"), "5");
-    console.log("TAD_INVOICE_PRISMA_LEGACY_COMPAT_FIXTURE_PASS");
-    console.log("TAD_INVOICE_DOCUMENT_EXPAND_FIXTURE_PASS");
   } finally {
     try {
       if (client) await client.$disconnect();
@@ -110,10 +108,16 @@ async function verify() {
       try {
         await docker(["rm","-f",name]).catch(e => { if (!String(e.stderr).includes("No such container")) throw e; });
       } finally {
-        fs.rmSync(directory, { recursive: true, force: true });
+        for (const entry of fs.readdirSync(socket)) {
+          fs.unlinkSync(path.join(socket, entry));
+        }
+        fs.rmdirSync(socket);
+        fs.rmdirSync(directory);
       }
     }
   }
+  console.log("TAD_INVOICE_PRISMA_LEGACY_COMPAT_FIXTURE_PASS");
+  console.log("TAD_INVOICE_DOCUMENT_EXPAND_FIXTURE_PASS");
 }
 if (process.argv.length !== 3 || process.argv[2] !== "--isolated-docker") throw new Error("Explicit isolated fixture mode required");
 verify().catch(e => { console.error(e.message); process.exitCode = 1; });

@@ -9,6 +9,8 @@ export interface Dependencies {
       id: string;
       advertiserId: string;
       documentPath: string | null;
+      documentStatus: string | null;
+      documentSha256: string | null;
     } | null>;
   };
   storage: {
@@ -62,7 +64,10 @@ export async function issueDownload({
     !invoice ||
     invoice.id !== invoiceId ||
     invoice.advertiserId !== advertiserId ||
-    invoice.documentPath !== path
+    invoice.documentPath !== path ||
+    invoice.documentStatus !== "READY" ||
+    typeof invoice.documentSha256 !== "string" ||
+    !/^[0-9a-f]{64}$/.test(invoice.documentSha256)
   )
     deny();
   const bucket = await guarded(() => storage.getBucket("invoices"));

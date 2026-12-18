@@ -73,9 +73,7 @@ describe("Private invoice Storage SDK candidate", () => {
 
   it("uses the SDK to request a scoped 60-second URL", async () => {
     const { calls, deps } = fixture();
-    expect(await issueDownload(deps)).toBe(
-      origin + signPath + "?token=synthetic",
-    );
+    expect(await issueDownload(deps)).toBe(origin + signPath + "?token=synthetic");
     expect(calls).toEqual(["GET " + bucketPath, "POST " + signPath]);
   });
 

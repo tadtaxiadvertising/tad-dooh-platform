@@ -45,10 +45,6 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Generate canonical invoice format candidate (temporary diagnostic)
-        run: |
-          set -euo pipefail
-          pnpm dlx prettier@3.9.10 apps/api/scripts/private-invoice/private-invoice-contract.ts
       - name: Format check (prettier)
         run: |
           set -euo pipefail

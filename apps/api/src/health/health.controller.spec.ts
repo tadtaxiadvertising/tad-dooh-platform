@@ -127,26 +127,41 @@ describe("HealthController master-sync readiness", () => {
 describe("HealthController authorization", () => {
   const reflector = new Reflector();
   const guard = new RolesGuard(reflector);
-  const context = (role?: UserRole) => ({
-    getHandler: () => HealthController.prototype.dbMetrics,
-    getClass: () => HealthController,
-    switchToHttp: () => ({ getRequest: () => ({ user: role ? { role } : undefined }) }),
-  }) as unknown as ExecutionContext;
+  const context = (role?: UserRole) =>
+    ({
+      getHandler: () => HealthController.prototype.dbMetrics,
+      getClass: () => HealthController,
+      switchToHttp: () => ({
+        getRequest: () => ({ user: role ? { role } : undefined }),
+      }),
+    }) as unknown as ExecutionContext;
 
   it("requires ADMIN and does not bypass authentication", () => {
-    expect(reflector.get(IS_PUBLIC_KEY, HealthController.prototype.dbMetrics)).toBeUndefined();
-    expect(reflector.get(ROLES_KEY, HealthController.prototype.dbMetrics)).toEqual([UserRole.ADMIN]);
+    expect(
+      reflector.get(IS_PUBLIC_KEY, HealthController.prototype.dbMetrics),
+    ).toBeUndefined();
+    expect(
+      reflector.get(ROLES_KEY, HealthController.prototype.dbMetrics),
+    ).toEqual([UserRole.ADMIN]);
   });
 
-  it.each([undefined, UserRole.DRIVER, UserRole.ADVERTISER])("denies non-admin role %p", (role) => {
-    expect(() => guard.canActivate(context(role))).toThrow();
-  });
+  it.each([undefined, UserRole.DRIVER, UserRole.ADVERTISER])(
+    "denies non-admin role %p",
+    (role) => {
+      expect(() => guard.canActivate(context(role))).toThrow();
+    },
+  );
 
   it("allows ADMIN", () => {
     expect(guard.canActivate(context(UserRole.ADMIN))).toBe(true);
   });
 
-  it.each(["check", "checkReady", "checkFull"] as const)("keeps %s public", (method) => {
-    expect(reflector.get(IS_PUBLIC_KEY, HealthController.prototype[method])).toBe(true);
-  });
+  it.each(["check", "checkReady", "checkFull"] as const)(
+    "keeps %s public",
+    (method) => {
+      expect(
+        reflector.get(IS_PUBLIC_KEY, HealthController.prototype[method]),
+      ).toBe(true);
+    },
+  );
 });

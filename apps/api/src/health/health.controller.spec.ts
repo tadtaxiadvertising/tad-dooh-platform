@@ -1,3 +1,8 @@
+import { Reflector } from "@nestjs/core";
+import type { ExecutionContext } from "@nestjs/common";
+import { IS_PUBLIC_KEY } from "../modules/auth/decorators/public.decorator";
+import { ROLES_KEY, UserRole } from "../modules/auth/decorators/roles.decorator";
+import { RolesGuard } from "../modules/auth/guards/roles.guard";
 import { ServiceUnavailableException } from "@nestjs/common";
 import { PrismaService } from "../modules/prisma/prisma.service";
 import { HealthController } from "./health.controller";
@@ -116,5 +121,32 @@ describe("HealthController master-sync readiness", () => {
     await expect(controller.checkReady()).rejects.toBeInstanceOf(
       ServiceUnavailableException,
     );
+  });
+});
+
+describe("HealthController authorization", () => {
+  const reflector = new Reflector();
+  const guard = new RolesGuard(reflector);
+  const context = (role?: UserRole) => ({
+    getHandler: () => HealthController.prototype.dbMetrics,
+    getClass: () => HealthController,
+    switchToHttp: () => ({ getRequest: () => ({ user: role ? { role } : undefined }) }),
+  }) as unknown as ExecutionContext;
+
+  it("requires ADMIN and does not bypass authentication", () => {
+    expect(reflector.get(IS_PUBLIC_KEY, HealthController.prototype.dbMetrics)).toBeUndefined();
+    expect(reflector.get(ROLES_KEY, HealthController.prototype.dbMetrics)).toEqual([UserRole.ADMIN]);
+  });
+
+  it.each([undefined, UserRole.DRIVER, UserRole.ADVERTISER])("denies non-admin role %p", (role) => {
+    expect(() => guard.canActivate(context(role))).toThrow();
+  });
+
+  it("allows ADMIN", () => {
+    expect(guard.canActivate(context(UserRole.ADMIN))).toBe(true);
+  });
+
+  it.each(["check", "checkReady", "checkFull"] as const)("keeps %s public", (method) => {
+    expect(reflector.get(IS_PUBLIC_KEY, HealthController.prototype[method])).toBe(true);
   });
 });

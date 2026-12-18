@@ -1,0 +1,83 @@
+name: Private invoice Storage (isolated)
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/api/scripts/private-invoice/**'
+      - 'apps/api/src/modules/auth/guards/private-invoice*'
+      - 'apps/api/package.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/private-invoice-storage.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  storage:
+    name: Real private Storage fixture
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v3
+        with:
+          version: '10.34.9'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: '3.4.0'
+
+      - name: Exercise disposable local Storage
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY
+          fixture="$(mktemp -d "$RUNNER_TEMP/tad-storage.XXXXXX")"
+          cleanup() {
+            local result=$?
+            trap - EXIT
+            if [ -d "$fixture/supabase" ]; then
+              if ! (cd "$fixture" && supabase stop --no-backup > /dev/null 2>&1); then
+                echo "::error::Disposable stack cleanup failed"
+                result=1
+              fi
+            fi
+            rm -rf -- "$fixture"
+            exit "$result"
+          }
+          trap cleanup EXIT
+          cd "$fixture"
+          supabase --version
+          supabase init --help > /dev/null
+          supabase start --help > /dev/null
+          supabase status --help > /dev/null
+          supabase stop --help > /dev/null
+          if ! supabase init > "$fixture/init.log" 2>&1; then
+            echo "::error::Local Supabase init failed"
+            exit 1
+          fi
+          if ! supabase start -x realtime,imgproxy,postgres-meta,studio,edge-runtime,logflare,vector,supavisor > "$fixture/start.log" 2>&1; then
+            echo "::error::Local Supabase startup failed (health checks retained)"
+            exit 1
+          fi
+          if ! supabase status -o json > "$fixture/status.json" 2> "$fixture/status.log"; then
+            echo "::error::Local status failed"
+            exit 1
+          fi
+          # Image versions only; never print configuration, keys or signed URLs.
+          docker ps --format '{{.Image}}' | sort
+          cd "$GITHUB_WORKSPACE"
+          node apps/api/scripts/private-invoice/private-invoice-storage-real.cjs "$fixture/status.json"

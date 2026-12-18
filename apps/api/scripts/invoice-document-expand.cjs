@@ -213,12 +213,33 @@ async function verify() {
           const row = await db.invoice.findFirstOrThrow({ where: { id, advertiserId: owner } });
           assert.equal(row.documentPath, owner + "/" + id + ".pdf");
           assert.match(row.documentSha256, /^[0-9a-f]{64}$/);
-          if (mode === "upload") {
+          if (["upload", "partial", "writer"].includes(mode)) {
             assert.equal(row.documentStatus, "PENDING");
             const bytes = Buffer.from("%PDF-fixture");
             assert.equal(createHash("sha256").update(bytes).digest("hex"), row.documentSha256);
-            const fd = fs.openSync(file, "wx", 0o600);
-            try { fs.writeFileSync(fd, bytes); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+            const temp = file + "." + process.pid + ".tmp";
+            const fd = fs.openSync(temp, "wx", 0o600);
+            try {
+              if (mode === "partial") {
+                fs.writeFileSync(fd, bytes.subarray(0, 4));
+                fs.fsyncSync(fd);
+                process.kill(process.pid, "SIGKILL");
+              }
+              fs.writeFileSync(fd, bytes);
+              fs.fsyncSync(fd);
+            } finally { fs.closeSync(fd); }
+            try {
+              assert.equal(createHash("sha256").update(fs.readFileSync(temp)).digest("hex"), row.documentSha256);
+              let created = true;
+              try { fs.linkSync(temp, file); } catch (e) {
+                if (e.code !== "EEXIST") throw e;
+                created = false;
+              }
+              assert.equal(createHash("sha256").update(fs.readFileSync(file)).digest("hex"), row.documentSha256);
+              const dir = fs.openSync(require("node:path").dirname(file), "r");
+              try { fs.fsyncSync(dir); } finally { fs.closeSync(dir); }
+              if (mode === "writer") { console.log(created ? "CREATED" : "EXISTS"); return; }
+            } finally { fs.unlinkSync(temp); }
             process.kill(process.pid, "SIGKILL");
           }
           assert.ok(["PENDING", "READY"].includes(row.documentStatus));
@@ -238,6 +259,18 @@ async function verify() {
       `;
       const runChild = mode => exec(process.execPath, ["-e", child, output, url.href, owner, created.id, objectFile, mode], { timeout: 20000 });
       try {
+        await assert.rejects(runChild("partial"), e => e.signal === "SIGKILL" && !e.killed);
+        assert.equal(fs.existsSync(objectFile), false);
+        assert.equal((await peer.invoice.findUniqueOrThrow({ where: scope })).documentStatus, "PENDING");
+        const stale = fs.readdirSync(directory).filter(name => /^document-fixture\.pdf\.\d+\.tmp$/.test(name));
+        assert.equal(stale.length, 1);
+        assert.equal(fs.readFileSync(path.join(directory, stale[0])).length, 4);
+        await assert.rejects(runChild("commit"), e => e.code === 1);
+        assert.equal((await peer.invoice.findUniqueOrThrow({ where: scope })).documentStatus, "PENDING");
+        const writers = await Promise.all([runChild("writer"), runChild("writer")]);
+        assert.deepEqual(writers.map(x => x.stdout.trim()).sort(), ["CREATED", "EXISTS"]);
+        assert.equal(digest(fs.readFileSync(objectFile)), expectedHash);
+        fs.unlinkSync(path.join(directory, stale[0]));
         await assert.rejects(runChild("upload"), e => e.signal === "SIGKILL" && !e.killed);
         assert.equal((await peer.invoice.findUniqueOrThrow({ where: scope })).documentStatus, "PENDING");
         await assert.rejects(runChild("commit"), e => e.signal === "SIGKILL" && !e.killed);
@@ -292,6 +325,9 @@ async function verify() {
         assert.equal(guarded.totalAmount, 118);
       } finally {
         fs.rmSync(objectFile, { force: true });
+        for (const entry of fs.readdirSync(directory)) {
+          if (/^document-fixture\.pdf\.\d+\.tmp$/.test(entry)) fs.unlinkSync(path.join(directory, entry));
+        }
       }
     } finally {
       await peer.$disconnect();
@@ -320,6 +356,7 @@ async function verify() {
       }
     }
   }
+  console.log("TAD_INVOICE_DOCUMENT_ATOMIC_FILE_FIXTURE_PASS");
   console.log("TAD_INVOICE_DOCUMENT_IDENTITY_GUARD_FIXTURE_PASS");
   console.log("TAD_INVOICE_DOCUMENT_PROCESS_RECOVERY_FIXTURE_PASS");
   console.log("TAD_INVOICE_DOCUMENT_DURABLE_DIGEST_FIXTURE_PASS");

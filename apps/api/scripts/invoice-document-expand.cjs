@@ -54,6 +54,25 @@ async function verify() {
     await assert.rejects(sql(candidate.replace("COMMIT;", "SELECT 1/0; COMMIT;")), /division by zero/);
     assert.equal(await columns(),"0");
     assert.equal(await snapshot(),before);
+    // Synchronize on a real granted lock, not an arbitrary startup delay.
+    const holder = sql("BEGIN; LOCK TABLE public.invoices IN ACCESS SHARE MODE; SELECT pg_sleep(8); COMMIT;").then(() => null, error => error);
+    try {
+      let locked = false;
+      for (let i = 0; i < 40; i++) {
+        if (await sql("SELECT count(*) FROM pg_locks WHERE relation='public.invoices'::regclass AND mode='AccessShareLock' AND granted AND pid<>pg_backend_pid()") === "1") {
+          locked = true;
+          break;
+        }
+        await delay(50);
+      }
+      assert.ok(locked, "concurrent lock acquired");
+      await assert.rejects(sql(candidate), /canceling statement due to lock timeout/);
+      assert.equal(await columns(),"0");
+      assert.equal(await snapshot(),before);
+    } finally {
+      const failure = await holder;
+      if (failure) throw failure;
+    }
     await sql(candidate);
     assert.equal(await columns(),"2");
     assert.equal(await snapshot(),before);

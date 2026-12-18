@@ -131,6 +131,31 @@ async function verify() {
     await expanded.invoice.update({ where: { id: created.id }, data: { documentStatus: "PENDING" } });
     assert.equal((await client.invoice.findUniqueOrThrow({ where: { id: created.id } })).totalAmount, 118);
     assert.equal(await sql("SELECT count(*) FROM invoices WHERE document_path IS NULL AND document_status IS NULL"), "4");
+    // Candidate metadata publication only; no object storage calls.
+    const scope = { id: created.id, advertiserId: owner };
+    const publish = async (dbClient, advertiserId) => {
+      const result = await dbClient.invoice.updateMany({
+        where: { id: created.id, advertiserId, documentStatus: "PENDING", documentPath },
+        data: { documentStatus: "READY" },
+      });
+      return result.count;
+    };
+    const peer = new ExpandedClient({ datasources: { db: { url: url.href } } });
+    try {
+      assert.equal(await publish(peer, "00000000-0000-4000-8000-000000000099"), 0);
+      const outcomes = await Promise.all([publish(expanded, owner), publish(peer, owner)]);
+      assert.deepEqual(outcomes.sort(), [0, 1]);
+      assert.equal(await publish(peer, owner), 0);
+      const persisted = await peer.invoice.findUniqueOrThrow({ where: scope });
+      assert.equal(persisted.documentPath, documentPath);
+      assert.equal(persisted.documentStatus, "READY");
+      assert.equal(persisted.pdfUrl, "PAID-prisma-fixture");
+      assert.equal(persisted.totalAmount, 118);
+      assert.equal(persisted.status, "OVERDUE");
+    } finally {
+      await peer.$disconnect();
+    }
+
   } finally {
     try {
       try {
@@ -154,6 +179,7 @@ async function verify() {
       }
     }
   }
+  console.log("TAD_INVOICE_DOCUMENT_CAS_FIXTURE_PASS");
   console.log("TAD_INVOICE_PRISMA_DUAL_COMPAT_FIXTURE_PASS");
   console.log("TAD_INVOICE_PRISMA_LEGACY_COMPAT_FIXTURE_PASS");
   console.log("TAD_INVOICE_DOCUMENT_EXPAND_FIXTURE_PASS");

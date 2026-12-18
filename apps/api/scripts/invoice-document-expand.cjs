@@ -106,7 +106,9 @@ async function verify() {
       if (client) await client.$disconnect();
     } finally {
       try {
-        await docker(["rm","-f",name]).catch(e => { if (!String(e.stderr).includes("No such container")) throw e; });
+        // Stop PostgreSQL gracefully so its own user removes the Unix socket.
+        await docker(["stop", "--time", "20", name], 30000).catch(e => { if (!String(e.stderr).includes("No such container")) throw e; });
+        await docker(["rm", "-f", name]).catch(e => { if (!String(e.stderr).includes("No such container")) throw e; });
       } finally {
         for (const entry of fs.readdirSync(socket)) {
           fs.unlinkSync(path.join(socket, entry));

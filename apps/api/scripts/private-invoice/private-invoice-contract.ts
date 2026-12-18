@@ -16,8 +16,7 @@ export interface Dependencies {
     sign(bucket: string, path: string, ttl: number): Promise<unknown>;
   };
 }
-const UUID =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function deny(): never {
   throw new Error("INVOICE_DOCUMENT_UNAVAILABLE");
 }

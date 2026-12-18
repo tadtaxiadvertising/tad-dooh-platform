@@ -24,7 +24,9 @@ describe("Private invoice Storage SDK candidate", () => {
         expect(JSON.parse(String(init?.body))).toEqual({ expiresIn: 60 });
         return Response.json(
           signStatus === 200
-            ? { signedURL: "/object/sign/invoices/" + path + "?token=synthetic" }
+            ? {
+                signedURL: "/object/sign/invoices/" + path + "?token=synthetic",
+              }
             : { message: "Not found", statusCode: "404" },
           { status: signStatus },
         );
@@ -73,7 +75,9 @@ describe("Private invoice Storage SDK candidate", () => {
 
   it("uses the SDK to request a scoped 60-second URL", async () => {
     const { calls, deps } = fixture();
-    expect(await issueDownload(deps)).toBe(origin + signPath + "?token=synthetic");
+    expect(await issueDownload(deps)).toBe(
+      origin + signPath + "?token=synthetic",
+    );
     expect(calls).toEqual(["GET " + bucketPath, "POST " + signPath]);
   });
 

@@ -248,6 +248,48 @@ async function verify() {
         assert.equal(final.pdfUrl, "PAID-prisma-fixture");
         assert.equal(final.totalAmount, 118);
         assert.equal(final.status, "OVERDUE");
+        // Install the candidate guard only after earlier fault-injection scenarios.
+        await sql(`
+          CREATE FUNCTION public.fixture_invoice_identity_guard() RETURNS trigger LANGUAGE plpgsql AS $guard$
+          BEGIN
+            IF OLD.document_sha256 IS NOT NULL AND
+              (NEW.document_sha256 IS DISTINCT FROM OLD.document_sha256 OR
+               NEW.document_path IS DISTINCT FROM OLD.document_path OR
+               NEW.advertiser_id IS DISTINCT FROM OLD.advertiser_id OR
+               NEW.id IS DISTINCT FROM OLD.id) THEN
+              RAISE EXCEPTION 'DOCUMENT_IDENTITY_IMMUTABLE';
+            END IF;
+            IF OLD.document_status = 'READY' AND NEW.document_status IS DISTINCT FROM 'READY' THEN
+              RAISE EXCEPTION 'DOCUMENT_STATE_IMMUTABLE';
+            END IF;
+            IF NEW.document_status = 'READY' AND
+              (NEW.document_sha256 IS NULL OR NEW.document_path IS DISTINCT FROM NEW.advertiser_id::text || '/' || NEW.id::text || '.pdf') THEN
+              RAISE EXCEPTION 'DOCUMENT_IDENTITY_REQUIRED';
+            END IF;
+            RETURN NEW;
+          END;
+          $guard$;
+          CREATE TRIGGER fixture_invoice_identity_guard BEFORE INSERT OR UPDATE ON public.invoices
+          FOR EACH ROW EXECUTE FUNCTION public.fixture_invoice_identity_guard();
+        `);
+        for (const data of [
+          { documentSha256: "0".repeat(64) },
+          { documentSha256: null },
+          { documentPath: "other.pdf" },
+          { documentStatus: "PENDING" },
+          { documentStatus: null },
+        ]) {
+          await assert.rejects(peer.invoice.update({ where: scope, data }), /DOCUMENT_(IDENTITY|STATE)_IMMUTABLE/);
+        }
+        await assert.rejects(expanded.invoice.update({ where: { id: paid.id }, data: { documentStatus: "READY" } }), /DOCUMENT_IDENTITY_REQUIRED/);
+        await client.invoice.update({ where: { id: created.id }, data: { status: "PAID" } });
+        const guarded = await peer.invoice.findUniqueOrThrow({ where: scope });
+        assert.equal(guarded.status, "PAID");
+        assert.equal(guarded.documentStatus, "READY");
+        assert.equal(guarded.documentSha256, expectedHash);
+        assert.equal(guarded.documentPath, documentPath);
+        assert.equal(guarded.pdfUrl, "PAID-prisma-fixture");
+        assert.equal(guarded.totalAmount, 118);
       } finally {
         fs.rmSync(objectFile, { force: true });
       }
@@ -278,6 +320,7 @@ async function verify() {
       }
     }
   }
+  console.log("TAD_INVOICE_DOCUMENT_IDENTITY_GUARD_FIXTURE_PASS");
   console.log("TAD_INVOICE_DOCUMENT_PROCESS_RECOVERY_FIXTURE_PASS");
   console.log("TAD_INVOICE_DOCUMENT_DURABLE_DIGEST_FIXTURE_PASS");
   console.log("TAD_INVOICE_DOCUMENT_RECOVERY_FIXTURE_PASS");

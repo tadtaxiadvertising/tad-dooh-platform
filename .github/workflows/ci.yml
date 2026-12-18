@@ -167,6 +167,12 @@ jobs:
           set -euo pipefail
           node apps/api/scripts/payment-evidence-prisma.cjs --isolated-docker
 
+      - name: Invoice document expansion PostgreSQL candidate
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          node apps/api/scripts/invoice-document-expand.cjs --isolated-docker
+
       - name: Subscription billing identity candidate PostgreSQL contract
         timeout-minutes: 8
         run: |

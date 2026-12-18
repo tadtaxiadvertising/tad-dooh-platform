@@ -23,7 +23,7 @@ async function verify() {
   let expanded;
   let generationDirectory;
   try {
-    await docker(["run", "--rm", "-d", "--network", "none", "--name", name, "--mount", "type=bind,source=" + socket + ",target=/var/run/postgresql", "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "-e", "POSTGRES_DB=" + db, "postgres:16"], 180000);
+    await docker(["run", "-d", "--network", "none", "--name", name, "--mount", "type=bind,source=" + socket + ",target=/var/run/postgresql", "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "-e", "POSTGRES_DB=" + db, "postgres:16"], 180000);
     let ready = false;
     for (let i = 0; i < 120; i++) {
       try { ready = await sql("SELECT current_database() || ':' || current_setting('listen_addresses')") === db + ":*"; } catch {}

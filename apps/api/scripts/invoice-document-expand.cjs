@@ -5,6 +5,7 @@ const { promisify } = require("node:util");
 const { randomUUID } = require("node:crypto");
 const { setTimeout: delay } = require("node:timers/promises");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const exec = promisify(execFile);
 const name = "tad-invoice-doc-" + randomUUID();
@@ -15,8 +16,12 @@ async function sql(s) {
   return (await docker(["exec", name, "psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", db, "-c", s])).stdout.trim();
 }
 async function verify() {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "tad-invoice-"));
+  const socket = path.join(directory, "sock");
+  fs.mkdirSync(socket);
+  let client;
   try {
-    await docker(["run", "--rm", "-d", "--network", "none", "--name", name, "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "-e", "POSTGRES_DB=" + db, "postgres:16"], 180000);
+    await docker(["run", "--rm", "-d", "--network", "none", "--name", name, "--mount", "type=bind,source=" + socket + ",target=/var/run/postgresql", "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "-e", "POSTGRES_DB=" + db, "postgres:16"], 180000);
     let ready = false;
     for (let i = 0; i < 120; i++) {
       try { ready = await sql("SELECT current_database() || ':' || current_setting('listen_addresses')") === db + ":*"; } catch {}
@@ -80,10 +85,41 @@ async function verify() {
     assert.equal(await sql("SELECT count(*) FROM invoices WHERE document_path IS NULL AND document_status IS NULL"),"3");
     await sql(insert(5,"PENDING","NULL"));
     assert.equal(await sql("SELECT count(*) FROM invoices WHERE document_path IS NULL AND document_status IS NULL"),"4");
-    console.log("TAD_INVOICE_DOCUMENT_EXPAND_FIXTURE_PASS");
+    const url = new URL("postgresql://postgres@localhost/" + db);
+    url.searchParams.set("host", socket);
+    url.searchParams.set("sslmode", "disable");
+    process.env.DATABASE_URL = url.href;
+    const { PrismaClient } = require("@prisma/client");
+    client = new PrismaClient({ datasources: { db: { url: url.href } } });
+    const paid = await client.invoice.findUniqueOrThrow({ where: { id: "00000000-0000-4000-8000-000000000002" } });
+    assert.equal(paid.pdfUrl, "PAID-synthetic");
+    assert.equal(paid.totalAmount, 118);
+    assert.equal(paid.status, "PAID");
+    const created = await client.invoice.create({ data: { advertiserId: owner, dueDate: new Date(), subtotal: 100, taxAmount: 18, totalAmount: 118, status: "PENDING" } });
+    await client.invoice.update({ where: { id: created.id }, data: { status: "PAID", pdfUrl: "PAID-prisma-fixture" } });
+    const updated = await client.invoice.findUniqueOrThrow({ where: { id: created.id } });
+    assert.equal(updated.pdfUrl, "PAID-prisma-fixture");
+    assert.equal(updated.totalAmount, 118);
+    assert.equal(await sql("SELECT count(*) FROM invoices WHERE document_path IS NULL AND document_status IS NULL"), "5");
   } finally {
-    await docker(["rm","-f",name]).catch(e => { if (!String(e.stderr).includes("No such container")) throw e; });
+    try {
+      if (client) await client.$disconnect();
+    } finally {
+      try {
+        // Stop PostgreSQL gracefully so its own user removes the Unix socket.
+        await docker(["stop", "--time", "20", name], 30000).catch(e => { if (!String(e.stderr).includes("No such container")) throw e; });
+        await docker(["rm", "-f", name]).catch(e => { if (!String(e.stderr).includes("No such container")) throw e; });
+      } finally {
+        for (const entry of fs.readdirSync(socket)) {
+          fs.unlinkSync(path.join(socket, entry));
+        }
+        fs.rmdirSync(socket);
+        fs.rmdirSync(directory);
+      }
+    }
   }
+  console.log("TAD_INVOICE_PRISMA_LEGACY_COMPAT_FIXTURE_PASS");
+  console.log("TAD_INVOICE_DOCUMENT_EXPAND_FIXTURE_PASS");
 }
 if (process.argv.length !== 3 || process.argv[2] !== "--isolated-docker") throw new Error("Explicit isolated fixture mode required");
 verify().catch(e => { console.error(e.message); process.exitCode = 1; });

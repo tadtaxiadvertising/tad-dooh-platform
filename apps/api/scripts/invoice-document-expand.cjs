@@ -1,0 +1,70 @@
+"use strict";
+const assert = require("node:assert/strict");
+const { execFile } = require("node:child_process");
+const { promisify } = require("node:util");
+const { randomUUID } = require("node:crypto");
+const { setTimeout: delay } = require("node:timers/promises");
+const fs = require("node:fs");
+const path = require("node:path");
+const exec = promisify(execFile);
+const name = "tad-invoice-doc-" + randomUUID();
+const db = "tad_invoice_doc_fixture";
+const api = path.resolve(__dirname, "..");
+const docker = (args, timeout = 30000) => exec("docker", ["--host", "unix:///var/run/docker.sock", ...args], { timeout, maxBuffer: 4194304 });
+async function sql(s) {
+  return (await docker(["exec", name, "psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", db, "-c", s])).stdout.trim();
+}
+async function verify() {
+  try {
+    await docker(["run", "--rm", "-d", "--network", "none", "--name", name, "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "-e", "POSTGRES_DB=" + db, "postgres:16"], 180000);
+    let ready = false;
+    for (let i = 0; i < 120; i++) {
+      try { ready = await sql("SELECT current_database() || ':' || current_setting('listen_addresses')") === db + ":*"; } catch {}
+      if (ready) break;
+      await delay(500);
+    }
+    assert.ok(ready, "fixture readiness");
+    const diff = await exec(process.execPath, [require.resolve("prisma/build/index.js"), "migrate", "diff", "--from-empty", "--to-schema-datamodel", path.join(api, "prisma/schema.prisma"), "--script"], { cwd: api, env: {...process.env, DATABASE_URL: "postgresql://fixture@127.0.0.1:1/fixture"}, timeout: 60000, maxBuffer: 4194304 });
+    const statements = diff.stdout.split(";").map(s => s.split("\n").filter(l => !l.trim().startsWith("--")).join("\n").trim()).filter(Boolean);
+    const tables = ["advertisers", "invoices"];
+    const ddl = tables.map(t => {
+      const matches = statements.filter(s => s.startsWith('CREATE TABLE "' + t + '" ('));
+      assert.equal(matches.length, 1);
+      return matches[0];
+    });
+    for (const s of statements) {
+      const index = s.match(/^CREATE (?:UNIQUE )?INDEX "[^"]+" ON "([^"]+)"/);
+      const fk = s.match(/^ALTER TABLE "([^"]+)" ADD CONSTRAINT .* REFERENCES "([^"]+)"/);
+      if ((index && tables.includes(index[1])) || (fk && tables.includes(fk[1]) && tables.includes(fk[2]))) ddl.push(s);
+    }
+    await sql(ddl.join(";\n") + ";");
+    const owner = "00000000-0000-4000-8000-000000000001";
+    await sql("INSERT INTO advertisers (id,company_name,contact_name,email,updated_at) VALUES ('" + owner + "','Fixture','Contact','fixture@example.invalid',now())");
+    const insert = (n, status, ref) => "INSERT INTO invoices (id,advertiser_id,issue_date,due_date,subtotal,tax_amount,total_amount,status,pdf_url,updated_at) VALUES ('00000000-0000-4000-8000-" + String(n).padStart(12,"0") + "','" + owner + "',now(),now(),100,18,118,'" + status + "'," + ref + ",now())";
+    await sql(insert(2,"PAID","'PAID-synthetic'") + ";" + insert(3,"PROFORMA","'PROFORMA-synthetic'") + ";" + insert(4,"PENDING","NULL"));
+    const snapshot = () => sql("SELECT jsonb_agg(to_jsonb(i)-'document_path'-'document_status' ORDER BY id)::text FROM invoices i");
+    const before = await snapshot();
+    const indexes = () => sql("SELECT indexdef FROM pg_indexes WHERE schemaname='public' AND tablename='invoices' ORDER BY indexname");
+    const oldIndexes = await indexes();
+    const candidate = fs.readFileSync(path.join(api,"../../docs/architecture/fixtures/invoice-document-expand-726.sql"),"utf8");
+    const columns = () => sql("SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='invoices' AND column_name IN ('document_path','document_status')");
+    assert.equal(await columns(),"0");
+    // Force an error after DDL inside its transaction; connection exit rolls back.
+    assert.ok(candidate.includes("COMMIT;"));
+    await assert.rejects(sql(candidate.replace("COMMIT;", "SELECT 1/0; COMMIT;")), /division by zero/);
+    assert.equal(await columns(),"0");
+    assert.equal(await snapshot(),before);
+    await sql(candidate);
+    assert.equal(await columns(),"2");
+    assert.equal(await snapshot(),before);
+    assert.equal(await indexes(),oldIndexes);
+    assert.equal(await sql("SELECT count(*) FROM invoices WHERE document_path IS NULL AND document_status IS NULL"),"3");
+    await sql(insert(5,"PENDING","NULL"));
+    assert.equal(await sql("SELECT count(*) FROM invoices WHERE document_path IS NULL AND document_status IS NULL"),"4");
+    console.log("TAD_INVOICE_DOCUMENT_EXPAND_FIXTURE_PASS");
+  } finally {
+    await docker(["rm","-f",name]).catch(e => { if (!String(e.stderr).includes("No such container")) throw e; });
+  }
+}
+if (process.argv.length !== 3 || process.argv[2] !== "--isolated-docker") throw new Error("Explicit isolated fixture mode required");
+verify().catch(e => { console.error(e.message); process.exitCode = 1; });

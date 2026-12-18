@@ -21,6 +21,7 @@ async function verify() {
   fs.mkdirSync(socket);
   let client;
   let expanded;
+  let generationDirectory;
   try {
     await docker(["run", "--rm", "-d", "--network", "none", "--name", name, "--mount", "type=bind,source=" + socket + ",target=/var/run/postgresql", "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "-e", "POSTGRES_DB=" + db, "postgres:16"], 180000);
     let ready = false;
@@ -107,7 +108,9 @@ async function verify() {
     assert.ok(!invoice[0].includes("documentPath"));
     const output = path.join(directory, "expanded-client");
     const candidateSchema = schema.replace(invoice[0], invoice[0].replace("  pdfUrl", '  documentPath String? @map("document_path")\n  documentStatus String? @map("document_status")\n  pdfUrl')).replace(/generator client \{/, 'generator client {\n  output = ' + JSON.stringify(output));
-    const schemaPath = path.join(directory, "candidate.prisma");
+    // Resolve the installed pnpm client from the API workspace, not /tmp.
+    generationDirectory = fs.mkdtempSync(path.join(api, ".invoice-prisma-fixture-"));
+    const schemaPath = path.join(generationDirectory, "candidate.prisma");
     fs.writeFileSync(schemaPath, candidateSchema);
     await exec(process.execPath, [require.resolve("prisma/build/index.js"), "generate", "--schema", schemaPath], { cwd: api, env: {...process.env, PRISMA_GENERATE_SKIP_AUTOINSTALL: "true"}, timeout: 60000, maxBuffer: 4194304 });
     const { PrismaClient: ExpandedClient } = require(output);
@@ -146,7 +149,7 @@ async function verify() {
         }
         fs.rmdirSync(socket);
         fs.rmSync(path.join(directory, "expanded-client"), { recursive: true, force: true });
-        fs.rmSync(path.join(directory, "candidate.prisma"), { force: true });
+        if (generationDirectory) fs.rmSync(generationDirectory, { recursive: true, force: true });
         fs.rmdirSync(directory);
       }
     }

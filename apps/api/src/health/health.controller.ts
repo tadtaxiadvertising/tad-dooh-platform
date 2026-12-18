@@ -1,5 +1,6 @@
 import { Controller, Get, ServiceUnavailableException } from "@nestjs/common";
 import { Public } from "../modules/auth/decorators/public.decorator";
+import { Roles, UserRole } from "../modules/auth/decorators/roles.decorator";
 import { PrismaService } from "../modules/prisma/prisma.service";
 
 @Controller("health")
@@ -19,7 +20,7 @@ export class HealthController {
   }
 
   @Get("db")
-  @Public()
+  @Roles(UserRole.ADMIN)
   async dbMetrics() {
     return this.prisma.getHealthMetrics();
   }

@@ -199,6 +199,58 @@ async function verify() {
       assert.equal(recovered.pdfUrl, "PAID-prisma-fixture");
       assert.equal(recovered.totalAmount, 118);
       assert.equal(recovered.status, "OVERDUE");
+      // Separate OS processes, persistent local object, disposable database.
+      const objectFile = path.join(directory, "document-fixture.pdf");
+      await expanded.invoice.update({ where: scope, data: { documentStatus: "PENDING" } });
+      const child = String.raw`
+        const fs = require("node:fs");
+        const { createHash } = require("node:crypto");
+        const assert = require("node:assert/strict");
+        const [output, url, owner, id, file, mode] = process.argv.slice(1);
+        const { PrismaClient } = require(output);
+        const db = new PrismaClient({ datasources: { db: { url } } });
+        async function run() {
+          const row = await db.invoice.findFirstOrThrow({ where: { id, advertiserId: owner } });
+          assert.equal(row.documentPath, owner + "/" + id + ".pdf");
+          assert.match(row.documentSha256, /^[0-9a-f]{64}$/);
+          if (mode === "upload") {
+            assert.equal(row.documentStatus, "PENDING");
+            const bytes = Buffer.from("%PDF-fixture");
+            assert.equal(createHash("sha256").update(bytes).digest("hex"), row.documentSha256);
+            const fd = fs.openSync(file, "wx", 0o600);
+            try { fs.writeFileSync(fd, bytes); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+            process.kill(process.pid, "SIGKILL");
+          }
+          assert.ok(["PENDING", "READY"].includes(row.documentStatus));
+          assert.equal(createHash("sha256").update(fs.readFileSync(file)).digest("hex"), row.documentSha256);
+          const result = await db.invoice.updateMany({ where: { id, advertiserId: owner, documentPath: row.documentPath, documentSha256: row.documentSha256, documentStatus: "PENDING" }, data: { documentStatus: "READY" } });
+          if (mode === "commit") {
+            assert.equal(result.count, 1);
+            process.kill(process.pid, "SIGKILL");
+          }
+          assert.equal(result.count, 0);
+          const current = await db.invoice.findFirstOrThrow({ where: { id, advertiserId: owner } });
+          assert.equal(current.documentStatus, "READY");
+          assert.equal(current.documentSha256, row.documentSha256);
+          console.log("REPLAY_OK");
+        }
+        run().finally(() => db.$disconnect()).catch(e => { console.error(e.message); process.exitCode = 1; });
+      `;
+      const runChild = mode => exec(process.execPath, ["-e", child, output, url.href, owner, created.id, objectFile, mode], { timeout: 20000 });
+      try {
+        await assert.rejects(runChild("upload"), e => e.signal === "SIGKILL" && !e.killed);
+        assert.equal((await peer.invoice.findUniqueOrThrow({ where: scope })).documentStatus, "PENDING");
+        await assert.rejects(runChild("commit"), e => e.signal === "SIGKILL" && !e.killed);
+        assert.equal((await runChild("replay")).stdout.trim(), "REPLAY_OK");
+        const final = await peer.invoice.findUniqueOrThrow({ where: scope });
+        assert.equal(final.documentStatus, "READY");
+        assert.equal(final.documentSha256, expectedHash);
+        assert.equal(final.pdfUrl, "PAID-prisma-fixture");
+        assert.equal(final.totalAmount, 118);
+        assert.equal(final.status, "OVERDUE");
+      } finally {
+        fs.rmSync(objectFile, { force: true });
+      }
     } finally {
       await peer.$disconnect();
     }
@@ -226,6 +278,7 @@ async function verify() {
       }
     }
   }
+  console.log("TAD_INVOICE_DOCUMENT_PROCESS_RECOVERY_FIXTURE_PASS");
   console.log("TAD_INVOICE_DOCUMENT_DURABLE_DIGEST_FIXTURE_PASS");
   console.log("TAD_INVOICE_DOCUMENT_RECOVERY_FIXTURE_PASS");
   console.log("TAD_INVOICE_DOCUMENT_CAS_FIXTURE_PASS");

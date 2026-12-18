@@ -20,6 +20,8 @@ async function verify() {
   const socket = path.join(directory, "sock");
   fs.mkdirSync(socket);
   let client;
+  let expanded;
+  let generationDirectory;
   try {
     await docker(["run", "--rm", "-d", "--network", "none", "--name", name, "--mount", "type=bind,source=" + socket + ",target=/var/run/postgresql", "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "-e", "POSTGRES_DB=" + db, "postgres:16"], 180000);
     let ready = false;
@@ -100,10 +102,42 @@ async function verify() {
     const updated = await client.invoice.findUniqueOrThrow({ where: { id: created.id } });
     assert.equal(updated.pdfUrl, "PAID-prisma-fixture");
     assert.equal(updated.totalAmount, 118);
-    assert.equal(await sql("SELECT count(*) FROM invoices WHERE document_path IS NULL AND document_status IS NULL"), "5");
+    const schema = fs.readFileSync(path.join(api, "prisma/schema.prisma"), "utf8");
+    const invoice = schema.match(/model Invoice \{[\s\S]*?\n\}/);
+    assert.ok(invoice);
+    assert.ok(!invoice[0].includes("documentPath"));
+    const output = path.join(directory, "expanded-client");
+    const candidateSchema = schema.replace(invoice[0], invoice[0].replace("  pdfUrl", '  documentPath String? @map("document_path")\n  documentStatus String? @map("document_status")\n  pdfUrl')).replace(/generator client \{/, 'generator client {\n  output = ' + JSON.stringify(output));
+    // Resolve the installed pnpm client from the API workspace, not /tmp.
+    generationDirectory = fs.mkdtempSync(path.join(api, ".invoice-prisma-fixture-"));
+    const schemaPath = path.join(generationDirectory, "candidate.prisma");
+    fs.writeFileSync(schemaPath, candidateSchema);
+    await exec(process.execPath, [require.resolve("prisma/build/index.js"), "generate", "--schema", schemaPath], { cwd: api, env: {...process.env, PRISMA_GENERATE_SKIP_AUTOINSTALL: "true"}, timeout: 60000, maxBuffer: 4194304 });
+    const { PrismaClient: ExpandedClient } = require(output);
+    expanded = new ExpandedClient({ datasources: { db: { url: url.href } } });
+    const historical = await expanded.invoice.findUniqueOrThrow({ where: { id: paid.id } });
+    assert.equal(historical.documentPath, null);
+    assert.equal(historical.documentStatus, null);
+    const documentPath = owner + "/" + created.id + ".pdf";
+    await expanded.invoice.update({ where: { id: created.id }, data: { documentPath, documentStatus: "READY" } });
+    await client.invoice.update({ where: { id: created.id }, data: { status: "OVERDUE" } });
+    const both = await expanded.invoice.findUniqueOrThrow({ where: { id: created.id } });
+    assert.equal(both.documentPath, documentPath);
+    assert.equal(both.documentStatus, "READY");
+    assert.equal(both.status, "OVERDUE");
+    assert.equal(both.pdfUrl, "PAID-prisma-fixture");
+    assert.equal(both.totalAmount, 118);
+    assert.equal(await expanded.invoice.findFirst({ where: { id: created.id, advertiserId: "00000000-0000-4000-8000-000000000099" } }), null);
+    await expanded.invoice.update({ where: { id: created.id }, data: { documentStatus: "PENDING" } });
+    assert.equal((await client.invoice.findUniqueOrThrow({ where: { id: created.id } })).totalAmount, 118);
+    assert.equal(await sql("SELECT count(*) FROM invoices WHERE document_path IS NULL AND document_status IS NULL"), "4");
   } finally {
     try {
-      if (client) await client.$disconnect();
+      try {
+        if (expanded) await expanded.$disconnect();
+      } finally {
+        if (client) await client.$disconnect();
+      }
     } finally {
       try {
         // Stop PostgreSQL gracefully so its own user removes the Unix socket.
@@ -114,10 +148,13 @@ async function verify() {
           fs.unlinkSync(path.join(socket, entry));
         }
         fs.rmdirSync(socket);
+        fs.rmSync(path.join(directory, "expanded-client"), { recursive: true, force: true });
+        if (generationDirectory) fs.rmSync(generationDirectory, { recursive: true, force: true });
         fs.rmdirSync(directory);
       }
     }
   }
+  console.log("TAD_INVOICE_PRISMA_DUAL_COMPAT_FIXTURE_PASS");
   console.log("TAD_INVOICE_PRISMA_LEGACY_COMPAT_FIXTURE_PASS");
   console.log("TAD_INVOICE_DOCUMENT_EXPAND_FIXTURE_PASS");
 }

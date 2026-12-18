@@ -3,6 +3,8 @@ import {
   Get,
   INestApplication,
   Injectable,
+  NotFoundException,
+  Header,
   Param,
   Req,
   UseGuards,
@@ -54,35 +56,46 @@ class FixtureStrategy extends PassportStrategy(Strategy, "jwt") {
 @Roles(UserRole.ADVERTISER)
 class FixtureController {
   @Get(":advertiserId/:invoiceId")
+  @Header("Cache-Control", "no-store")
   async download(
     @Req() req: { user: { role: string; entityId: string } },
     @Param("advertiserId") advertiserId: string,
     @Param("invoiceId") invoiceId: string,
   ) {
-    return {
-      url: await issueDownload({
-        principal: req.user,
-        advertiserId,
-        invoiceId,
-        storageOrigin: "https://storage.example.test",
-        repository: {
-          findOwned: async (q) =>
-            q.advertiserId === owner && q.invoiceId === invoice
-              ? {
-                  id: invoice,
-                  advertiserId: owner,
-                  documentPath: owner + "/" + invoice + ".pdf",
-                  documentStatus: "READY",
-                  documentSha256: "a".repeat(64),
-                }
-              : null,
-        },
-        storage: {
-          getBucket: async (id) => ({ id, public: false }),
-          sign,
-        },
-      }),
-    };
+    try {
+      return {
+        url: await issueDownload({
+          principal: req.user,
+          advertiserId,
+          invoiceId,
+          storageOrigin: "https://storage.example.test",
+          repository: {
+            findOwned: async (q) =>
+              q.advertiserId === owner && q.invoiceId === invoice
+                ? {
+                    id: invoice,
+                    advertiserId: owner,
+                    documentPath: owner + "/" + invoice + ".pdf",
+                    documentStatus: "READY",
+                    documentSha256: "a".repeat(64),
+                  }
+                : null,
+          },
+          storage: {
+            getBucket: async (id) => ({ id, public: false }),
+            sign,
+          },
+        }),
+      };
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        error.message === "INVOICE_DOCUMENT_UNAVAILABLE"
+      ) {
+        throw new NotFoundException("Document unavailable");
+      }
+      throw error;
+    }
   }
 }
 
@@ -119,6 +132,7 @@ describe("Private invoice HTTP candidate (isolated)", () => {
   it("allows the authenticated owner", async () => {
     const response = await request(token("ADVERTISER", owner));
     expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
     expect(await response.json()).toEqual({
       url: await sign.mock.results[0].value,
     });
@@ -138,9 +152,17 @@ describe("Private invoice HTTP candidate (isolated)", () => {
     expect(sign).not.toHaveBeenCalled();
   });
 
-  it("rejects an invoice outside the scoped repository", async () => {
-    const response = await request(token("ADVERTISER", owner), owner, other);
-    expect(response.status).toBe(500);
-    expect(sign).not.toHaveBeenCalled();
-  });
+  it.each([other, "bad-id"])(
+    "rejects unavailable invoice %s uniformly",
+    async (id) => {
+      const response = await request(token("ADVERTISER", owner), owner, id);
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({
+        statusCode: 404,
+        message: "Document unavailable",
+        error: "Not Found",
+      });
+      expect(sign).not.toHaveBeenCalled();
+      },
+  );
 });

@@ -163,6 +163,6 @@ describe("Private invoice HTTP candidate (isolated)", () => {
         error: "Not Found",
       });
       expect(sign).not.toHaveBeenCalled();
-      },
+    },
   );
 });

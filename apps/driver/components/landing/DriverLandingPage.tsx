@@ -720,7 +720,7 @@ export default function DriverLandingPage() {
                   className={styles.secondaryButton}
                   onClick={() => trackLoginClick("final")}
                 >
-                  Ya tengo cuenta
+                  Unirme a TAD
                 </a>
               </div>
             </div>

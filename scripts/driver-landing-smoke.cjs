@@ -833,7 +833,7 @@ async function main() {
         assert.match(await heroNote.innerText(), /^Registro público no disponible\./);
       }
       const closing = page.locator('section[aria-labelledby="closing-title"]');
-      const closingLogin = closing.getByRole('link', { name: 'Ya tengo cuenta', exact: true });
+      const closingLogin = closing.getByRole('link', { name: 'Unirme a TAD', exact: true });
       assert.equal(await closingLogin.getAttribute('href'), '/driver/login');
       assert.equal(await closingLogin.isVisible(), true);
       assert.ok((await closingLogin.boundingBox()).height >= 44);
@@ -1736,7 +1736,7 @@ async function main() {
             assert.match(await staticHeroNote.innerText(), /^Registro público no disponible\./);
           }
           const staticClosing = staticPage.locator('section[aria-labelledby="closing-title"]');
-          assert.equal(await staticClosing.getByRole('link', { name: 'Ya tengo cuenta', exact: true }).getAttribute('href'), '/driver/login');
+          assert.equal(await staticClosing.getByRole('link', { name: 'Unirme a TAD', exact: true }).getAttribute('href'), '/driver/login');
           if (!signupExpected) {
             assert.match(await staticClosing.innerText(), /El registro público no está disponible en este momento/);
           }

@@ -152,6 +152,46 @@ async function verify() {
       assert.equal(persisted.pdfUrl, "PAID-prisma-fixture");
       assert.equal(persisted.totalAmount, 118);
       assert.equal(persisted.status, "OVERDUE");
+      // Simulated immutable storage; real PostgreSQL metadata.
+      const { createHash } = require("node:crypto");
+      const digest = bytes => createHash("sha256").update(bytes).digest("hex");
+      const expected = Buffer.from("%PDF-fixture");
+      const expectedHash = digest(expected);
+      const objects = new Map();
+      await expanded.invoice.update({ where: scope, data: { documentStatus: "PENDING" } });
+      async function recover(dbClient, advertiserId, interrupt) {
+        const row = await dbClient.invoice.findFirst({ where: { id: created.id, advertiserId } });
+        if (!row || row.documentPath !== documentPath || !["PENDING", "READY"].includes(row.documentStatus)) throw new Error("DOCUMENT_UNAVAILABLE");
+        if (!objects.has(documentPath)) {
+          if (row.documentStatus === "READY") throw new Error("DOCUMENT_MISSING");
+          objects.set(documentPath, Buffer.from(expected));
+        }
+        if (digest(objects.get(documentPath)) !== expectedHash) throw new Error("DOCUMENT_CONFLICT");
+        if (interrupt === "after-upload") throw new Error("INTERRUPTED");
+        const count = await publish(dbClient, advertiserId);
+        if (interrupt === "after-commit") throw new Error("INTERRUPTED");
+        const current = await dbClient.invoice.findFirst({ where: { id: created.id, advertiserId } });
+        if (current?.documentStatus !== "READY" || current.documentPath !== documentPath) throw new Error("DOCUMENT_UNAVAILABLE");
+        return count;
+      }
+      await assert.rejects(recover(peer, "00000000-0000-4000-8000-000000000099"), /DOCUMENT_UNAVAILABLE/);
+      assert.equal(objects.size, 0);
+      await assert.rejects(recover(expanded, owner, "after-upload"), /INTERRUPTED/);
+      assert.equal((await peer.invoice.findUniqueOrThrow({ where: scope })).documentStatus, "PENDING");
+      objects.set(documentPath, Buffer.from("incompatible"));
+      await assert.rejects(recover(peer, owner), /DOCUMENT_CONFLICT/);
+      assert.equal((await peer.invoice.findUniqueOrThrow({ where: scope })).documentStatus, "PENDING");
+      objects.set(documentPath, Buffer.from(expected));
+      await assert.rejects(recover(peer, owner, "after-commit"), /INTERRUPTED/);
+      assert.equal(await recover(expanded, owner), 0);
+      assert.equal(objects.size, 1);
+      objects.delete(documentPath);
+      await assert.rejects(recover(peer, owner), /DOCUMENT_MISSING/);
+      const recovered = await peer.invoice.findUniqueOrThrow({ where: scope });
+      assert.equal(recovered.documentStatus, "READY");
+      assert.equal(recovered.pdfUrl, "PAID-prisma-fixture");
+      assert.equal(recovered.totalAmount, 118);
+      assert.equal(recovered.status, "OVERDUE");
     } finally {
       await peer.$disconnect();
     }
@@ -179,6 +219,7 @@ async function verify() {
       }
     }
   }
+  console.log("TAD_INVOICE_DOCUMENT_RECOVERY_FIXTURE_PASS");
   console.log("TAD_INVOICE_DOCUMENT_CAS_FIXTURE_PASS");
   console.log("TAD_INVOICE_PRISMA_DUAL_COMPAT_FIXTURE_PASS");
   console.log("TAD_INVOICE_PRISMA_LEGACY_COMPAT_FIXTURE_PASS");

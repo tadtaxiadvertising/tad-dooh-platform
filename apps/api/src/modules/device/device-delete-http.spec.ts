@@ -95,17 +95,23 @@ describe("Device deletion HTTP containment (isolated)", () => {
       ["driver", token("DRIVER"), 403],
       ["advertiser", token("ADVERTISER"), 403],
       ["admin", token("ADMIN"), 409],
-    ])("returns expected status for %s without deletion", async (_name, bearer, status) => {
-      const response = await fetch(base + "/api/v1/devices/HW-FIXTURE" + suffix, {
-        method: "DELETE",
-        headers: bearer ? { Authorization: "Bearer " + bearer } : {},
-      });
-      expect(response.status).toBe(status);
-      expect(remove).not.toHaveBeenCalled();
-      expect(transaction).not.toHaveBeenCalled();
-      if (status !== 409 || suffix === "/reject") {
-        expect(findMany).not.toHaveBeenCalled();
-      }
-    });
+    ])(
+      "returns expected status for %s without deletion",
+      async (_name, bearer, status) => {
+        const response = await fetch(
+          base + "/api/v1/devices/HW-FIXTURE" + suffix,
+          {
+            method: "DELETE",
+            headers: bearer ? { Authorization: "Bearer " + bearer } : {},
+          },
+        );
+        expect(response.status).toBe(status);
+        expect(remove).not.toHaveBeenCalled();
+        expect(transaction).not.toHaveBeenCalled();
+        if (status !== 409 || suffix === "/reject") {
+          expect(findMany).not.toHaveBeenCalled();
+        }
+      },
+    );
   });
 });

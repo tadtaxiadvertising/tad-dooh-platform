@@ -1,0 +1,356 @@
+"use strict";
+
+// Exercise the real FinanceService and generated Prisma client against a disposable
+// PostgreSQL database. Never read an ambient DATABASE_URL or external database.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { randomUUID } = require("node:crypto");
+const { execFile } = require("node:child_process");
+const { promisify } = require("node:util");
+const { setTimeout: delay } = require("node:timers/promises");
+const exec = promisify(execFile);
+const api = path.resolve(__dirname, "..");
+const schema = path.join(api, "prisma/schema.prisma");
+const db = "tad_finance_payroll_fixture";
+const container = "tad-finance-payroll-" + randomUUID();
+
+function docker(args, timeout = 20000) {
+  return exec("docker", ["--host", "unix:///var/run/docker.sock", ...args],
+    { timeout, maxBuffer: 4 * 1024 * 1024 });
+}
+
+async function sql(statement) {
+  const result = await docker(["exec", container, "psql", "-X", "-qAt",
+    "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", db, "-c", statement]);
+  return result.stdout.trim();
+}
+
+async function waitReady() {
+  const deadline = Date.now() + 60000;
+  do {
+    try {
+      if (await sql("SELECT current_database() || ':' || current_setting('listen_addresses')") === db + ":*") return;
+    } catch { /* PostgreSQL is still initializing. */ }
+    await delay(250);
+  } while (Date.now() < deadline);
+  throw new Error("Fixture PostgreSQL did not become ready");
+}
+
+function selectFixtureDDL(full) {
+  const statements = full.split(";").map(part =>
+    part.split("\n").filter(line => !line.trim().startsWith("--")).join("\n").trim()
+  ).filter(Boolean);
+  const tables = ["drivers", "payroll_payments", "financial_transactions", "wallets"];
+  const selected = [];
+  for (const type of ['CREATE TYPE "SystemStatus" AS ENUM', 'CREATE TYPE "Currency" AS ENUM']) {
+    const matches = statements.filter(statement => statement.startsWith(type));
+    assert.equal(matches.length, 1, "Missing generated enum " + type);
+    selected.push(matches[0]);
+  }
+  for (const table of tables) {
+    const matches = statements.filter(statement => statement.startsWith('CREATE TABLE "' + table + '" ('));
+    assert.equal(matches.length, 1, "Missing generated table " + table);
+    selected.push(matches[0]);
+  }
+  for (const statement of statements) {
+    const index = statement.match(/^CREATE (?:UNIQUE )?INDEX "[^"]+" ON "([^"]+)"/);
+    if (index && tables.includes(index[1])) selected.push(statement);
+    const fk = statement.match(/^ALTER TABLE "([^"]+)" ADD CONSTRAINT .* REFERENCES "([^"]+)"/);
+    if (fk && tables.includes(fk[1]) && tables.includes(fk[2])) selected.push(statement);
+  }
+  assert.ok(selected.some(s => s.startsWith("CREATE UNIQUE INDEX") &&
+    s.includes(' ON "payroll_payments"("driver_id", "month", "year")')),
+  "Missing generated payroll period unique constraint");
+  assert.ok(selected.some(s => s.startsWith("CREATE UNIQUE INDEX") &&
+    s.includes(' ON "wallets"("driver_id_text_217")')),
+  "Missing generated wallet driver unique constraint");
+  return selected.join(";\n") + ";";
+}
+
+function twoPartyBarrier() {
+  let arrivals = 0;
+  let release;
+  const ready = new Promise(resolve => { release = resolve; });
+  return async function wait() {
+    arrivals++;
+    if (arrivals === 2) release();
+    await ready;
+  };
+}
+
+function gatedPrisma(client, waitAtPayrollRead) {
+  return new Proxy(client, {
+    get(target, property) {
+      if (property === "$transaction") {
+        return (callback, ...args) => target.$transaction(tx => {
+          const payrollPayment = new Proxy(tx.payrollPayment, {
+            get(delegate, method) {
+              const value = Reflect.get(delegate, method, delegate);
+              if (method === "findUnique") {
+                return async (...params) => {
+                  const row = await value.apply(delegate, params);
+                  await waitAtPayrollRead();
+                  return row;
+                };
+              }
+              return typeof value === "function" ? value.bind(delegate) : value;
+            },
+          });
+          return callback(new Proxy(tx, {
+            get(transaction, method) {
+              if (method === "payrollPayment") return payrollPayment;
+              const value = Reflect.get(transaction, method, transaction);
+              return typeof value === "function" ? value.bind(transaction) : value;
+            },
+          }));
+        }, ...args);
+      }
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+async function verify() {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "tad-finance-payroll-"));
+  const socket = path.join(directory, "sock");
+  fs.mkdirSync(socket);
+  const clients = [];
+  try {
+    await docker(["run", "--rm", "--detach", "--network", "none", "--name", container,
+      "--mount", "type=bind,source=" + socket + ",target=/var/run/postgresql",
+      "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "-e", "POSTGRES_DB=" + db,
+      "postgres:16"], 180000);
+    await waitReady();
+
+    const url = new URL("postgresql://postgres@localhost/" + db);
+    url.searchParams.set("host", socket);
+    url.searchParams.set("connection_limit", "2");
+    url.searchParams.set("sslmode", "disable");
+    process.env.DATABASE_URL = url.href;
+    const { PrismaClient } = require("@prisma/client");
+    clients.push(new PrismaClient({ datasources: { db: { url: url.href } } }));
+    clients.push(new PrismaClient({ datasources: { db: { url: url.href } } }));
+    const [first, second] = clients;
+    await first.$connect();
+    const identity = await first.$queryRawUnsafe(
+      "SELECT current_database() AS db, inet_server_addr() IS NULL AS socket");
+    assert.deepEqual(identity, [{ db, socket: true }], "Refusing non-fixture or TCP connection");
+
+    const prismaCli = require.resolve("prisma/build/index.js");
+    const diff = await exec(process.execPath, [prismaCli, "migrate", "diff",
+      "--from-empty", "--to-schema-datamodel", schema, "--script"],
+    { cwd: api, env: { ...process.env, DATABASE_URL: url.href }, timeout: 60000,
+      maxBuffer: 4 * 1024 * 1024 });
+    await sql(selectFixtureDDL(diff.stdout));
+
+    require("reflect-metadata");
+    require("ts-node").register({ transpileOnly: true, project: path.join(api, "tsconfig.json") });
+    const { FinanceService } = require("../src/modules/finance/finance.service.ts");
+    const notifications = [];
+    function service(client, wait = async () => {}) {
+      const notificationSink = {
+        async sendDriverNotification(...args) { notifications.push(args); },
+      };
+      const instance = new FinanceService(
+        gatedPrisma(client, wait), {}, {}, {}, notificationSink, {});
+      return instance;
+    }
+    async function driver() {
+      return first.driver.create({ data: {
+        fullName: "Synthetic Payroll Driver",
+        phone: "809" + String(Math.floor(Math.random() * 10000000)).padStart(7, "0"),
+      } });
+    }
+    async function payroll(driverId, amount, status = "PENDING", referenceNum = null) {
+      return first.payrollPayment.create({ data: {
+        driverId, amount, month: 11, year: 2026, status, referenceNum,
+      } });
+    }
+    const invoke = (instance, driverId) =>
+      instance.processPayment(driverId, 11, 2026, "fixture-client-reference");
+    const expectConflict = error => error && typeof error.getStatus === "function" &&
+      error.getStatus() === 409;
+
+    const failures = [];
+    async function runCase(label, operation) {
+      try {
+        await operation();
+      } catch (error) {
+        failures.push(label + ": " + (error?.stack || error?.message || String(error)));
+        console.error("FAIL " + label + ": " + error.message);
+      }
+    }
+
+    // No persisted payroll means no payment; calculation must not create one.
+    await runCase("missing payroll", async () => {
+      const person = await driver();
+      const instance = service(first);
+      let calculations = 0;
+      instance.calculateMonthlyPayroll = async () => { calculations++; return []; };
+      await assert.rejects(invoke(instance, person.id));
+      assert.equal(calculations, 0, "Payment path must not recalculate or create payroll");
+      assert.equal(await first.payrollPayment.count({ where: { driverId: person.id } }), 0);
+      console.log("PASS missing payroll is rejected without calculation or creation");
+    });
+
+    // Persisted PayrollPayment.amount is authoritative, not a fresh calculation.
+    await runCase("persisted amount", async () => {
+      const person = await driver();
+      const persistedAmount = 1234.56;
+      await payroll(person.id, persistedAmount);
+      const instance = service(first);
+      instance.calculateMonthlyPayroll = async () => [{
+        driverId: person.id, totalAmount: 99999, activeAds: 99, gpsPoints: 99,
+        driverName: "Wrong recalculated value", currency: "DOP",
+        penaltyApplied: false, penaltyPercentage: 0,
+      }];
+      const result = await invoke(instance, person.id);
+      assert.equal(result.amount, persistedAmount);
+      const ledger = await first.financialTransaction.findMany({ where: { entityId: person.id } });
+      assert.equal(ledger.length, 1);
+      assert.equal(ledger[0].amount, persistedAmount);
+      assert.equal((await first.wallet.findUniqueOrThrow({ where: { driverId: person.id } })).availableBalance,
+        persistedAmount);
+      console.log("PASS payment uses the persisted payroll amount for record, ledger and wallet");
+    });
+
+    // Force both independent transactions to observe PENDING before either claims it.
+    await runCase("concurrent claim", async () => {
+      const person = await driver();
+      const persistedAmount = 875.25;
+      await payroll(person.id, persistedAmount);
+      const notificationCountBeforeRace = notifications.length;
+      const wait = twoPartyBarrier();
+      const a = service(first, wait);
+      const b = service(second, wait);
+      for (const instance of [a, b]) {
+        instance.calculateMonthlyPayroll = async () => [{
+          driverId: person.id, totalAmount: 99999, activeAds: 1, gpsPoints: 0,
+          driverName: "Synthetic Driver", currency: "DOP",
+          penaltyApplied: false, penaltyPercentage: 0,
+        }];
+      }
+      const outcomes = await Promise.allSettled([
+        invoke(a, person.id), invoke(b, person.id),
+      ]);
+      assert.equal(outcomes.filter(row => row.status === "fulfilled").length, 2);
+      const payment = await first.payrollPayment.findUniqueOrThrow({
+        where: { driverId_month_year: { driverId: person.id, month: 11, year: 2026 } },
+      });
+      const ledger = await first.financialTransaction.findMany({ where: { entityId: person.id } });
+      const wallet = await first.wallet.findUniqueOrThrow({ where: { driverId: person.id } });
+      assert.equal(payment.status, "PAID");
+      assert.equal(ledger.length, 1, "Concurrent administrators must create one ledger row");
+      assert.equal(ledger[0].amount, persistedAmount);
+      assert.equal(wallet.availableBalance, persistedAmount, "Wallet must receive one credit");
+      assert.equal(notifications.length - notificationCountBeforeRace, 1,
+        "Only the winning claim may notify");
+      console.log("PASS concurrent administrators produce one ledger entry, one wallet credit and one notification");
+    });
+
+    // Legacy/inconsistent PAID records must fail closed; never silently replay or re-credit.
+    await runCase("paid without ledger", async () => {
+      const person = await driver();
+      await payroll(person.id, 450, "PAID", null);
+      const instance = service(first);
+      let calculations = 0;
+      instance.calculateMonthlyPayroll = async () => {
+        calculations++;
+        return [{
+          driverId: person.id, totalAmount: 450, activeAds: 1, gpsPoints: 0,
+          driverName: "Synthetic Driver", currency: "DOP",
+          penaltyApplied: false, penaltyPercentage: 0,
+        }];
+      };
+      await assert.rejects(invoke(instance, person.id), expectConflict);
+      assert.equal(calculations, 0, "PAID reconciliation must not recalculate payroll");
+      assert.equal(await first.wallet.count({ where: { driverId: person.id } }), 0);
+      console.log("PASS PAID payroll without ledger fails closed");
+    });
+    await runCase("mismatched ledger", async () => {
+      const person = await driver();
+      const reference = "FIXTURE-MISMATCH-" + randomUUID();
+      await payroll(person.id, 450, "PAID", reference);
+      await first.financialTransaction.create({ data: {
+        type: "OUTGOING", category: "OPEX_DRIVER_PAYOUT", amount: 451,
+        netAmount: 451, taxAmount: 0, entityId: person.id, reference,
+        status: "COMPLETED",
+      } });
+      const instance = service(first);
+      let calculations = 0;
+      instance.calculateMonthlyPayroll = async () => {
+        calculations++;
+        return [{
+          driverId: person.id, totalAmount: 450, activeAds: 1, gpsPoints: 0,
+          driverName: "Synthetic Driver", currency: "DOP",
+          penaltyApplied: false, penaltyPercentage: 0,
+        }];
+      };
+      await assert.rejects(invoke(instance, person.id), expectConflict);
+      assert.equal(calculations, 0, "PAID reconciliation must not recalculate payroll");
+      assert.equal(await first.wallet.count({ where: { driverId: person.id } }), 0);
+      console.log("PASS PAID payroll with mismatched ledger fails closed");
+    });
+
+    // A valid PAID replay is read-only and must not send another notification.
+    await runCase("valid paid replay", async () => {
+      const person = await driver();
+      const reference = "FIXTURE-PAID-" + randomUUID();
+      const record = await payroll(person.id, 321, "PAID", reference);
+      await first.financialTransaction.create({ data: {
+        type: "OUTGOING", category: "OPEX_DRIVER_PAYOUT", amount: 321,
+        netAmount: 321, taxAmount: 0, entityId: person.id, reference,
+        status: "COMPLETED",
+      } });
+      await first.wallet.create({ data: { driverId: person.id, availableBalance: 321 } });
+      const notificationCount = notifications.length;
+      const instance = service(first);
+      let calculations = 0;
+      instance.calculateMonthlyPayroll = async () => {
+        calculations++;
+        return [{
+          driverId: person.id, totalAmount: 321, activeAds: 1, gpsPoints: 0,
+          driverName: "Synthetic Driver", currency: "DOP",
+          penaltyApplied: false, penaltyPercentage: 0,
+        }];
+      };
+      const result = await invoke(instance, person.id);
+      assert.equal(result.id, record.id);
+      assert.equal(calculations, 0, "PAID replay must not recalculate payroll");
+      assert.equal((await first.wallet.findUniqueOrThrow({ where: { driverId: person.id } })).availableBalance, 321);
+      assert.equal(notifications.length, notificationCount);
+      console.log("PASS valid PAID replay verifies ledger without re-credit or duplicate notification");
+    });
+    if (failures.length) {
+      throw new Error("RED payroll contracts: " + failures.length + "\n" + failures.join("\n"));
+    }
+    console.log("TAD_FINANCE_PAYROLL_PRISMA_PASS");
+  } finally {
+    const disconnected = await Promise.allSettled(clients.map(client => client.$disconnect()));
+    try {
+      await docker(["stop", "--time", "10", container], 20000);
+    } catch (error) {
+      if (!error.stderr?.includes("No such container")) {
+        await docker(["rm", "-f", container]);
+        throw error;
+      }
+    }
+    fs.rmdirSync(socket);
+    fs.rmdirSync(directory);
+    for (const result of disconnected) if (result.status === "rejected") throw result.reason;
+  }
+}
+
+if (process.platform !== "linux" || process.argv.length !== 3 ||
+    process.argv[2] !== "--isolated-docker") {
+  console.error("Refused: use --isolated-docker on Linux with a fresh fixture");
+  process.exitCode = 2;
+} else {
+  verify().catch(error => {
+    console.error("TAD_FINANCE_PAYROLL_PRISMA_FAIL:", error.message);
+    process.exitCode = 1;
+  });
+}

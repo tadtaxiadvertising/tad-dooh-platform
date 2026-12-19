@@ -167,6 +167,12 @@ jobs:
           set -euo pipefail
           node apps/api/scripts/payment-evidence-prisma.cjs --isolated-docker
 
+      - name: Payroll settlement PostgreSQL concurrency and ledger integrity
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          node apps/api/scripts/finance-payroll-prisma.cjs --isolated-docker
+
       - name: Invoice document expansion PostgreSQL candidate
         timeout-minutes: 6
         run: |

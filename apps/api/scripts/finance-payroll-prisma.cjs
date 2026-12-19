@@ -213,6 +213,7 @@ async function verify() {
       const person = await driver();
       const persistedAmount = 875.25;
       await payroll(person.id, persistedAmount);
+      const notificationCountBeforeRace = notifications.length;
       const wait = twoPartyBarrier();
       const a = service(first, wait);
       const b = service(second, wait);
@@ -236,7 +237,8 @@ async function verify() {
       assert.equal(ledger.length, 1, "Concurrent administrators must create one ledger row");
       assert.equal(ledger[0].amount, persistedAmount);
       assert.equal(wallet.availableBalance, persistedAmount, "Wallet must receive one credit");
-      assert.equal(notifications.length, 2, "Only the winning claim may notify");
+      assert.equal(notifications.length - notificationCountBeforeRace, 1,
+        "Only the winning claim may notify");
       console.log("PASS concurrent administrators produce one ledger entry, one wallet credit and one notification");
     }
 

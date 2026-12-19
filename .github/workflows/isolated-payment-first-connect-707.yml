@@ -1,0 +1,83 @@
+name: Isolated payment first-connect diagnostics
+on:
+  push:
+    branches: [validation/707-first-connect]
+permissions:
+  contents: read
+jobs:
+  reproduce:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.34.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.23.5
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm --filter api exec prisma generate
+      - name: Record native environment and resolve fixture image
+        run: |
+          set -euo pipefail
+          node --version
+          openssl version
+          ldd --version | head -n 1
+          docker pull postgres:16
+          docker image inspect postgres:16 --format '{{index .RepoDigests 0}}' > "$RUNNER_TEMP/payment-image"
+          cat "$RUNNER_TEMP/payment-image"
+          find node_modules/.pnpm -name 'libquery_engine-*.so.node' -type f -exec sha256sum {} \; -exec ldd {} \;
+      - name: Independent first-connect trials
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="$(cat "$RUNNER_TEMP/payment-image")"
+          [[ "$image" =~ ^postgres@sha256:[a-f0-9]{64}$ ]]
+          failures=0
+          for trial in 1 2 3 4 5; do
+            dir="$(mktemp -d)"
+            mkdir "$dir/sock"
+            name="tad-707-${GITHUB_RUN_ID}-${trial}"
+            cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; rm -rf "$dir"; }
+            trap cleanup EXIT
+            docker run --rm -d --network none --name "$name" --mount "type=bind,source=$dir/sock,target=/var/run/postgresql" -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=tad_payment_prisma_fixture "$image" >/dev/null
+            ready=0
+            for attempt in $(seq 1 60); do
+              if docker exec "$name" psql -X -qAt -U postgres -d tad_payment_prisma_fixture -c "SELECT current_database() || ':' || current_setting('listen_addresses')" | grep -Fxq 'tad_payment_prisma_fixture:*'; then ready=1; break; fi
+              sleep 1
+            done
+            test "$ready" = 1
+            set +e
+            FIXTURE_SOCKET="$dir/sock" timeout 30s node - <<'JS'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const { createRequire } = require('node:module');
+          const req = createRequire(process.cwd() + '/apps/api/package.json');
+          const url = new URL('postgresql://postgres@localhost/tad_payment_prisma_fixture');
+          url.searchParams.set('host', process.env.FIXTURE_SOCKET);
+          url.searchParams.set('connection_limit', '2');
+          url.searchParams.set('sslmode', 'disable');
+          process.env.DATABASE_URL = url.href;
+          const { PrismaClient } = req('@prisma/client');
+          const clients = [new PrismaClient({datasources:{db:{url:url.href}}}), new PrismaClient({datasources:{db:{url:url.href}}})];
+          (async () => {
+            try {
+              fs.writeSync(2, 'TAD_707_FIRST_CONNECT_START\n');
+              await clients[0].$connect();
+              fs.writeSync(2, 'TAD_707_FIRST_CONNECTED\n');
+              assert.deepEqual(await clients[0].$queryRawUnsafe('SELECT current_database() AS db, inet_server_addr() IS NULL AS socket'), [{db:'tad_payment_prisma_fixture',socket:true}]);
+            } finally { await Promise.all(clients.map(c => c.$disconnect())); }
+          })().catch(() => { process.exitCode = 1; });
+          JS
+            rc=$?
+            set -e
+            echo "TAD_707_TRIAL trial=$trial exit=$rc"
+            if [ "$rc" -ne 0 ]; then failures=$((failures+1)); fi
+            cleanup
+            trap - EXIT
+          done
+          echo "TAD_707_FAILURES=$failures"
+          test "$failures" = 0

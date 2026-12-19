@@ -1,3 +1,4 @@
+import { ConflictException } from "@nestjs/common";
 import { AnalyticsService } from "../analytics/analytics.service";
 import { BiService } from "../bi/bi.service";
 import { MonitoringService } from "../monitoring/monitoring.service";
@@ -143,7 +144,7 @@ describe("GPS device identity storage boundary", () => {
     ]);
   });
 
-  it("deletes only the resolved UUID's GPS rows inside the existing admin transaction", async () => {
+  it("preserves GPS rows for both devices when physical deletion is blocked", async () => {
     const rows = [
       { deviceId: uuid },
       { deviceId: "00000000-0000-4000-8000-000000000003" },
@@ -177,14 +178,18 @@ describe("GPS device identity storage boundary", () => {
       device: { findMany: jest.fn().mockResolvedValue([device]) },
       $transaction: jest.fn(async (run) => run(tx)),
     };
-    const result = await new DeviceAdminController(
-      prisma as never,
-      {} as never,
-    ).deleteDevice(hardwareId);
-    expect(result.success).toBe(true);
+    await expect(
+      new DeviceAdminController(
+        prisma as never,
+        {} as never,
+      ).deleteDevice(hardwareId),
+    ).rejects.toThrow(ConflictException);
     expect(rows).toEqual([
+      { deviceId: uuid },
       { deviceId: "00000000-0000-4000-8000-000000000003" },
     ]);
-    expect(tx.device.delete).toHaveBeenCalledWith({ where: { id: uuid } });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(tx.driverLocation.deleteMany).not.toHaveBeenCalled();
+    expect(tx.device.delete).not.toHaveBeenCalled();
   });
 });

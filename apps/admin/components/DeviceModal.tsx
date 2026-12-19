@@ -6,7 +6,6 @@ import {
   Check,
   AlertCircle,
   Save,
-  Trash2,
   MapPin,
   Hash,
   User,
@@ -14,7 +13,6 @@ import {
 import {
   createDevice,
   updateDevice,
-  deleteDevice,
   getDrivers,
 } from "@tad/services";
 import { toast } from "sonner";
@@ -112,26 +110,6 @@ const DeviceModal = React.memo(function DeviceModal({
       onClose();
     } catch (err: unknown) {
       setError(getErrorMessage(err) || "Error al procesar la solicitud");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleDelete = async () => {
-    setLoading(true);
-    try {
-      const id = device?.id || device?.device_id || "";
-      if (!id) throw new Error("ID no encontrado");
-      await deleteDevice(id);
-      toast.success("PANTALLA ELIMINADA: Hardware purgado del inventario.");
-      notifyChange("DEVICES");
-      onSuccess();
-      onClose();
-    } catch (err: unknown) {
-      toast.error(
-        "FALLA DE ELIMINACIÓN: " +
-          (getErrorMessage(err) || "Error desconocido"),
-      );
     } finally {
       setLoading(false);
     }
@@ -279,15 +257,9 @@ const DeviceModal = React.memo(function DeviceModal({
 
           <div className="flex gap-4 pt-4">
             {device && (
-              <AntigravityButton
-                actionName="delete_hardware"
-                onAsyncClick={handleDelete}
-                confirmMessage="¿ELIMINAR ESTE HARDWARE? Se perderán todos los vínculos."
-                variant="danger"
-                className="flex-[0.3] h-16 rounded-2xl"
-              >
-                <Trash2 className="w-5 h-5" />
-              </AntigravityButton>
+              <p className="text-xs text-zinc-400">
+                Eliminación permanente deshabilitada: historial protegido.
+              </p>
             )}
             <AntigravityButton
               actionName="save_hardware"

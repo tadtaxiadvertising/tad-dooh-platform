@@ -505,12 +505,6 @@ export const deleteCampaign = (id: string) => api.delete(`/campaigns/${id}`).the
 export const createDevice = (data: Record<string, unknown>) => api.post('/devices', data).then(res => res.data);
 export const updateDevice = (id: string, data: Record<string, unknown>) => api.put(`/devices/${id}`, data).then(res => res.data);
 export const deleteDevice = (deviceId: string) => confirmDeviceDeletion(api.delete(`/devices/${deviceId}`));
-export const deleteDevice = (deviceId: string) => api.delete(`/devices/${deviceId}`).then(res => {
-  if (res.data?.success !== true) {
-    throw new Error('No se confirmó la eliminación del dispositivo.');
-  }
-  return res.data;
-});
 export const getAdvertisers = () => api.get('/advertisers').then(res => res.data);
 export const getAdvertiser = (id: string) => api.get(`/advertisers/${id}`).then(res => res.data);
 export const createAdvertiser = (data: any) => api.post('/advertisers', data).then(res => res.data);

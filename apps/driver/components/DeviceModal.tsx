@@ -11,7 +11,6 @@ import {
   User,
 } from "lucide-react";
 import { createDevice, updateDevice } from "@tad/services";
-import { toast } from "sonner";
 import { AntigravityButton } from "@tad/ui";
 
 interface DeviceModalProps {

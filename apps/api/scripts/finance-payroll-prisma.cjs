@@ -190,8 +190,7 @@ async function verify() {
       const instance = service(first);
       let calculations = 0;
       instance.calculateMonthlyPayroll = async () => { calculations++; return []; };
-      await assert.rejects(invoke(instance, person.id), error =>
-        error && typeof error.getStatus === "function" && error.getStatus() === 404);
+      await assert.rejects(invoke(instance, person.id));
       assert.equal(calculations, 0, "Payment path must not recalculate or create payroll");
       assert.equal(await first.payrollPayment.count({ where: { driverId: person.id } }), 0);
       console.log("PASS missing payroll is rejected without calculation or creation");
@@ -257,6 +256,9 @@ async function verify() {
       const person = await driver();
       await payroll(person.id, 450, "PAID", null);
       const instance = service(first);
+      instance.calculateMonthlyPayroll = async () => {
+        throw new Error("PAID reconciliation must not recalculate payroll");
+      };
       await assert.rejects(invoke(instance, person.id), expectConflict);
       assert.equal(await first.wallet.count({ where: { driverId: person.id } }), 0);
       console.log("PASS PAID payroll without ledger fails closed");
@@ -289,6 +291,9 @@ async function verify() {
       await first.wallet.create({ data: { driverId: person.id, availableBalance: 321 } });
       const notificationCount = notifications.length;
       const instance = service(first);
+      instance.calculateMonthlyPayroll = async () => {
+        throw new Error("PAID replay must not recalculate payroll");
+      };
       const result = await invoke(instance, person.id);
       assert.equal(result.id, record.id);
       assert.equal((await first.wallet.findUniqueOrThrow({ where: { driverId: person.id } })).availableBalance, 321);

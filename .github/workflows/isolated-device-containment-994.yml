@@ -29,3 +29,12 @@ jobs:
         run: pnpm --filter api exec tsc --noEmit
       - name: Formatting check
         run: pnpm dlx prettier@3.9.10 --check apps/api/src/modules/device/device-admin.controller.ts apps/api/src/modules/device/device.service.ts apps/api/src/modules/device/device-admin.uuid-lookup.spec.ts apps/api/src/modules/device/device-admin-projection.spec.ts apps/api/src/modules/device/gps-device-identity.spec.ts apps/api/src/modules/device/__tests__/device-admin.controller.spec.ts
+      - name: Generate exact formatting candidate
+        if: failure()
+        run: |
+          set -euo pipefail
+          file=apps/api/src/modules/device/gps-device-identity.spec.ts
+          pnpm dlx prettier@3.9.10 --write "$file"
+          pnpm dlx prettier@3.9.10 --check "$file"
+          git diff --check
+          git diff -- "$file"

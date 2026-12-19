@@ -125,12 +125,10 @@ export class DeviceService {
   }
 
   /** Admin rejects/deletes a phantom device. */
-  async rejectDevice(deviceId: string) {
-    this.logger.warn(`🗑️ Admin rejected device: ${deviceId}`);
-    return this.prisma.device.delete({
-      where: { deviceId },
-      select: deviceAdminSelect,
-    });
+  async rejectDevice(_deviceId: string): Promise<never> {
+    throw new ConflictException(
+      "Rechazo destructivo deshabilitado para preservar el historial del dispositivo",
+    );
   }
 
   async getFleetStatusSummary() {

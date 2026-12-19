@@ -1,6 +1,9 @@
 import { errorMessage } from "../../../utils/error.util";
 import { Test, TestingModule } from "@nestjs/testing";
-import { InternalServerErrorException } from "@nestjs/common";
+import {
+  ConflictException,
+  InternalServerErrorException,
+} from "@nestjs/common";
 import { DeviceAdminController } from "../device-admin.controller";
 import { DeviceService } from "../device.service";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -41,26 +44,18 @@ describe("DeviceAdminController", () => {
   });
 
   describe("deleteDevice", () => {
-    it("should throw InternalServerErrorException without leaking internal error details on failure", async () => {
+    it("returns a safe conflict without executing destructive queries", async () => {
       mockPrismaService.device.findMany.mockResolvedValue([
         { id: "uuid-123", deviceId: "HW-123" },
       ]);
-      const internalDbError = new Error(
-        "FATAL DB ERROR: pg_stat_activity deadlock in table devices_rel",
-      );
-      mockPrismaService.$transaction.mockRejectedValue(internalDbError);
-
       await expect(controller.deleteDevice("HW-123")).rejects.toThrow(
-        InternalServerErrorException,
+        ConflictException,
       );
-
-      try {
-        await controller.deleteDevice("HW-123");
-      } catch (err: unknown) {
-        expect(errorMessage(err)).toBe("Error al eliminar el dispositivo");
-        expect(errorMessage(err)).not.toContain("FATAL DB ERROR");
-        expect(errorMessage(err)).not.toContain("deadlock");
-      }
+      await expect(controller.deleteDevice("HW-123")).rejects.toThrow(
+        "Eliminación física deshabilitada para preservar el historial del dispositivo",
+      );
+      expect(mockPrismaService.$transaction).not.toHaveBeenCalled();
+      expect(mockPrismaService.device.delete).not.toHaveBeenCalled();
     });
   });
 

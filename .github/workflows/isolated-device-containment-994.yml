@@ -1,0 +1,63 @@
+name: Isolated device containment 994
+on:
+  push:
+    branches: [validation/994-device-containment-ci]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      NODE_ENV: test
+      ALLOW_DEV_BYPASS: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.34.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm --filter api exec prisma generate
+      - name: Device containment regression
+        run: pnpm --filter api exec jest --runInBand --runTestsByPath src/modules/device/device-admin.uuid-lookup.spec.ts src/modules/device/device-admin-projection.spec.ts src/modules/device/gps-device-identity.spec.ts src/modules/device/__tests__/device-admin.controller.spec.ts
+      - name: HTTP authorization regression
+        run: pnpm --filter api exec jest --runInBand --runTestsByPath src/modules/device/device-delete-http.spec.ts
+      - name: API type check
+        run: pnpm --filter api exec tsc --noEmit
+      - name: Formatting check
+        run: pnpm dlx prettier@3.9.10 --check apps/api/src/modules/device/device-admin.controller.ts apps/api/src/modules/device/device.service.ts apps/api/src/modules/device/device-admin.uuid-lookup.spec.ts apps/api/src/modules/device/device-admin-projection.spec.ts apps/api/src/modules/device/gps-device-identity.spec.ts apps/api/src/modules/device/__tests__/device-admin.controller.spec.ts apps/api/src/modules/device/device-delete-http.spec.ts
+      - name: Generate exact HTTP formatting candidate
+        if: failure()
+        run: |
+          set -euo pipefail
+          file=apps/api/src/modules/device/device-delete-http.spec.ts
+          pnpm dlx prettier@3.9.10 --write "$file"
+          pnpm dlx prettier@3.9.10 --check "$file"
+          git diff --check
+          git diff -- "$file"
+      - name: Admin frontend type check
+        if: success()
+        run: pnpm --filter admin exec tsc --noEmit
+      - name: Driver frontend type check
+        if: success()
+        run: pnpm --filter driver exec tsc --noEmit
+      - name: Admin changed component lint
+        run: pnpm --filter admin exec eslint components/DeviceModal.tsx pages/admin/fleet/index.tsx
+      - name: Driver changed component lint
+        run: pnpm --filter driver exec eslint components/DeviceModal.tsx components/DeviceHubModal.tsx
+      - name: Frontend formatting check
+        run: pnpm dlx prettier@3.9.10 --check apps/admin/components/DeviceModal.tsx apps/admin/pages/admin/fleet/index.tsx apps/driver/components/DeviceModal.tsx apps/driver/components/DeviceHubModal.tsx
+      - name: Generate exact frontend formatting candidate
+        if: failure()
+        run: |
+          set -euo pipefail
+          file=apps/admin/components/DeviceModal.tsx
+          pnpm dlx prettier@3.9.10 --write "$file"
+          pnpm dlx prettier@3.9.10 --check "$file"
+          git diff --check
+          git diff -- "$file"

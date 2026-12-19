@@ -103,3 +103,29 @@ jobs:
           test "$(sql -Atc 'SELECT count(*) FROM devices')" = 1
           test "$(sql -Atc 'SELECT count(*) FROM playback_events')" = 1
           echo TAD_994_CONCURRENT_INSERT_RESTRICT_PASS
+          # Reverse ordering: a deletion of an empty device wins, then a late
+          # insert must fail explicitly rather than acknowledge lost evidence.
+          sql -c "INSERT INTO devices VALUES ('reverse');"
+          sql -c "BEGIN; DELETE FROM devices WHERE id='reverse'; SELECT pg_sleep(8); COMMIT;" > /tmp/tad994-reverse-delete.log 2>&1 &
+          deleter=$!
+          observed=0
+          for i in $(seq 1 50); do
+            if [ "$(sql -Atc "SELECT count(*) FROM pg_stat_activity WHERE query LIKE 'BEGIN; DELETE FROM devices%' AND wait_event='PgSleep'")" = 1 ]; then observed=1; break; fi
+            sleep 0.1
+          done
+          test "$observed" = 1
+          sql -c "SET lock_timeout='15s'; INSERT INTO playback_events VALUES (2,'reverse');" > /tmp/tad994-reverse-insert.log 2>&1 &
+          writer=$!
+          observed=0
+          for i in $(seq 1 50); do
+            if [ "$(sql -Atc "SELECT count(*) FROM pg_stat_activity WHERE query LIKE 'SET lock_timeout=%INSERT INTO playback_events%' AND wait_event_type='Lock'")" = 1 ]; then observed=1; break; fi
+            sleep 0.1
+          done
+          test "$observed" = 1
+          wait "$deleter"
+          if wait "$writer"; then echo 'Unexpected late insertion success'; exit 1; fi
+          grep -q 'violates foreign key constraint' /tmp/tad994-reverse-insert.log
+          test "$(sql -Atc "SELECT count(*) FROM devices WHERE id='reverse'")" = 0
+          test "$(sql -Atc 'SELECT count(*) FROM playback_events WHERE id=2')" = 0
+          test "$(sql -Atc 'SELECT count(*) FROM playback_events WHERE id=1')" = 1
+          echo TAD_994_REVERSE_ORDER_EXPLICIT_REJECTION_PASS

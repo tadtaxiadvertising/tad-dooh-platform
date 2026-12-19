@@ -174,8 +174,18 @@ async function verify() {
     const expectConflict = error => error && typeof error.getStatus === "function" &&
       error.getStatus() === 409;
 
+    const failures = [];
+    async function runCase(label, operation) {
+      try {
+        await operation();
+      } catch (error) {
+        failures.push(label + ": " + (error?.stack || error?.message || String(error)));
+        console.error("FAIL " + label + ": " + error.message);
+      }
+    }
+
     // No persisted payroll means no payment; calculation must not create one.
-    {
+    await runCase("missing payroll", async () => {
       const person = await driver();
       const instance = service(first);
       let calculations = 0;
@@ -185,10 +195,10 @@ async function verify() {
       assert.equal(calculations, 0, "Payment path must not recalculate or create payroll");
       assert.equal(await first.payrollPayment.count({ where: { driverId: person.id } }), 0);
       console.log("PASS missing payroll is rejected without calculation or creation");
-    }
+    });
 
     // Persisted PayrollPayment.amount is authoritative, not a fresh calculation.
-    {
+    await runCase("persisted amount", async () => {
       const person = await driver();
       const persistedAmount = 1234.56;
       await payroll(person.id, persistedAmount);
@@ -206,10 +216,10 @@ async function verify() {
       assert.equal((await first.wallet.findUniqueOrThrow({ where: { driverId: person.id } })).availableBalance,
         persistedAmount);
       console.log("PASS payment uses the persisted payroll amount for record, ledger and wallet");
-    }
+    });
 
     // Force both independent transactions to observe PENDING before either claims it.
-    {
+    await runCase("concurrent claim", async () => {
       const person = await driver();
       const persistedAmount = 875.25;
       await payroll(person.id, persistedAmount);
@@ -240,18 +250,18 @@ async function verify() {
       assert.equal(notifications.length - notificationCountBeforeRace, 1,
         "Only the winning claim may notify");
       console.log("PASS concurrent administrators produce one ledger entry, one wallet credit and one notification");
-    }
+    });
 
     // Legacy/inconsistent PAID records must fail closed; never silently replay or re-credit.
-    {
+    await runCase("paid without ledger", async () => {
       const person = await driver();
       await payroll(person.id, 450, "PAID", null);
       const instance = service(first);
       await assert.rejects(invoke(instance, person.id), expectConflict);
       assert.equal(await first.wallet.count({ where: { driverId: person.id } }), 0);
       console.log("PASS PAID payroll without ledger fails closed");
-    }
-    {
+    });
+    await runCase("mismatched ledger", async () => {
       const person = await driver();
       const reference = "FIXTURE-MISMATCH-" + randomUUID();
       await payroll(person.id, 450, "PAID", reference);
@@ -264,10 +274,10 @@ async function verify() {
       await assert.rejects(invoke(instance, person.id), expectConflict);
       assert.equal(await first.wallet.count({ where: { driverId: person.id } }), 0);
       console.log("PASS PAID payroll with mismatched ledger fails closed");
-    }
+    });
 
     // A valid PAID replay is read-only and must not send another notification.
-    {
+    await runCase("valid paid replay", async () => {
       const person = await driver();
       const reference = "FIXTURE-PAID-" + randomUUID();
       const record = await payroll(person.id, 321, "PAID", reference);
@@ -284,6 +294,9 @@ async function verify() {
       assert.equal((await first.wallet.findUniqueOrThrow({ where: { driverId: person.id } })).availableBalance, 321);
       assert.equal(notifications.length, notificationCount);
       console.log("PASS valid PAID replay verifies ledger without re-credit or duplicate notification");
+    });
+    if (failures.length) {
+      throw new Error("RED payroll contracts: " + failures.length + "\n" + failures.join("\n"));
     }
     console.log("TAD_FINANCE_PAYROLL_PRISMA_PASS");
   } finally {

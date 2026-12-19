@@ -61,3 +61,7 @@ jobs:
           pnpm dlx prettier@3.9.10 --check "$file"
           git diff --check
           git diff -- "$file"
+      - name: Shared deletion acknowledgement regression
+        run: node --experimental-strip-types --test packages/services/device-deletion-confirmation.test.mjs
+      - name: Shared deletion contract formatting
+        run: pnpm dlx prettier@3.9.10 --check packages/services/device-deletion-confirmation.ts packages/services/device-deletion-confirmation.test.mjs

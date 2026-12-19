@@ -179,10 +179,9 @@ describe("GPS device identity storage boundary", () => {
       $transaction: jest.fn(async (run) => run(tx)),
     };
     await expect(
-      new DeviceAdminController(
-        prisma as never,
-        {} as never,
-      ).deleteDevice(hardwareId),
+      new DeviceAdminController(prisma as never, {} as never).deleteDevice(
+        hardwareId,
+      ),
     ).rejects.toThrow(ConflictException);
     expect(rows).toEqual([
       { deviceId: uuid },

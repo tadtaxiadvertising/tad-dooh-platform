@@ -52,3 +52,12 @@ jobs:
         run: pnpm --filter driver exec eslint components/DeviceModal.tsx components/DeviceHubModal.tsx
       - name: Frontend formatting check
         run: pnpm dlx prettier@3.9.10 --check apps/admin/components/DeviceModal.tsx apps/admin/pages/admin/fleet/index.tsx apps/driver/components/DeviceModal.tsx apps/driver/components/DeviceHubModal.tsx
+      - name: Generate exact frontend formatting candidate
+        if: failure()
+        run: |
+          set -euo pipefail
+          file=apps/admin/components/DeviceModal.tsx
+          pnpm dlx prettier@3.9.10 --write "$file"
+          pnpm dlx prettier@3.9.10 --check "$file"
+          git diff --check
+          git diff -- "$file"

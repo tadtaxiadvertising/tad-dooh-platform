@@ -16,11 +16,16 @@ jobs:
           name="tad-994-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
           docker run -d --name "$name" -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93 >/dev/null
+          ready=0
           for i in $(seq 1 40); do
-            if docker exec "$name" pg_isready -U postgres >/dev/null 2>&1; then break; fi
+            if docker exec "$name" psql -X -h 127.0.0.1 -U postgres -Atc 'SELECT 1' 2>/dev/null | grep -qx 1; then
+              ready=1
+              break
+            fi
             sleep 1
           done
-          docker exec -i "$name" psql -X -v ON_ERROR_STOP=1 -U postgres <<'SQL'
+          if [ "$ready" != 1 ]; then docker logs "$name"; exit 1; fi
+          docker exec -i "$name" psql -X -h 127.0.0.1 -v ON_ERROR_STOP=1 -U postgres <<'SQL'
           CREATE TABLE devices (id uuid PRIMARY KEY, device_id text UNIQUE NOT NULL);
           CREATE TABLE playback_events (id integer PRIMARY KEY, device_id text NOT NULL REFERENCES devices(device_id) ON DELETE CASCADE);
           CREATE TABLE subscriptions (id integer PRIMARY KEY, device_id text REFERENCES devices(device_id) ON DELETE CASCADE);
@@ -61,11 +66,16 @@ jobs:
           name="tad-994-race-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
           docker run -d --name "$name" -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93 >/dev/null
+          ready=0
           for i in $(seq 1 40); do
-            if docker exec "$name" pg_isready -U postgres >/dev/null 2>&1; then break; fi
+            if docker exec "$name" psql -X -h 127.0.0.1 -U postgres -Atc 'SELECT 1' 2>/dev/null | grep -qx 1; then
+              ready=1
+              break
+            fi
             sleep 1
           done
-          sql() { docker exec -i "$name" psql -X -v ON_ERROR_STOP=1 -U postgres "$@"; }
+          if [ "$ready" != 1 ]; then docker logs "$name"; exit 1; fi
+          sql() { docker exec -i "$name" psql -X -h 127.0.0.1 -v ON_ERROR_STOP=1 -U postgres "$@"; }
           sql <<'SQL'
           CREATE TABLE devices (id text PRIMARY KEY);
           CREATE TABLE playback_events (id integer PRIMARY KEY, device_id text NOT NULL REFERENCES devices(id) ON DELETE RESTRICT);

@@ -1,0 +1,56 @@
+name: Isolated device history cascade reproduction 994
+on:
+  push:
+    branches: [validation/994-device-history]
+permissions:
+  contents: read
+jobs:
+  reproduce:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Reproduce cascade and restrictive deletion in disposable PostgreSQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="tad-994-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          docker run -d --name "$name" -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16-alpine >/dev/null
+          for i in $(seq 1 40); do
+            if docker exec "$name" pg_isready -U postgres >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker exec -i "$name" psql -X -v ON_ERROR_STOP=1 -U postgres <<'SQL'
+          CREATE TABLE devices (id uuid PRIMARY KEY, device_id text UNIQUE NOT NULL);
+          CREATE TABLE playback_events (id integer PRIMARY KEY, device_id text NOT NULL REFERENCES devices(device_id) ON DELETE CASCADE);
+          CREATE TABLE subscriptions (id integer PRIMARY KEY, device_id text REFERENCES devices(device_id) ON DELETE CASCADE);
+          INSERT INTO devices VALUES ('00000000-0000-4000-8000-000000000001','SYNTHETIC-994');
+          INSERT INTO playback_events VALUES (1,'SYNTHETIC-994');
+          INSERT INTO subscriptions VALUES (1,'SYNTHETIC-994');
+          BEGIN;
+          DELETE FROM devices WHERE device_id='SYNTHETIC-994';
+          DO $$ BEGIN
+            IF EXISTS (SELECT FROM playback_events) OR EXISTS (SELECT FROM subscriptions) THEN
+              RAISE EXCEPTION 'Expected cascade reproduction failed';
+            END IF;
+          END $$;
+          ROLLBACK;
+          DO $$ BEGIN
+            IF (SELECT count(*) FROM playback_events) <> 1 OR (SELECT count(*) FROM subscriptions) <> 1 THEN
+              RAISE EXCEPTION 'Rollback failed';
+            END IF;
+          END $$;
+          ALTER TABLE playback_events DROP CONSTRAINT playback_events_device_id_fkey, ADD FOREIGN KEY (device_id) REFERENCES devices(device_id) ON DELETE RESTRICT;
+          ALTER TABLE subscriptions DROP CONSTRAINT subscriptions_device_id_fkey, ADD FOREIGN KEY (device_id) REFERENCES devices(device_id) ON DELETE RESTRICT;
+          DO $$ BEGIN
+            BEGIN
+              DELETE FROM devices WHERE device_id='SYNTHETIC-994';
+              RAISE EXCEPTION 'Expected restrictive FK rejection';
+            EXCEPTION WHEN foreign_key_violation THEN NULL;
+            END;
+            IF (SELECT count(*) FROM devices) <> 1 OR (SELECT count(*) FROM playback_events) <> 1 OR (SELECT count(*) FROM subscriptions) <> 1 THEN
+              RAISE EXCEPTION 'History not preserved';
+            END IF;
+          END $$;
+          SELECT 'TAD_994_SYNTHETIC_CASCADE_AND_RESTRICT_PASS' AS result;
+          SQL

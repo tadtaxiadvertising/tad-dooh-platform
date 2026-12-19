@@ -1179,68 +1179,9 @@ export class DriversService {
     return this.prisma.driver.delete({ where: { id } });
   }
 
-  /**
-   * PURGA TOTAL — FK-safe según schema.prisma real
-   * Orden: tablas hijas → drivers → devices
-   * NOTA: Este método solo debe llamarse desde el controlador con doble validación de seguridad.
-   */
-  async purgeAll() {
-    const nodeEnv = this.configService.get<string>("NODE_ENV");
-    if (nodeEnv === "production") {
-      this.logger.error(
-        "🚨 [DRIVER_PURGE][BLOCKED] Intento de purgeAll bloqueado en entorno production.",
-      );
-      throw new ForbiddenException("PURGE_NOT_ALLOWED_IN_PRODUCTION");
-    }
-
-    this.logger.error(
-      `[DRIVER_PURGE][CRITICAL] purgeAll ejecutado en entorno=${nodeEnv || "undefined"}.`,
-    );
-    const tables: Array<[string, () => Promise<unknown>]> = [
-      ["driverLocation", () => this.prisma.driverLocation.deleteMany()],
-      ["payrollPayment", () => this.prisma.payrollPayment.deleteMany()],
-      ["subscription", () => this.prisma.subscription.deleteMany()],
-      ["analyticsEvent", () => this.prisma.analyticsEvent.deleteMany()],
-      ["deviceHeartbeat", () => this.prisma.deviceHeartbeat.deleteMany()],
-      ["playbackEvent", () => this.prisma.playbackEvent.deleteMany()],
-      ["deviceCommand", () => this.prisma.deviceCommand.deleteMany()],
-      ["campaignMetric", () => this.prisma.campaignMetric.deleteMany()],
-      ["playlistItem", () => this.prisma.playlistItem.deleteMany()],
-      ["deviceCampaign", () => this.prisma.deviceCampaign.deleteMany()],
-    ];
-
-    for (const [table, deleteRows] of tables) {
-      try {
-        await deleteRows();
-      } catch (err) {
-        this.logger.warn(
-          `[PURGE] Tabla ${table} falló o no existe: ${err.message}`,
-        );
-      }
-    }
-
-    try {
-      await this.prisma.device.updateMany({ data: { driverId: null } });
-    } catch (err) {
-      this.logger.warn(
-        `[PURGE] No se pudo desvincular devices: ${err.message}`,
-      );
-    }
-
-    const [deletedDrivers, deletedDevices] = await Promise.all([
-      this.prisma.driver.deleteMany(),
-      this.prisma.device.deleteMany(),
-    ]);
-
-    this.logger.warn(
-      `🚨 [PURGE] Base de datos limpiada: ${deletedDrivers.count} conductores, ${deletedDevices.count} dispositivos eliminados`,
-    );
-
-    return {
-      message: "Base de datos limpiada exitosamente",
-      deletedDrivers: deletedDrivers.count,
-      deletedDevices: deletedDevices.count,
-    };
+  /** Global destructive maintenance is not available through the API. */
+  async purgeAll(): Promise<never> {
+    throw new ForbiddenException("PURGE_NOT_ALLOWED");
   }
 
   /**

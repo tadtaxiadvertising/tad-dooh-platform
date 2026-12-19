@@ -256,10 +256,17 @@ async function verify() {
       const person = await driver();
       await payroll(person.id, 450, "PAID", null);
       const instance = service(first);
+      let calculations = 0;
       instance.calculateMonthlyPayroll = async () => {
-        throw new Error("PAID reconciliation must not recalculate payroll");
+        calculations++;
+        return [{
+          driverId: person.id, totalAmount: 450, activeAds: 1, gpsPoints: 0,
+          driverName: "Synthetic Driver", currency: "DOP",
+          penaltyApplied: false, penaltyPercentage: 0,
+        }];
       };
       await assert.rejects(invoke(instance, person.id), expectConflict);
+      assert.equal(calculations, 0, "PAID reconciliation must not recalculate payroll");
       assert.equal(await first.wallet.count({ where: { driverId: person.id } }), 0);
       console.log("PASS PAID payroll without ledger fails closed");
     });
@@ -273,7 +280,17 @@ async function verify() {
         status: "COMPLETED",
       } });
       const instance = service(first);
+      let calculations = 0;
+      instance.calculateMonthlyPayroll = async () => {
+        calculations++;
+        return [{
+          driverId: person.id, totalAmount: 450, activeAds: 1, gpsPoints: 0,
+          driverName: "Synthetic Driver", currency: "DOP",
+          penaltyApplied: false, penaltyPercentage: 0,
+        }];
+      };
       await assert.rejects(invoke(instance, person.id), expectConflict);
+      assert.equal(calculations, 0, "PAID reconciliation must not recalculate payroll");
       assert.equal(await first.wallet.count({ where: { driverId: person.id } }), 0);
       console.log("PASS PAID payroll with mismatched ledger fails closed");
     });
@@ -291,11 +308,18 @@ async function verify() {
       await first.wallet.create({ data: { driverId: person.id, availableBalance: 321 } });
       const notificationCount = notifications.length;
       const instance = service(first);
+      let calculations = 0;
       instance.calculateMonthlyPayroll = async () => {
-        throw new Error("PAID replay must not recalculate payroll");
+        calculations++;
+        return [{
+          driverId: person.id, totalAmount: 321, activeAds: 1, gpsPoints: 0,
+          driverName: "Synthetic Driver", currency: "DOP",
+          penaltyApplied: false, penaltyPercentage: 0,
+        }];
       };
       const result = await invoke(instance, person.id);
       assert.equal(result.id, record.id);
+      assert.equal(calculations, 0, "PAID replay must not recalculate payroll");
       assert.equal((await first.wallet.findUniqueOrThrow({ where: { driverId: person.id } })).availableBalance, 321);
       assert.equal(notifications.length, notificationCount);
       console.log("PASS valid PAID replay verifies ledger without re-credit or duplicate notification");

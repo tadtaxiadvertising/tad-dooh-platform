@@ -1,3 +1,4 @@
+import { ConflictException } from "@nestjs/common";
 import { DeviceAdminController } from "./device-admin.controller";
 import { DeviceService } from "./device.service";
 import {
@@ -61,12 +62,11 @@ describe("Administrative device credential projections", () => {
     findMany.mockResolvedValue([{ id: device.id, deviceId: device.deviceId }]);
   });
 
-  it("returns operational data only on manual create, update, approve and reject", async () => {
+  it("returns operational data only on manual create, update and approve", async () => {
     const responses = [
       await controller.createDevice({ deviceId: device.deviceId }),
       await controller.updateDevice(device.id, { city: "Santiago" }),
       await controller.approveDevice(device.deviceId),
-      await controller.rejectDevice(device.deviceId),
     ];
     for (const response of responses) {
       expect(response).toMatchObject({
@@ -86,10 +86,17 @@ describe("Administrative device credential projections", () => {
       where: { deviceId: device.deviceId },
       data: { status: "OPERATIVO" },
     });
-    expect(remove).toHaveBeenCalledWith({
-      where: { deviceId: device.deviceId },
-      select: deviceAdminSelect,
-    });
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("blocks destructive rejection without reading or mutating credentials", async () => {
+    await expect(controller.rejectDevice(device.deviceId)).rejects.toThrow(
+      ConflictException,
+    );
+    expect(remove).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    expect(findUnique).not.toHaveBeenCalled();
+    expect(findMany).not.toHaveBeenCalled();
   });
 
   it("preserves profile update without fetching or returning stored credentials", async () => {

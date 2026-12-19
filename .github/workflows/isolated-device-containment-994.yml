@@ -40,3 +40,15 @@ jobs:
           pnpm dlx prettier@3.9.10 --check "$file"
           git diff --check
           git diff -- "$file"
+      - name: Admin frontend type check
+        if: success()
+        run: pnpm --filter admin exec tsc --noEmit
+      - name: Driver frontend type check
+        if: success()
+        run: pnpm --filter driver exec tsc --noEmit
+      - name: Admin changed component lint
+        run: pnpm --filter admin exec eslint components/DeviceModal.tsx pages/admin/fleet/index.tsx
+      - name: Driver changed component lint
+        run: pnpm --filter driver exec eslint components/DeviceModal.tsx components/DeviceHubModal.tsx
+      - name: Frontend formatting check
+        run: pnpm dlx prettier@3.9.10 --check apps/admin/components/DeviceModal.tsx apps/admin/pages/admin/fleet/index.tsx apps/driver/components/DeviceModal.tsx apps/driver/components/DeviceHubModal.tsx

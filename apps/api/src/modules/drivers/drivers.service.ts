@@ -3,6 +3,7 @@ import {
   Logger,
   UnauthorizedException,
   ForbiddenException,
+  ConflictException,
   BadRequestException,
   HttpException,
   HttpStatus,
@@ -1160,23 +1161,9 @@ export class DriversService {
     };
   }
 
-  /**
-   * Eliminar un chofer por ID (desvincula tablet automáticamente)
-   */
-  async remove(id: string) {
-    // FIX M-5: Loguear si falla la desvinculación en lugar de descartarlo silenciosamente
-    try {
-      await this.prisma.device.updateMany({
-        where: { driverId: id },
-        data: { driverId: null },
-      });
-    } catch (err) {
-      this.logger.warn(
-        `[DRIVER_REMOVE] No se pudieron desvincular dispositivos del conductor ${id}: ${err.message}`,
-      );
-    }
-
-    return this.prisma.driver.delete({ where: { id } });
+  /** Physical deletion is disabled to preserve driver and financial history. */
+  async remove(_id: string): Promise<never> {
+    throw new ConflictException("DRIVER_DELETE_NOT_ALLOWED");
   }
 
   /** Global destructive maintenance is not available through the API. */

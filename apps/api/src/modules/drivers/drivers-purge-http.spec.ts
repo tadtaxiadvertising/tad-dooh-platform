@@ -28,9 +28,18 @@ describe("Global driver purge HTTP containment (#1000)", () => {
   });
   const prisma = Object.fromEntries(
     [
-      "driverLocation", "payrollPayment", "subscription", "analyticsEvent",
-      "deviceHeartbeat", "playbackEvent", "deviceCommand", "campaignMetric",
-      "playlistItem", "deviceCampaign", "driver", "device",
+      "driverLocation",
+      "payrollPayment",
+      "subscription",
+      "analyticsEvent",
+      "deviceHeartbeat",
+      "playbackEvent",
+      "deviceCommand",
+      "campaignMetric",
+      "playlistItem",
+      "deviceCampaign",
+      "driver",
+      "device",
     ].map((model) => [model, { deleteMany: access, updateMany: access }]),
   );
   const adminSecret = randomBytes(32).toString("hex");
@@ -100,21 +109,24 @@ describe("Global driver purge HTTP containment (#1000)", () => {
     ["admin missing secret", token("ADMIN"), undefined, 403],
     ["admin wrong secret", token("ADMIN"), "invalid", 403],
     ["admin valid secret", token("ADMIN"), adminSecret, 403],
-  ])("rejects %s without destructive mutations", async (name, bearer, key, status) => {
-    access.mockClear();
-    const headers: Record<string, string> = {};
-    if (bearer) headers.Authorization = "Bearer " + bearer;
-    if (key) headers["x-admin-secret"] = key;
-    const response = await fetch(base + "/api/v1/drivers/purge-all", {
-      method: "POST",
-      headers,
-    });
-    expect(response.status).toBe(status);
-    if (name === "admin valid secret") {
-      expect(await response.json()).toMatchObject({
-        message: "PURGE_NOT_ALLOWED",
+  ])(
+    "rejects %s without destructive mutations",
+    async (name, bearer, key, status) => {
+      access.mockClear();
+      const headers: Record<string, string> = {};
+      if (bearer) headers.Authorization = "Bearer " + bearer;
+      if (key) headers["x-admin-secret"] = key;
+      const response = await fetch(base + "/api/v1/drivers/purge-all", {
+        method: "POST",
+        headers,
       });
-    }
-    expect(access).not.toHaveBeenCalled();
-  });
+      expect(response.status).toBe(status);
+      if (name === "admin valid secret") {
+        expect(await response.json()).toMatchObject({
+          message: "PURGE_NOT_ALLOWED",
+        });
+      }
+      expect(access).not.toHaveBeenCalled();
+    },
+  );
 });

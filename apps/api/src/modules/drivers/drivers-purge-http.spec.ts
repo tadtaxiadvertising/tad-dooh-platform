@@ -5,6 +5,7 @@ import { Test } from "@nestjs/testing";
 import { randomBytes } from "node:crypto";
 import { AddressInfo } from "node:net";
 import * as jwt from "jsonwebtoken";
+import { AdvertisersService } from "../advertisers/advertisers.service";
 import { ReferralService } from "../referral/referral.service";
 import { PayrollAuditService } from "./payroll-audit.service";
 import { SystemSettingsService } from "../system-settings/system-settings.service";
@@ -64,6 +65,7 @@ describe("Global driver purge HTTP containment (#1000)", () => {
         DriversService,
         { provide: PrismaService, useFactory: () => prisma },
         { provide: ReferralService, useValue: {} },
+        { provide: AdvertisersService, useValue: {} },
         { provide: PayrollAuditService, useValue: {} },
         { provide: SystemSettingsService, useValue: {} },
         {

@@ -16,7 +16,9 @@ describe("Individual driver deletion containment (#1003)", () => {
         {} as never,
       );
 
-      await expect(service.remove(id)).rejects.toBeInstanceOf(ConflictException);
+      await expect(service.remove(id)).rejects.toBeInstanceOf(
+        ConflictException,
+      );
       await expect(service.remove(id)).rejects.toMatchObject({
         message: "DRIVER_DELETE_NOT_ALLOWED",
         status: 409,

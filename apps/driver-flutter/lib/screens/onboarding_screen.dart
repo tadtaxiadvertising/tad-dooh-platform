@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:mobile_scanner/mobile_scanner.dart';
 import '../theme/tad_theme.dart';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -690,7 +689,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     2 => 'VER SIMULADOR →',
     3 => 'ACEPTAR CONTRATO →',
     4 => 'CONFIGURAR PERFIL →',
-    5 => 'VINCULAR DISPOSITIVO →',
+    5 => 'CONTINUAR SIN VINCULAR →',
     6 => 'CONFIGURAR BANCO →',
     7 => 'REALIZAR PAGO →',
     _ => 'IR AL DASHBOARD',
@@ -915,11 +914,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           child: Icon(Icons.check, color: TadColors.tadGreen, size: 40),
         ),
         const SizedBox(height: 18),
-        Text('¡Todo listo!', style: TextStyle(
+        Text('Inscripción pendiente de activación', style: TextStyle(
           color: TadColors.tadYellow, fontWeight: FontWeight.w800, fontSize: 26)),
         const SizedBox(height: 10),
         Text(
-          'Tu cuenta está completamente configurada. Ya puedes empezar a generar ganancias con TAD Driver.',
+          'Puedes acceder al dashboard. La vinculación del hardware y la activación deben confirmarse antes de generar ganancias.',
           style: TextStyle(color: TadColors.tadTextSecondary, fontSize: 14),
           textAlign: TextAlign.center,
         ),

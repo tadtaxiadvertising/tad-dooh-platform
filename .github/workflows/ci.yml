@@ -219,7 +219,8 @@ jobs:
           CREATE TABLE hardware (id text PRIMARY KEY, authorized_driver text NOT NULL, owner text, CHECK (owner IS NULL OR owner=authorized_driver));
           CREATE TABLE challenge (id text PRIMARY KEY, hardware_id text NOT NULL REFERENCES hardware, driver text NOT NULL, expires_at timestamptz NOT NULL, consumed_at timestamptz);
           CREATE TABLE audit (challenge_id text PRIMARY KEY REFERENCES challenge, hardware_id text NOT NULL REFERENCES hardware, driver text NOT NULL);
-          CREATE FUNCTION pair(p_challenge text,p_hardware text,p_driver text) RETURNS boolean LANGUAGE plpgsql AS$pairing$
+          CREATE FUNCTION pair(p_challenge text,p_hardware text,p_driver text) RETURNS boolean LANGUAGE plpgsql AS
+          $pairing$
           BEGIN
             PERFORM 1 FROM hardware WHERE id=p_hardware AND authorized_driver=p_driver AND owner IS NULL FOR UPDATE;
             IF NOT FOUND THEN RETURN false; END IF;
@@ -230,25 +231,30 @@ jobs:
             UPDATE hardware SET owner=p_driver WHERE id=p_hardware;
             INSERT INTO audit VALUES (p_challenge,p_hardware,p_driver);
             RETURN true;
-          END$pairing$;
+          END
+          $pairing$;
           INSERT INTO hardware VALUES ('h1','d1',NULL),('h2','d1',NULL),('h3','d1',NULL);
           INSERT INTO challenge VALUES
             ('c1','h1','d1',clock_timestamp()+interval '5 minutes',NULL),
             ('expired','h1','d1',clock_timestamp()-interval '1 second',NULL),
             ('rollback','h2','d1',clock_timestamp()+interval '5 minutes',NULL),
             ('race','h3','d1',clock_timestamp()+interval '5 minutes',NULL);
-          DO$pairing$ BEGIN
+          DO
+          $pairing$ BEGIN
             IF pair('c1','h1','d2') OR pair('c1','h2','d1') OR pair('expired','h1','d1') THEN RAISE EXCEPTION 'invalid pairing accepted'; END IF;
             IF NOT pair('c1','h1','d1') THEN RAISE EXCEPTION 'valid pairing rejected'; END IF;
             IF pair('c1','h1','d1') THEN RAISE EXCEPTION 'replay accepted'; END IF;
             IF (SELECT count(*) FROM audit)<>1 THEN RAISE EXCEPTION 'audit mismatch'; END IF;
-          END$pairing$;
+          END
+          $pairing$;
           BEGIN;
           SELECT pair('rollback','h2','d1');
           ROLLBACK;
-          DO$pairing$ BEGIN
+          DO
+          $pairing$ BEGIN
             IF EXISTS(SELECT FROM hardware WHERE id='h2' AND owner IS NOT NULL) OR EXISTS(SELECT FROM challenge WHERE id='rollback' AND consumed_at IS NOT NULL) OR EXISTS(SELECT FROM audit WHERE challenge_id='rollback') THEN RAISE EXCEPTION 'partial rollback'; END IF;
-          END$pairing$;
+          END
+          $pairing$;
           SQL
           sql -Atc "BEGIN; SELECT pair('race','h3','d1'); SELECT pg_sleep(5); COMMIT;" > /tmp/tad233-first.log &
           first=$!

@@ -337,6 +337,32 @@ jobs:
           $receipt$;
           SQL
           echo TAD_233_PAIRING_RECEIPT_PASS
+          sql -c "INSERT INTO hardware(id,authorized_driver) VALUES ('h6','d1'); INSERT INTO challenge VALUES ('receipt-race','h6','d1',clock_timestamp()+interval '5 minutes',NULL);"
+          sql -Atc "BEGIN; SELECT pair_receipt('receipt-race','h6','d1',repeat('a',64)); SELECT pg_sleep(5); COMMIT;" > /tmp/tad233-receipt-first.log &
+          first=$!
+          observed=0
+          for i in $(seq 1 40); do
+            if [ "$(sql -Atc "SELECT count(*) FROM pg_stat_activity WHERE query LIKE 'BEGIN; SELECT pair_receipt(%' AND wait_event='PgSleep'")" = 1 ]; then observed=1; break; fi
+            sleep 0.1
+          done
+          test "$observed" = 1
+          sql -Atc "SET lock_timeout='15s'; SELECT pair_receipt('receipt-race','h6','d1',repeat('a',64));" > /tmp/tad233-receipt-second.log &
+          second=$!
+          observed=0
+          for i in $(seq 1 30); do
+            if [ "$(sql -Atc "SELECT count(*) FROM pg_stat_activity WHERE query LIKE 'SET lock_timeout=%SELECT pair_receipt(%' AND wait_event_type='Lock'")" = 1 ]; then observed=1; break; fi
+            sleep 0.1
+          done
+          test "$observed" = 1
+          wait "$first"
+          wait "$second"
+          grep -qx COMMITTED /tmp/tad233-receipt-first.log
+          grep -qx COMMITTED /tmp/tad233-receipt-second.log
+          test "$(sql -Atc "SELECT count(*) FROM pairing_receipt WHERE challenge_id='receipt-race' AND hardware_id='h6' AND driver='d1'")" = 1
+          test "$(sql -Atc "SELECT count(*) FROM audit WHERE challenge_id='receipt-race'")" = 1
+          test "$(sql -Atc "SELECT count(*) FROM hardware WHERE id='h6' AND owner='d1'")" = 1
+          test "$(sql -Atc "SELECT count(*) FROM challenge WHERE id='receipt-race' AND consumed_at IS NOT NULL")" = 1
+          echo TAD_233_PAIRING_RECEIPT_CONCURRENCY_PASS
 
       - name: Player offline Proof-of-Play durability and event contracts (Node 22)
         run: |

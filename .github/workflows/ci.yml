@@ -278,6 +278,58 @@ jobs:
           grep -qx f /tmp/tad233-second.log
           test "$(sql -Atc "SELECT count(*) FROM audit WHERE challenge_id='race'")" = 1
           echo TAD_233_PAIRING_TRANSACTION_PASS
+          sql <<'SQL'
+          ALTER TABLE hardware ADD COLUMN generation bigint NOT NULL DEFAULT 1;
+          ALTER TABLE hardware ADD COLUMN revoked boolean NOT NULL DEFAULT false;
+          CREATE TABLE pairing_receipt (challenge_id text PRIMARY KEY REFERENCES audit, hardware_id text NOT NULL REFERENCES hardware, driver text NOT NULL, fingerprint text NOT NULL, generation bigint NOT NULL);
+          CREATE FUNCTION pair_receipt(c text,h text,d text,f text) RETURNS text LANGUAGE plpgsql AS
+          $receipt$
+          DECLARE current_h hardware%ROWTYPE; saved pairing_receipt%ROWTYPE;
+          BEGIN
+            IF f IS NULL OR length(f)<>64 OR f !~ '^[0-9a-f]+$' THEN RETURN 'DENIED'; END IF;
+            SELECT * INTO current_h FROM hardware WHERE id=h AND authorized_driver=d FOR UPDATE;
+            IF NOT FOUND OR current_h.revoked THEN RETURN 'DENIED'; END IF;
+            SELECT * INTO saved FROM pairing_receipt WHERE challenge_id=c;
+            IF FOUND THEN
+              IF saved.hardware_id=h AND saved.driver=d AND saved.fingerprint=f AND saved.generation=current_h.generation AND current_h.owner=d THEN RETURN 'COMMITTED'; END IF;
+              RETURN 'DENIED';
+            END IF;
+            IF NOT pair(c,h,d) THEN RETURN 'DENIED'; END IF;
+            INSERT INTO pairing_receipt VALUES(c,h,d,f,current_h.generation);
+            RETURN 'COMMITTED';
+          END
+          $receipt$;
+          INSERT INTO hardware(id,authorized_driver) VALUES ('h4','d1'),('h5','d1');
+          INSERT INTO challenge VALUES ('receipt','h4','d1',clock_timestamp()+interval '5 minutes',NULL),('receipt-rollback','h5','d1',clock_timestamp()+interval '5 minutes',NULL);
+          DO
+          $receipt$
+          BEGIN
+            IF pair_receipt('receipt','h4','d1',repeat('a',64)) IS DISTINCT FROM 'COMMITTED' THEN RAISE EXCEPTION 'initial receipt failed'; END IF;
+            IF pair_receipt('receipt','h4','d1',repeat('a',64)) IS DISTINCT FROM 'COMMITTED' THEN RAISE EXCEPTION 'lost ACK recovery failed'; END IF;
+            IF pair_receipt('receipt','h4','d2',repeat('a',64)) IS DISTINCT FROM 'DENIED' OR pair_receipt('receipt','h4','d1',repeat('b',64)) IS DISTINCT FROM 'DENIED' OR pair_receipt('receipt','h5','d1',repeat('a',64)) IS DISTINCT FROM 'DENIED' THEN RAISE EXCEPTION 'receipt scope mismatch accepted'; END IF;
+            IF (SELECT count(*) FROM pairing_receipt)<>1 OR (SELECT count(*) FROM audit WHERE challenge_id='receipt')<>1 THEN RAISE EXCEPTION 'duplicate receipt'; END IF;
+            UPDATE hardware SET generation=generation+1 WHERE id='h4';
+            IF pair_receipt('receipt','h4','d1',repeat('a',64)) IS DISTINCT FROM 'DENIED' THEN RAISE EXCEPTION 'stale generation accepted'; END IF;
+            UPDATE hardware SET revoked=true WHERE id='h4';
+            IF pair_receipt('receipt','h4','d1',repeat('a',64)) IS DISTINCT FROM 'DENIED' THEN RAISE EXCEPTION 'revoked receipt accepted'; END IF;
+          END
+          $receipt$;
+          BEGIN;
+          DO
+          $receipt$
+          BEGIN
+            IF pair_receipt('receipt-rollback','h5','d1',repeat('a',64)) IS DISTINCT FROM 'COMMITTED' THEN RAISE EXCEPTION 'rollback setup failed'; END IF;
+          END
+          $receipt$;
+          ROLLBACK;
+          DO
+          $receipt$
+          BEGIN
+            IF EXISTS(SELECT FROM pairing_receipt WHERE challenge_id='receipt-rollback') OR EXISTS(SELECT FROM audit WHERE challenge_id='receipt-rollback') OR EXISTS(SELECT FROM hardware WHERE id='h5' AND owner IS NOT NULL) OR EXISTS(SELECT FROM challenge WHERE id='receipt-rollback' AND consumed_at IS NOT NULL) THEN RAISE EXCEPTION 'receipt rollback incomplete'; END IF;
+          END
+          $receipt$;
+          SQL
+          echo TAD_233_PAIRING_RECEIPT_PASS
 
       - name: Player offline Proof-of-Play durability and event contracts (Node 22)
         run: |

@@ -248,7 +248,12 @@ jobs:
           END
           $pairing$;
           BEGIN;
-          SELECT pair('rollback','h2','d1');
+          DO
+          $rollback$
+          BEGIN
+            IF pair('rollback','h2','d1') IS DISTINCT FROM true THEN RAISE EXCEPTION 'base rollback setup failed'; END IF;
+          END
+          $rollback$;
           ROLLBACK;
           DO
           $pairing$ BEGIN
@@ -310,6 +315,8 @@ jobs:
             IF (SELECT count(*) FROM pairing_receipt)<>1 OR (SELECT count(*) FROM audit WHERE challenge_id='receipt')<>1 THEN RAISE EXCEPTION 'duplicate receipt'; END IF;
             UPDATE hardware SET generation=generation+1 WHERE id='h4';
             IF pair_receipt('receipt','h4','d1',repeat('a',64)) IS DISTINCT FROM 'DENIED' THEN RAISE EXCEPTION 'stale generation accepted'; END IF;
+            UPDATE hardware SET generation=generation-1 WHERE id='h4';
+            IF pair_receipt('receipt','h4','d1',repeat('a',64)) IS DISTINCT FROM 'COMMITTED' THEN RAISE EXCEPTION 'revocation fixture not valid'; END IF;
             UPDATE hardware SET revoked=true WHERE id='h4';
             IF pair_receipt('receipt','h4','d1',repeat('a',64)) IS DISTINCT FROM 'DENIED' THEN RAISE EXCEPTION 'revoked receipt accepted'; END IF;
           END

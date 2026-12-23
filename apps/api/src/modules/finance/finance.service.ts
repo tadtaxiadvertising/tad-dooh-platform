@@ -488,7 +488,9 @@ export class FinanceService {
         const where = { driverId_month_year: { driverId, month, year } };
         const existing = await tx.payrollPayment.findUnique({ where });
         if (!existing) {
-          throw new ConflictException("La nómina debe generarse antes de pagar.");
+          throw new ConflictException(
+            "La nómina debe generarse antes de pagar.",
+          );
         }
 
         const verifyPaid = async (record: typeof existing) => {
@@ -511,7 +513,9 @@ export class FinanceService {
             ledger.netAmount !== record.amount ||
             ledger.taxAmount !== 0
           ) {
-            throw new ConflictException("Nómina pagada sin ledger consistente.");
+            throw new ConflictException(
+              "Nómina pagada sin ledger consistente.",
+            );
           }
           const wallet = await tx.wallet.findUnique({ where: { driverId } });
           if (!wallet) {
@@ -552,7 +556,9 @@ export class FinanceService {
           if (current?.status === "PAID") {
             return verifyPaid(current);
           }
-          throw new ConflictException("La nómina cambió durante la liquidación.");
+          throw new ConflictException(
+            "La nómina cambió durante la liquidación.",
+          );
         }
 
         const payrollRecord = await tx.payrollPayment.findUniqueOrThrow({
@@ -593,7 +599,8 @@ export class FinanceService {
           month,
           year,
           activeAds: payrollRecord.activeAds,
-          paidAt: payrollRecord.paidAt?.toISOString() || new Date().toISOString(),
+          paidAt:
+            payrollRecord.paidAt?.toISOString() || new Date().toISOString(),
         })
         .catch((err) =>
           this.logger.warn(

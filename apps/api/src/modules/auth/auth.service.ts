@@ -58,6 +58,11 @@ export class AuthService {
         throw new UnauthorizedException("Credenciales inválidas");
       }
 
+      // Pending driver registrations cannot use generic role inference.
+      if (data.user.app_metadata?.tad_driver_registration !== undefined) {
+        throw new ForbiddenException("Registro de conductor pendiente.");
+      }
+
       const userId = data.user.id;
       const email = data.user.email;
 
@@ -399,6 +404,9 @@ export class AuthService {
     const { data, error } = await anonClient.auth.getUser(dto.access_token);
     if (error || !data.user?.id || !data.user.email) {
       throw new UnauthorizedException("Token de Supabase inválido o expirado.");
+    }
+    if (data.user.app_metadata?.tad_driver_registration !== undefined) {
+      throw new ForbiddenException("Registro de conductor pendiente.");
     }
     const payload = {
       sub: data.user.id,

@@ -1,0 +1,55 @@
+# TAD production readiness — evidence register
+
+Baseline: 2026-12-22 (America/Santo_Domingo).
+Code baseline: `aeea93a257aaf246a869e85a1035782ed6ec9f92`.
+Status: **NO-GO for unrestricted commercial launch**. This is a working register, not a release certificate.
+
+## Evidence and handling
+
+The database was inspected read-only in the authorized project. Detailed production counts, account information and operational logs remain in the authorized audit conversation; do not copy private records, connection strings, credentials, or raw logs into this public repository. Catalog observations are distinct from proof of runtime behavior. Reuse the baseline and refresh only changed evidence.
+
+## Priority register
+
+| ID | Priority | Observation | Evidence / state | Closure criterion |
+|---|---|---|---|---|
+| F15 | P0 | Payroll settlement recomputed the amount and allowed concurrent credits | [RED #997](https://github.com/tadtaxiadvertising/tad-dooh-platform/pull/997); [candidate #1018](https://github.com/tadtaxiadvertising/tad-dooh-platform/pull/1018); [six GREEN contracts](https://github.com/tadtaxiadvertising/tad-dooh-platform/actions/runs/51211462650) | Current-head CI, atomicity, replay, review, safe integration; not merged at audit observation |
+| F15-R | P0 | Rollback after wallet write | [commit cb8aa04](https://github.com/tadtaxiadvertising/tad-dooh-platform/commit/cb8aa04759527f464c4b5d048eebddd0d5e38448), [CI step success](https://github.com/tadtaxiadvertising/tad-dooh-platform/actions/runs/51212618621), detailed logs pending | Exact failure injection, rollback, retry once, complete CI |
+| SEC-005 | P1 | es-toolkit vulnerable version in root dependency graph | [advisory](https://github.com/advisories/GHSA-mc5p-3gj7-h877), root audit failure; isolated rehearsal in progress | Correct root lock graph, high audit pass, full CI |
+| SEC-006 | P1 | Axios vulnerable version in root dependency graph | [advisory](https://github.com/advisories/GHSA-6746-99mh-37fc), root audit failure; [rehearsal](https://github.com/tadtaxiadvertising/tad-dooh-platform/actions/runs/51213328593) | Correct root lock graph, high audit pass, full CI |
+| FIN-001 | P1 | Float monetary fields | Prisma schema and live catalog agree | Exact monetary representation, expand/migrate/contract, reconciliation and tests |
+| FIN-003 | P1 | Bulk payroll creation aborts if any record already exists | FinanceService.triggerMonthlyBilling source review; partial failure scenario not reproduced yet | Isolated fault and retry tests; preserve existing authorized amounts; resumable generation |
+| AUTH-001/002 | P1 | Driver identity linkage and signup/login mismatch | auth.service.ts and catalog; historical docs/security/driver-auth-schema-gap-20261029.md | Ownership-verified linking and signup/session E2E; no email-prefix inference |
+| OPS-001 | P1 provisional | Pooler errors | Logs observed, root cause not confirmed; PR #999 separate first-connect evidence | Classify failures, prove root cause, verify runtime readiness and recovery |
+| DB-001/002/003 | P1 provisional | Missing FK constraints relative to logical relations; legacy compatibility columns | Catalog and Prisma; docs/incidents/recovery-217/identity-relations/README.md | Review recovery history, real dependencies, migration rehearsal and reconciliation |
+| SEC-004 | P1 provisional | Effective authorization contract | Table grants and RLS catalog inspected; exposure not demonstrated | API ownership/RBAC and effective DB role tests; do not enable RLS blindly |
+| OFF-001 | P1 provisional | Replay identity for nullable video IDs | Playback unique key catalog; application behavior unverified | Stable event identity, crash/restart/reconnect and deduplication tests |
+| FIN-002 | P2 | Reconciliation flags for missing subscriptions | Aggregate category inspected; no monetary discrepancy established | Explain expected subscription state, reconcile against authoritative records |
+| FIN-004 | P2 | Notification delivery after commit | FinanceService post-commit notification; durability unverified | Existing notification queue review, durable retry without duplicate effects |
+| DATA-001 | P2 | Storage objects with no rows in examined media tables | Catalog and aggregate counts; actual file use unverified | Reconcile references and ownership; no deletion without evidence |
+| SEC-001 | P2 | Compromised password protection disabled | Supabase advisor | Assess availability and enable after auth regression |
+| SEC-002/003 | P2 | Mutable function search paths | Supabase advisor | Review function privileges and schema-qualified references; verified migration |
+
+## Release gates
+
+Zero open P0/P1 release blockers; no destructive database migration; no secret exposure; exact financial reconciliation; tested backup restore; tested offline queue and player on devices; user journey E2E across driver (web/native), advertiser, admin, API and device; CI/security checks; production readiness/rollback evidence and explicit release approval. Passing isolated fixture contracts is not equivalent to deployment or real-user certification.
+
+## Next steps
+
+1. Review security rehearsal output; apply only generated, reviewed dependency changes in a separate PR; full CI.
+2. Verify F15 rollback log and all checks on the actual head; reconcile legacy paid data contract; review before integration.
+3. Reproduce FIN-003 partial generation and AUTH-002 identity flow on isolated fixtures. Do not modify production identities or financial rows.
+4. Continue the existing recovery-217 evidence, backup restoration, permissions, offline durability, telemetry, portals and pilot gates.
+
+No production changes are authorized by this document. Keep state transitions evidence-based; do not mark findings closed merely because a candidate exists.
+
+## Update — verified dependency candidate and FIN-003 reproduction
+
+- F15: all seven isolated payroll contracts passed at commit `cb8aa04759527f464c4b5d048eebddd0d5e38448`, including rollback and retry after wallet write. [CI 51212618621](https://github.com/tadtaxiadvertising/tad-dooh-platform/actions/runs/51212618621). The PR #1018 is still open; do not treat this as deployment certification.
+- SEC-005/006: exact pnpm-generated patch from rehearsal 51213762447 transferred with matching Git blob hashes to [PR #1019](https://github.com/tadtaxiadvertising/tad-dooh-platform/pull/1019), commit `e44466803036e2a39670f48388461c94695e0798`. Official Security Audit, TypeScript, lint, Prisma and frozen installation gates passed in [CI 51214350731](https://github.com/tadtaxiadvertising/tad-dooh-platform/actions/runs/51214350731). Full CI and integration pending; moderate/low dependency findings remain to triage.
+- FIN-003: source review confirmed the period-wide early return, individual writes, and per-driver calculation error sentinel filtered as zero. New isolated PostgreSQL harness covers partial-period replay, write failure and retry, concurrent requests, and explicit calculation failure. [Reproduction 51214689536](https://github.com/tadtaxiadvertising/tad-dooh-platform/actions/runs/51214689536) was in progress at observation. No production mutation or service fix yet.
+
+Release decision remains NO-GO. Do not merge a failing or unreviewed candidate or deploy as part of this audit.
+
+### FIN-003 RED confirmed; candidate prepared
+
+[Original run 51214689536](https://github.com/tadtaxiadvertising/tad-dooh-platform/actions/runs/51214689536) reproduced four failed contracts with synthetic calculation results and real PostgreSQL writes: existing-period resume, database failure/retry (one row committed before failure), concurrent generation, and calculation error reporting. Candidate commit [e6d00cf](https://github.com/tadtaxiadvertising/tad-dooh-platform/commit/e6d00cfb3901c74be22c914ea82488e40ed10518) uses createMany with skipDuplicates, existing unique key and pre-write calculation validation. [Candidate run 51215009722](https://github.com/tadtaxiadvertising/tad-dooh-platform/actions/runs/51215009722) was in progress. Not yet verified or integrated. The old API troubleshooting guidance to delete payroll rows is unsafe: never follow it; replace with a documented resumable generation and reconciliation procedure before release. Pending: validate caller compatibility, authorization, persisted-vs-displayed amount consistency, full CI, and 10x volume. No production writes.

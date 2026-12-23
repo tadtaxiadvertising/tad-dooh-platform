@@ -1,0 +1,79 @@
+name: SEC-005-006 isolated lockfile rehearsal
+
+on:
+  push:
+    branches: [validation/sec-005-006-pnpm-lock-20261222]
+
+permissions:
+  contents: read
+
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Prepare only reviewed dependency overrides
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(pnpm --version)" = "10.34.9"
+          node <<'NODE'
+          const fs = require("node:fs");
+          const assert = require("node:assert/strict");
+          function replaceOnce(path, from, to) {
+            const source = fs.readFileSync(path, "utf8");
+            assert.equal(source.split(from).length, 2, path + ": unexpected baseline");
+            fs.writeFileSync(path, source.replace(from, to));
+          }
+          replaceOnce("pnpm-workspace.yaml", "\nallowBuilds:",
+            "\n  axios: 1.21.0\n  'google-spreadsheet>es-toolkit': 1.53.1\n\nallowBuilds:");
+          replaceOnce("scripts/pnpm-overrides-contract.test.cjs",
+            "assert.equal(Object.keys(workspace).length, 18);",
+            "assert.equal(Object.keys(workspace).length, 20);\n  assert.equal(workspace.axios, \"1.21.0\");\n  assert.equal(workspace[\"google-spreadsheet>es-toolkit\"], \"1.53.1\");");
+          NODE
+      - name: Regenerate frozen graph with pinned pnpm
+        run: pnpm install --lockfile-only --ignore-scripts --no-frozen-lockfile
+      - name: Verify generated lockfile and override contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/check-pnpm-lockfile-unique.cjs
+          node --test scripts/check-pnpm-lockfile-unique.test.cjs scripts/pnpm-overrides-contract.test.cjs
+          pnpm install --lockfile-only --frozen-lockfile --ignore-scripts
+          node <<'NODE'
+          const fs = require("node:fs");
+          const assert = require("node:assert/strict");
+          const lock = fs.readFileSync("pnpm-lock.yaml", "utf8");
+          assert.match(lock, /^  axios@1\.21\.0:/m);
+          assert.doesNotMatch(lock, /^  axios@1\.20\.0:/m);
+          assert.match(lock, /^  es-toolkit@1\.53\.1:/m);
+          assert.doesNotMatch(lock, /^  es-toolkit@1\.52\.0:/m);
+          console.log("SEC_REHEARSAL_TARGET_VERSIONS_PASS");
+          NODE
+      - name: Preserve generated candidate for review
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git diff --name-only | LC_ALL=C sort)" = "$(printf '%s\n' pnpm-lock.yaml pnpm-workspace.yaml scripts/pnpm-overrides-contract.test.cjs | LC_ALL=C sort)"
+          git diff --check
+          mkdir -p "$RUNNER_TEMP/tad-sec-candidate"
+          git diff --binary -- pnpm-lock.yaml pnpm-workspace.yaml scripts/pnpm-overrides-contract.test.cjs > "$RUNNER_TEMP/tad-sec-candidate/candidate.patch"
+          sha256sum "$RUNNER_TEMP/tad-sec-candidate/candidate.patch"
+          git diff --stat
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sec-005-006-generated-candidate
+          path: ${{ runner.temp }}/tad-sec-candidate/candidate.patch
+          retention-days: 7
+          if-no-files-found: error
+      - name: Verify high severity audit without executing dependency scripts
+        run: pnpm audit --audit-level=high

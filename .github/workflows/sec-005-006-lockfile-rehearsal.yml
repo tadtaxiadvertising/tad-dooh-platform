@@ -69,6 +69,17 @@ jobs:
           git diff --binary -- pnpm-lock.yaml pnpm-workspace.yaml scripts/pnpm-overrides-contract.test.cjs > "$RUNNER_TEMP/tad-sec-candidate/candidate.patch"
           sha256sum "$RUNNER_TEMP/tad-sec-candidate/candidate.patch"
           git diff --stat
+          # Public dependency metadata only; transfer the exact reviewed patch
+          # through a bounded text record, without a write token or credentials.
+          test "$(sha256sum "$RUNNER_TEMP/tad-sec-candidate/candidate.patch" | cut -d ' ' -f 1)" = "72640658fa670e458927319845acb4946db603c35ef307e4d1476905ec4ddf91"
+          node <<'NODE'
+          const fs = require("node:fs");
+          const assert = require("node:assert/strict");
+          const patch = fs.readFileSync(process.env.RUNNER_TEMP + "/tad-sec-candidate/candidate.patch", "utf8");
+          assert.ok(patch.length < 32000);
+          assert.doesNotMatch(patch, /https?:\/\/[^\s\/]+@|-----BEGIN .*PRIVATE KEY-----|_authToken/i);
+          console.log("TAD_SEC_PATCH_JSON " + JSON.stringify(patch));
+          NODE
       - uses: actions/upload-artifact@v4
         with:
           name: sec-005-006-generated-candidate

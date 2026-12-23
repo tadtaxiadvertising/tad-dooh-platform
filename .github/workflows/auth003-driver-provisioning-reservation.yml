@@ -1,0 +1,33 @@
+name: AUTH-003 isolated driver provisioning reservation
+on:
+  push:
+    branches: [validation/auth003-driver-provisioning-reservation-20261223]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install pinned dependencies
+        run: |
+          set -euo pipefail
+          test "$(pnpm --version)" = "10.34.9"
+          pnpm install --frozen-lockfile
+          pnpm --filter @tad/impact-calculator run build
+      - name: Check fixture syntax and API TypeScript
+        run: |
+          node --check apps/api/scripts/driver-provisioning-reservation-prisma.cjs
+          pnpm --filter api exec tsc --noEmit
+      - name: Reservation and recovery contracts with disposable PostgreSQL
+        timeout-minutes: 6
+        run: node apps/api/scripts/driver-provisioning-reservation-prisma.cjs --isolated-docker

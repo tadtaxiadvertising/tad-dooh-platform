@@ -232,19 +232,15 @@ describe("VerifiedMetricsService", () => {
   });
 
   describe("verifyPlaybackEvents", () => {
-    it("should verify playback events in transaction", async () => {
-      mockPrisma.playbackEvent.updateMany.mockResolvedValue({ count: 5 });
-
-      const result = await service.verifyPlaybackEvents(
-        ["evt-1", "evt-2"],
-        "admin-user",
-      );
-
-      expect(result.updated).toBe(5);
-      expect(mockPrisma.playbackEvent.updateMany).toHaveBeenCalledWith({
-        where: { id: { in: ["evt-1", "evt-2"] } },
-        data: { verified: true },
+    it("rejects manual promotion without database mutations", async () => {
+      await expect(
+        service.verifyPlaybackEvents(["evt-1", "evt-2"], "admin-user"),
+      ).rejects.toMatchObject({
+        status: 409,
+        message: "MANUAL_POP_VERIFICATION_DISABLED",
       });
+      expect(mockPrisma.playbackEvent.updateMany).not.toHaveBeenCalled();
+      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
     });
   });
 

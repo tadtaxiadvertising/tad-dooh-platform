@@ -91,9 +91,9 @@ async function verify() {
     clients.push(new PrismaClient({ datasources: { db: { url: url.href } } }));
     const [first, second] = clients;
     await first.$connect();
-    const identity = await first.$queryRawUnsafe(
+    const databaseIdentity = await first.$queryRawUnsafe(
       "SELECT current_database() AS db, inet_server_addr() IS NULL AS socket");
-    assert.deepEqual(identity, [{ db, socket: true }], "Refusing non-fixture or TCP connection");
+    assert.deepEqual(databaseIdentity, [{ db, socket: true }], "Refusing non-fixture or TCP connection");
 
     const prismaCli = require.resolve("prisma/build/index.js");
     const diff = await exec(process.execPath, [prismaCli, "migrate", "diff",
@@ -148,6 +148,42 @@ async function verify() {
       const [a,b] = await Promise.all([run(first, who), run(second, who)]);
       assert.equal(a.kind, "linked");
       assert.deepEqual(a,b);
+      assert.equal(await first.driver.count({ where: { authUserId: who.id } }), 1);
+    });
+
+    await test("same subject committed between lookup and phone probe is replayed", async () => {
+      const who = identity("18095550108");
+      let interleaved = false;
+      const interleavingClient = { $transaction: (work, options) =>
+        first.$transaction(tx => {
+          const driver = new Proxy(tx.driver, {
+            get(delegate, method) {
+              const value = Reflect.get(delegate, method, delegate);
+              if (method === "findUnique") return async (...args) => {
+                const result = await value.apply(delegate, args);
+                if (!interleaved) {
+                  assert.equal(result, null);
+                  interleaved = true;
+                  assert.equal((await run(second, who)).kind, "linked");
+                }
+                return result;
+              };
+              return typeof value === "function" ? value.bind(delegate) : value;
+            },
+          });
+          return work(new Proxy(tx, {
+            get(target, method) {
+              if (method === "driver") return driver;
+              const value = Reflect.get(target, method, target);
+              return typeof value === "function" ? value.bind(target) : value;
+            },
+          }));
+        }, options) };
+      const recovered = await run(interleavingClient, who);
+      assert.equal(interleaved, true);
+      assert.equal(recovered.kind, "linked");
+      const persisted = await second.driver.findUniqueOrThrow({ where: { authUserId: who.id } });
+      assert.equal(recovered.driverId, persisted.id);
       assert.equal(await first.driver.count({ where: { authUserId: who.id } }), 1);
     });
 

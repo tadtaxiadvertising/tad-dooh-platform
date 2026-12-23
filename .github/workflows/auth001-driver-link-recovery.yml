@@ -24,6 +24,8 @@ jobs:
           test "$(pnpm --version)" = "10.34.9"
           pnpm install --frozen-lockfile
           pnpm --filter @tad/impact-calculator run build
+      - name: Check isolated fixture syntax
+        run: node --check apps/api/scripts/driver-registration-link-prisma.cjs
       - name: API TypeScript check
         run: pnpm --filter api exec tsc --noEmit
       - name: Verified new-driver link and recovery with disposable PostgreSQL

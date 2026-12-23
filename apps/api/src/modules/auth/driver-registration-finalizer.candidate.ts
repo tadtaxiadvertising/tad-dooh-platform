@@ -100,8 +100,17 @@ export async function finalizeVerifiedDriverRegistration(
           IN (${national}, ${international})
         LIMIT 2
       `;
-      if (matches.some((row) => row.id !== existing?.id))
+      // A concurrent request for this same verified subject may have
+      // committed since findUnique. Do not misclassify it as a legacy collision.
+      if (
+        matches.some(
+          (row) =>
+            row.auth_user_id !== user.id ||
+            (existing !== null && row.id !== existing.id),
+        )
+      ) {
         return { kind: "conflict" };
+      }
 
       if (existing) {
         return existing.authUserId === user.id &&

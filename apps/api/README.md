@@ -183,7 +183,7 @@ STARTER_KIT_ANNUAL_FEE_RD: 6000   // Costo reemplazo/anualidad equipo
 | **Solo se paga por anuncios con Proof-of-Play (PoP)** | Se cruzan `PlaybackEvent` (eventType: `play_confirm`) con `Media → Campaign` |
 | **Suscripción impaga = RD$0 en nómina** | `isSubPaid` debe ser `true` para que `activeAdsCount > 0` |
 | **Factura de morosidad = exactamente RD$6,000** | `STARTER_KIT_ANNUAL_FEE_RD` es la constante única |
-| **Idempotencia de nómina** | `triggerMonthlyBilling()` verifica `findFirst({ month, year })` antes de generar |
+| **Idempotencia de nómina** | `triggerMonthlyBilling()` valida el cálculo e inserta únicamente registros faltantes mediante `createMany({ skipDuplicates: true })` y la restricción única por conductor y período; preserva nóminas existentes. |
 
 ### 2. Infraestructura EasyPanel — Límites de Memoria
 

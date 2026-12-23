@@ -211,7 +211,12 @@ export class SupabaseAuthGuard implements CanActivate {
     // Reject before cache, network fallback, and the development bypass.
     // Reading an unverified claim is safe here because it can only DENY access.
     const tokenClaims = jwt.decode(token) as jwt.JwtPayload | null;
-    if (tokenClaims?.type === "pairing") {
+    if (
+      tokenClaims?.type === "pairing" ||
+      tokenClaims?.app_metadata?.tad_driver_registration !== undefined
+    ) {
+      // Pending identities are not business sessions, regardless of role.
+      delete request.user;
       if (strict) {
         throw new UnauthorizedException("Token de sesión no válido.");
       }
@@ -392,6 +397,16 @@ export class SupabaseAuthGuard implements CanActivate {
       const { data, error } = await supabase.auth.getUser(token);
 
       if (!error && data.user) {
+        if (data.user.app_metadata?.tad_driver_registration !== undefined) {
+          delete request.user;
+          if (strict) {
+            // Return a rejected promise so the network catch cannot fall back.
+            return Promise.reject(
+              new UnauthorizedException("Registro de conductor pendiente."),
+            );
+          }
+          return;
+        }
         // Only server-returned app_metadata may authorize application roles.
         // JWT claims can be stale after an admin revokes a role or entity link.
         // Never restore revoked privileges from the presented token.

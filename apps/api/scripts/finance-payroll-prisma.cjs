@@ -80,7 +80,7 @@ function twoPartyBarrier() {
   };
 }
 
-function gatedPrisma(client, waitAtPayrollRead) {
+function gatedPrisma(client, waitAtPayrollRead, afterWalletWrite) {
   return new Proxy(client, {
     get(target, property) {
       if (property === "$transaction") {
@@ -98,9 +98,23 @@ function gatedPrisma(client, waitAtPayrollRead) {
               return typeof value === "function" ? value.bind(delegate) : value;
             },
           });
+          const wallet = new Proxy(tx.wallet, {
+            get(delegate, method) {
+              const value = Reflect.get(delegate, method, delegate);
+              if (method === "upsert") {
+                return async (...params) => {
+                  const row = await value.apply(delegate, params);
+                  await afterWalletWrite();
+                  return row;
+                };
+              }
+              return typeof value === "function" ? value.bind(delegate) : value;
+            },
+          });
           return callback(new Proxy(tx, {
             get(transaction, method) {
               if (method === "payrollPayment") return payrollPayment;
+              if (method === "wallet") return wallet;
               const value = Reflect.get(transaction, method, transaction);
               return typeof value === "function" ? value.bind(transaction) : value;
             },
@@ -150,12 +164,12 @@ async function verify() {
     require("ts-node").register({ transpileOnly: true, project: path.join(api, "tsconfig.json") });
     const { FinanceService } = require("../src/modules/finance/finance.service.ts");
     const notifications = [];
-    function service(client, wait = async () => {}) {
+    function service(client, wait = async () => {}, afterWalletWrite = async () => {}) {
       const notificationSink = {
         async sendDriverNotification(...args) { notifications.push(args); },
       };
       const instance = new FinanceService(
-        gatedPrisma(client, wait), {}, {}, {}, notificationSink, {});
+        gatedPrisma(client, wait, afterWalletWrite), {}, {}, {}, notificationSink, {});
       return instance;
     }
     async function driver() {
@@ -323,6 +337,51 @@ async function verify() {
       assert.equal((await first.wallet.findUniqueOrThrow({ where: { driverId: person.id } })).availableBalance, 321);
       assert.equal(notifications.length, notificationCount);
       console.log("PASS valid PAID replay verifies ledger without re-credit or duplicate notification");
+    });
+    // Abort the real transaction after the wallet write, before commit.
+    // Verify rollback from a second independent client and retry the same payroll.
+    await runCase("rollback after wallet write", async () => {
+      const person = await driver();
+      const amount = 543.21;
+      const record = await payroll(person.id, amount);
+      const notificationsBefore = notifications.length;
+      let walletWrites = 0;
+      const injected = new Error("F15_FIXTURE_ABORT_AFTER_WALLET");
+      const failing = service(first, async () => {}, async () => {
+        walletWrites++;
+        throw injected;
+      });
+      await assert.rejects(invoke(failing, person.id), error =>
+        error?.message === injected.message);
+      assert.equal(walletWrites, 1, "Failure must occur after a real wallet write");
+      const rolledBack = await second.payrollPayment.findUniqueOrThrow({
+        where: { id: record.id },
+      });
+      assert.equal(rolledBack.status, "PENDING");
+      assert.equal(rolledBack.amount, amount);
+      assert.equal(rolledBack.referenceNum, null);
+      assert.equal(rolledBack.paidAt, null);
+      assert.equal(await second.financialTransaction.count({
+        where: { entityId: person.id },
+      }), 0);
+      assert.equal(await second.wallet.count({ where: { driverId: person.id } }), 0);
+      assert.equal(notifications.length, notificationsBefore);
+
+      const recovered = await invoke(service(second), person.id);
+      assert.equal(recovered.id, record.id);
+      assert.equal(recovered.status, "PAID");
+      assert.equal(recovered.amount, amount);
+      const ledger = await first.financialTransaction.findMany({
+        where: { entityId: person.id },
+      });
+      assert.equal(ledger.length, 1);
+      assert.equal(ledger[0].reference, recovered.referenceNum);
+      assert.equal(ledger[0].amount, amount);
+      assert.equal((await first.wallet.findUniqueOrThrow({
+        where: { driverId: person.id },
+      })).availableBalance, amount);
+      assert.equal(notifications.length, notificationsBefore + 1);
+      console.log("PASS rollback after wallet write preserves payroll and retry credits once");
     });
     if (failures.length) {
       throw new Error("RED payroll contracts: " + failures.length + "\n" + failures.join("\n"));

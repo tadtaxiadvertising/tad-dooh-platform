@@ -28,24 +28,5 @@ jobs:
         run: pnpm --filter api exec tsc --noEmit
       - name: Adapter and existing guard contracts without external Auth
         run: pnpm --filter api test --runInBand --runTestsByPath src/modules/auth/driver-neutral-supabase-adapter.candidate.spec.ts src/modules/auth/auth.service.login.spec.ts src/modules/auth/guards/supabase-auth.guard.spec.ts
-      - name: Generate exact formatting patch for isolated review
-        shell: bash
-        run: |
-          set -euo pipefail
-          file=apps/api/src/modules/auth/driver-neutral-supabase-adapter.candidate.spec.ts
-          pnpm dlx prettier@3.9.10 --write "$file"
-          pnpm dlx prettier@3.9.10 --check "apps/api/src/modules/auth/driver-neutral-supabase-adapter.candidate*.ts"
-          git diff --check
-          test "$(git diff --name-only)" = "$file"
-          git diff --binary -- "$file" > "$RUNNER_TEMP/auth004-format.patch"
-          sha256sum "$RUNNER_TEMP/auth004-format.patch"
-          node <<'NODE'
-          const fs = require("node:fs");
-          const assert = require("node:assert/strict");
-          const patch = fs.readFileSync(process.env.RUNNER_TEMP + "/auth004-format.patch", "utf8");
-          assert.ok(patch.length < 32000);
-          assert.doesNotMatch(patch, /https?:\/\/[^\s\/]+@|-----BEGIN .*PRIVATE KEY-----|_authToken/i);
-          console.log("TAD_AUTH004_FORMAT_PATCH_JSON " + JSON.stringify(patch));
-          NODE
-          # Keep the unformatted source gate red until the exact patch is applied.
-          git diff --exit-code -- "$file"
+      - name: Exact formatting check
+        run: pnpm dlx prettier@3.9.10 --check "apps/api/src/modules/auth/driver-neutral-supabase-adapter.candidate*.ts"

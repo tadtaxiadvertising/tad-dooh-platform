@@ -26,12 +26,17 @@ describe("AUTH-006 pending driver registration authorization boundary", () => {
     const signInWithPassword = jest.fn().mockResolvedValue({
       data: {
         user,
-        session: { access_token: "fixture-access", refresh_token: "fixture-refresh" },
+        session: {
+          access_token: "fixture-access",
+          refresh_token: "fixture-refresh",
+        },
       },
       error: null,
     });
     const updateUserById = jest.fn().mockResolvedValue({ error: null });
-    const client = { auth: { getUser, signInWithPassword, admin: { updateUserById } } };
+    const client = {
+      auth: { getUser, signInWithPassword, admin: { updateUserById } },
+    };
     const supabase = {
       getAnonClient: jest.fn(() => client),
       getClient: jest.fn(() => client),
@@ -42,13 +47,20 @@ describe("AUTH-006 pending driver registration authorization boundary", () => {
         findUnique: jest.fn().mockResolvedValue(null),
         create: jest.fn(),
       },
-      driver: { findUnique: jest.fn().mockResolvedValue({ id: "fixture-driver" }) },
+      driver: {
+        findUnique: jest.fn().mockResolvedValue({ id: "fixture-driver" }),
+      },
     };
     const service = Object.create(AuthService.prototype) as AuthService;
     Object.assign(service, {
       prisma,
       supabaseService: supabase,
-      logger: { log: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() },
+      logger: {
+        log: jest.fn(),
+        debug: jest.fn(),
+        warn: jest.fn(),
+        error: jest.fn(),
+      },
     });
     const reflector = { getAllAndOverride: jest.fn() };
     const guard = new SupabaseAuthGuard(
@@ -74,7 +86,15 @@ describe("AUTH-006 pending driver registration authorization boundary", () => {
       } as unknown as ExecutionContext;
       return { request, context };
     }
-    return { guard, strategy, service, prisma, getUser, updateUserById, contextFor };
+    return {
+      guard,
+      strategy,
+      service,
+      prisma,
+      getUser,
+      updateUserById,
+      contextFor,
+    };
   }
 
   function token(meta: Record<string, unknown>, secret = key) {
@@ -149,7 +169,10 @@ describe("AUTH-006 pending driver registration authorization boundary", () => {
     async (intended_role) => {
       const f = fixture();
       await expect(
-        f.service.exchangeOAuth({ access_token: "fixture-token", intended_role }),
+        f.service.exchangeOAuth({
+          access_token: "fixture-token",
+          intended_role,
+        }),
       ).rejects.toMatchObject({ status: 403 });
       expect(f.prisma.user.findUnique).not.toHaveBeenCalled();
       expect(f.prisma.advertiser.findUnique).not.toHaveBeenCalled();

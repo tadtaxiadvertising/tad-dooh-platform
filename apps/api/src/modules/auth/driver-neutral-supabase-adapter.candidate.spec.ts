@@ -87,7 +87,9 @@ describe("AUTH-004 neutral Supabase provisioning adapter", () => {
     { phone_confirmed_at: "2026-12-23T00:00:00Z" },
     { is_anonymous: true },
     { app_metadata: { role: "DRIVER" } },
-    { app_metadata: { role: "GUEST", tad_driver_registration: "b".repeat(64) } },
+    {
+      app_metadata: { role: "GUEST", tad_driver_registration: "b".repeat(64) },
+    },
     {
       app_metadata: {
         role: "GUEST",
@@ -102,19 +104,22 @@ describe("AUTH-004 neutral Supabase provisioning adapter", () => {
         tad_onboarding_reservation: "other",
       },
     },
-  ])("does not accept an inconsistent provider response: %p", async (change) => {
-    const f = fixture();
-    f.createUser.mockResolvedValue({
-      data: { user: { ...f.user, ...change } },
-      error: null,
-    });
-    expect(await f.adapter.createNeutralIdentity(input)).toEqual({
-      kind: "unknown",
-    });
-    expect(f.createUser).toHaveBeenCalledTimes(1);
-    expect(f.updateUserById).not.toHaveBeenCalled();
-    expect(f.deleteUser).not.toHaveBeenCalled();
-  });
+  ])(
+    "does not accept an inconsistent provider response: %p",
+    async (change) => {
+      const f = fixture();
+      f.createUser.mockResolvedValue({
+        data: { user: { ...f.user, ...change } },
+        error: null,
+      });
+      expect(await f.adapter.createNeutralIdentity(input)).toEqual({
+        kind: "unknown",
+      });
+      expect(f.createUser).toHaveBeenCalledTimes(1);
+      expect(f.updateUserById).not.toHaveBeenCalled();
+      expect(f.deleteUser).not.toHaveBeenCalled();
+    },
+  );
 
   it("does not reuse existing accounts or retry a duplicate response", async () => {
     const f = fixture();

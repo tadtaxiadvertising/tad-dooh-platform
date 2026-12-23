@@ -193,12 +193,85 @@ async function verify() {
       assert.equal(provider.calls.length,0);
       assert.deepEqual(await rows(),before);
     });
+    const { recoverDriverProvisioningReceipt: recover } =
+      require("../src/modules/auth/driver-provisioning-recovery.candidate.ts");
+    const jwt = require("jsonwebtoken");
+    async function uncertain() {
+      const data = input();
+      const provider = fixtureProvider(async () => { throw new Error("fixture acknowledgement lost"); });
+      assert.deepEqual(await run(first,provider,data),{kind:"reconciliation-required"});
+      const correlation = provider.calls[0].correlation;
+      const id = randomUUID();
+      const user = { id, phone:data.phone.slice(1), phone_confirmed_at:"2026-01-01T00:00:00Z",
+        is_anonymous:false, app_metadata:{role:"GUEST",tad_driver_registration:correlation} };
+      const token = jwt.sign({sub:id,role:"authenticated",aud:"authenticated",session_id:randomUUID()},
+        "fixture-signing-material-not-production",{expiresIn:"5m"});
+      const proof = (change = {}) => ({createIsolatedAnonClient:()=>({
+        auth:{getUser:async supplied=>{assert.equal(supplied,token);return {data:{user:{...user,...change}},error:null};}}
+      })});
+      const call = (client,form=data,change={})=>recover(proof(change),client,bindingKey,form,token);
+      const receipt = ()=>second.idempotencyKey.findUniqueOrThrow({where:{key:correlation}});
+      return {data,provider,correlation,id,user,token,call,receipt};
+    }
+    await test("AUTH005 confirmed subject recovers lost receipt without unlocking",async()=>{
+      const f=await uncertain();
+      assert.equal((await f.receipt()).response,null);
+      assert.deepEqual(await f.call(first),{kind:"receipt-recovered"});
+      const row=await f.receipt();
+      assert.deepEqual(JSON.parse(row.response),{state:"AUTH_CREATED",authUserId:f.id});
+      assert.equal(row.isLocked,true);
+      assert.deepEqual(await f.call(second),{kind:"receipt-recovered"});
+      assert.deepEqual(await f.receipt(),row);
+      assert.equal(f.provider.calls.length,1);
+    });
+    await test("AUTH005 concurrent recovery converges on one receipt",async()=>{
+      const f=await uncertain();
+      assert.deepEqual(await Promise.all([f.call(first),f.call(second)]),
+        [{kind:"receipt-recovered"},{kind:"receipt-recovered"}]);
+      assert.equal(JSON.parse((await f.receipt()).response).authUserId,f.id);
+    });
+    await test("AUTH005 changed form or attempt cannot recover a receipt",async()=>{
+      const f=await uncertain();
+      for(const changed of [{fullName:"Other Name"},{licensePlate:"OTHER"},{attemptId:randomUUID()}]){
+        assert.deepEqual(await f.call(first,{...f.data,...changed}),{kind:"denied"});
+      }
+      assert.equal((await f.receipt()).response,null);
+    });
+    await test("AUTH005 mismatched or unconfirmed provider proof is denied",async()=>{
+      const f=await uncertain();
+      for(const changed of [{id:randomUUID()},{phone:"18295550102"},{phone_confirmed_at:null},
+        {is_anonymous:true},{app_metadata:{role:"DRIVER",tad_driver_registration:f.correlation}},
+        {app_metadata:{role:"GUEST",tad_driver_registration:"wrong"}},
+        {app_metadata:{role:"GUEST",tad_driver_registration:f.correlation,entityId:randomUUID()}}]){
+        assert.deepEqual(await f.call(first,f.data,changed),{kind:"denied"});
+      }
+      assert.equal((await f.receipt()).response,null);
+    });
+    await test("AUTH005 existing receipt for another subject is never replaced",async()=>{
+      const f=await uncertain();
+      const response=JSON.stringify({state:"AUTH_CREATED",authUserId:randomUUID()});
+      await first.idempotencyKey.update({where:{key:f.correlation},data:{response}});
+      assert.deepEqual(await f.call(second),{kind:"denied"});
+      assert.equal((await f.receipt()).response,response);
+    });
+    await test("AUTH005 lost receipt commit acknowledgement is recoverable",async()=>{
+      const f=await uncertain();
+      const lost={idempotencyKey:{updateMany:async args=>{
+        await first.idempotencyKey.updateMany(args);
+        throw new Error("fixture receipt commit acknowledgement lost");
+      }}};
+      assert.deepEqual(await f.call(lost),{kind:"reconciliation-required"});
+      assert.deepEqual(await f.call(second),{kind:"receipt-recovered"});
+      assert.equal(f.provider.calls.length,1);
+      assert.equal((await f.receipt()).isLocked,true);
+    });
     assert.equal(await first.driver.count(),0);
     assert.equal(await first.wallet.count(),0);
     assert.equal(await first.financialTransaction.count(),0);
     assert.equal(await first.payrollPayment.count(),0);
     if (failures.length) throw new Error("AUTH003 contracts failed: " + failures.join(", "));
     console.log("TAD_AUTH003_RESERVATION_PASS");
+    console.log("TAD_AUTH005_CORRELATED_RECOVERY_PASS");
   } finally {
     const disconnected = await Promise.allSettled(clients.map(client => client.$disconnect()));
     try {

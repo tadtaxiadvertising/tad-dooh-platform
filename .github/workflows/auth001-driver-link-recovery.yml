@@ -1,0 +1,35 @@
+name: AUTH-001 isolated driver link recovery
+on:
+  push:
+    branches: [validation/auth001-driver-link-recovery-20261223]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install pinned dependencies
+        run: |
+          set -euo pipefail
+          test "$(pnpm --version)" = "10.34.9"
+          pnpm install --frozen-lockfile
+          pnpm --filter @tad/impact-calculator run build
+      - name: Check isolated fixture syntax
+        run: node --check apps/api/scripts/driver-registration-link-prisma.cjs
+      - name: API TypeScript check
+        run: pnpm --filter api exec tsc --noEmit
+      - name: Verified new-driver link and recovery with disposable PostgreSQL
+        timeout-minutes: 6
+        run: node apps/api/scripts/driver-registration-link-prisma.cjs --isolated-docker
+      - name: Preserve phone login and authorization regressions
+        run: pnpm --filter api test --runInBand --runTestsByPath src/modules/auth/driver-phone-session.candidate.spec.ts src/modules/auth/auth.service.login.spec.ts src/modules/auth/guards/supabase-auth.guard.spec.ts

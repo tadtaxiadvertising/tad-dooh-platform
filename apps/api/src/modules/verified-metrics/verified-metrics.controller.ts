@@ -1,20 +1,18 @@
 import type { AuthenticatedRequest } from "../auth/auth.types";
 import {
+  ConflictException,
   ForbiddenException,
   Req,
   Controller,
   Get,
   Post,
   Param,
-  Body,
   Query,
   BadRequestException,
-  UseInterceptors,
   UseGuards,
   Logger,
 } from "@nestjs/common";
 import { VerifiedMetricsService } from "./verified-metrics.service";
-import { IdempotencyInterceptor } from "../../common/interceptors/idempotency.interceptor";
 import { Roles, UserRole } from "../auth/decorators/roles.decorator";
 import { TenantGuard } from "../auth/guards/tenant.guard";
 
@@ -132,31 +130,11 @@ export class VerifiedMetricsController {
     return { success: true, summary };
   }
 
-  /**
-   * POST /api/verified-metrics/verify — Marcar eventos como verificados
-   * Body: { eventIds: string[], verifiedBy: string }
-   * Solo ADMIN
-   */
+  /** Manual verification is disabled; historical receipts are preserved. */
   @Post("verify")
   @Roles(UserRole.ADMIN)
-  @UseInterceptors(IdempotencyInterceptor)
-  async verifyEvents(@Body() body: { eventIds: string[]; verifiedBy: string }) {
-    if (
-      !body.eventIds ||
-      !Array.isArray(body.eventIds) ||
-      body.eventIds.length === 0
-    ) {
-      throw new BadRequestException("eventIds array es requerido");
-    }
-    if (!body.verifiedBy) {
-      throw new BadRequestException("verifiedBy es requerido");
-    }
-
-    const result = await this.verifiedMetricsService.verifyPlaybackEvents(
-      body.eventIds,
-      body.verifiedBy,
-    );
-    return { success: true, ...result };
+  async verifyEvents(): Promise<never> {
+    throw new ConflictException("MANUAL_POP_VERIFICATION_DISABLED");
   }
 
   /**

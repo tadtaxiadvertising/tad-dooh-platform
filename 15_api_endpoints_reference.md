@@ -77,8 +77,8 @@
 | `GET` | `/drivers/:id/hub-preview` | ADMIN | Admin preview of driver hub | `id` |
 | `GET` | `/drivers/device/:deviceId/hub-preview` | ADMIN | Admin preview by device | `deviceId` |
 | `GET` | `/drivers/tablet/:tabletId/hub` | `@Public` (x-tablet-key header) | Tablet hub data (offline-first) | `tabletId` + `x-tablet-key` |
-| `POST` | `/drivers/purge-all` | ADMIN + `x-admin-secret` header | **DANGER**: Purge ALL drivers/devices | `x-admin-secret` |
-| `DELETE` | `/drivers/:id` | ADMIN | Remove single driver | `id` |
+| `POST` | `/drivers/purge-all` | ADMIN + `x-admin-secret` header | Disabled: 403 `PURGE_NOT_ALLOWED`; no mutations | `x-admin-secret` |
+| `DELETE` | `/drivers/:id` | ADMIN | Physical deletion disabled: 409 `DRIVER_DELETE_NOT_ALLOWED`; no mutations | `id` |
 | `POST` | `/drivers/:id/active-ads` | — | Link active ad to driver | `campaignId` |
 
 **Kill-Switch Flow:**
@@ -494,13 +494,14 @@
 
 ---
 
-## 24. HEALTH MODULE (`/api/v1/health`)
+## 24. HEALTH MODULE (public probes and versioned diagnostics)
 
 | Method | Route | Auth | Description |
 | --- | --- | --- | --- |
 | `GET` | `/health` | `@Public` | Liveness probe — `{ status, timestamp, service, node_env }` |
-| `GET` | `/health/db` | `@Public` | DB connectivity — `{ connected, activeConnections }` from `pg_stat_activity` |
-| `GET` | `/health/full` | `@Public` | Full diagnostics — `{ status, timestamp, service, node_env, db: { connected, activeConnections }, memory: process.memoryUsage(), uptime }` |
+| `GET` | `/api/v1/health/db` | `ADMIN` | Authenticated database diagnostics — `{ connected, activeConnections?, masterSyncViewReady }`; anonymous requests return 401 and authenticated non-admins return 403 |
+| `GET` | `/health/full` | `@Public` | Sanitized diagnostics — `{ status, timestamp, service, db: { connected, masterSyncViewReady } }` |
+| `GET` | `/health/ready` | `@Public` | Readiness — HTTP 200 `{ status: "up" }` when DB and master-sync view are ready; otherwise HTTP 503 |
 
 ---
 
@@ -592,7 +593,7 @@
 | **System Settings** | `/system-settings` | 2 | ADMIN |
 | **Assets** | `/assets` | 2 | Public |
 | **Telemetry** | `/telemetry` | 3 | Public + JWT |
-| **Health** | `/health` | 3 | Public |
+| **Health** | `/health`, `/api/v1/health/db` | 4 | Public probes; ADMIN diagnostics |
 | **App Root** | `/` | 4 | Public |
 | **Social Agent** | `/social-agent` | 6 | Public + ADMIN |
 | **KYC** | `/kyc` | 5 | JWT + ADMIN |

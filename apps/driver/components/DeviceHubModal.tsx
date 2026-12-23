@@ -22,7 +22,6 @@ import {
 import {
   getDeviceProfile,
   sendCommand,
-  deleteDevice,
   removeCampaignFromDevice,
 } from "@tad/services";
 import clsx from "clsx";
@@ -97,20 +96,6 @@ export default function DeviceHubModal({
       toast.error("FALLA DE TERMINAL: Error al enviar comando.");
     } finally {
       setTimeout(() => setCommandLoading(null), 1000);
-    }
-  };
-
-  const handleDeleteDevice = async () => {
-    setLoading(true);
-    try {
-      await deleteDevice(deviceId);
-      toast.success("PANTALLA PURGADA CORRECTAMENTE.");
-      onClose();
-      window.location.reload();
-    } catch (err: unknown) {
-      toast.error("ERROR CRÍTICO AL PURGAR: " + getErrorMessage(err));
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -494,19 +479,10 @@ export default function DeviceHubModal({
                   </div>
 
                   <div className="pt-8 border-t border-white/5">
-                    <h3 className="text-[11px] font-black text-rose-500 uppercase tracking-[0.2em] mb-4">
-                      Zona de Peligro
-                    </h3>
-                    <AntigravityButton
-                      actionName="purge_node_permanent"
-                      onAsyncClick={handleDeleteDevice}
-                      confirmMessage="¿ELIMINAR ESTE NODO PERMANENTEMENTE? Se purgará toda la telemetría."
-                      variant="danger"
-                      className="px-8 py-4 h-auto text-[10px]"
-                    >
-                      <Trash2 className="w-4 h-4" /> Desvincular Nodo
-                      Permanentemente
-                    </AntigravityButton>
+                    <p className="text-xs text-zinc-400">
+                      El historial del dispositivo está protegido. Contacta al
+                      administrador para gestionar su desvinculación.
+                    </p>
                   </div>
                 </div>
               )}
@@ -664,28 +640,5 @@ function LogEntry({
       </span>
       <span className="text-zinc-400 tracking-tight">{msg}</span>
     </div>
-  );
-}
-
-function Trash2(props: React.SVGProps<SVGSVGElement>) {
-  return (
-    <svg
-      {...props}
-      xmlns="http://www.w3.org/2000/svg"
-      width="24"
-      height="24"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M3 6h18" />
-      <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
-      <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
-      <line x1="10" x2="10" y1="11" y2="17" />
-      <line x1="14" x2="14" y1="11" y2="17" />
-    </svg>
   );
 }

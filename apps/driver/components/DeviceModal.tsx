@@ -6,13 +6,11 @@ import {
   Check,
   AlertCircle,
   Save,
-  Trash2,
   MapPin,
   Hash,
   User,
 } from "lucide-react";
-import { createDevice, updateDevice, deleteDevice } from "@tad/services";
-import { toast } from "sonner";
+import { createDevice, updateDevice } from "@tad/services";
 import { AntigravityButton } from "@tad/ui";
 
 interface DeviceModalProps {
@@ -105,25 +103,6 @@ const DeviceModal = React.memo(function DeviceModal({
       onClose();
     } catch (err: unknown) {
       setError(getErrorMessage(err) || "Error al procesar la solicitud");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleDelete = async () => {
-    setLoading(true);
-    try {
-      const id = device?.id || device?.device_id || "";
-      if (!id) throw new Error("ID no encontrado");
-      await deleteDevice(id);
-      toast.success("PANTALLA ELIMINADA: Hardware purgado del inventario.");
-      onSuccess();
-      onClose();
-    } catch (err: unknown) {
-      toast.error(
-        "FALLA DE ELIMINACIÓN: " +
-          (getErrorMessage(err) || "Error desconocido"),
-      );
     } finally {
       setLoading(false);
     }
@@ -269,17 +248,6 @@ const DeviceModal = React.memo(function DeviceModal({
           </div>
 
           <div className="pt-4 flex gap-3">
-            {device && (
-              <AntigravityButton
-                actionName="delete_hardware"
-                onAsyncClick={handleDelete}
-                confirmMessage="¿ELIMINAR ESTE HARDWARE? Se perderán todos los vínculos."
-                variant="danger"
-                className="flex-[0.3] h-16 rounded-2xl"
-              >
-                <Trash2 className="w-5 h-5" />
-              </AntigravityButton>
-            )}
             <AntigravityButton
               actionName="save_hardware"
               onAsyncClick={async () => {

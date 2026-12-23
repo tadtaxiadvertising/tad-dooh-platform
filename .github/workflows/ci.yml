@@ -2,7 +2,7 @@ name: CI Quality Gates
 
 on:
   push:
-    branches: [main, develop, validation/mobile-gateway-ci-20261122, security/p0-538-media-gc-failclosed-20261124, security/p0-538-media-gc-inventory-guard-20261124]
+    branches: [main, develop, validation/233-pairing-contract, validation/233-pairing-receipts-clean, validation/mobile-gateway-ci-20261122, security/p0-538-media-gc-failclosed-20261124, security/p0-538-media-gc-inventory-guard-20261124]
   pull_request:
     branches: [main, validation/mobile-gateway-pr-target-20261122]
 
@@ -167,6 +167,18 @@ jobs:
           set -euo pipefail
           node apps/api/scripts/payment-evidence-prisma.cjs --isolated-docker
 
+      - name: Payroll settlement PostgreSQL concurrency and ledger integrity
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          node apps/api/scripts/finance-payroll-prisma.cjs --isolated-docker
+
+      - name: Payroll generation PostgreSQL recovery and concurrency
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          node apps/api/scripts/finance-payroll-generation-prisma.cjs --isolated-docker
+
       - name: Invoice document expansion PostgreSQL candidate
         timeout-minutes: 6
         run: |
@@ -200,6 +212,11 @@ jobs:
         run: |
           set -euo pipefail
           pnpm --filter driver run test:unit:offline
+
+      - name: Verify synthetic pairing transaction and receipts
+        run: |
+          bash -n scripts/validate-pairing-contract-233.sh
+          bash scripts/validate-pairing-contract-233.sh
 
       - name: Player offline Proof-of-Play durability and event contracts (Node 22)
         run: |

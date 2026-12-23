@@ -1,5 +1,10 @@
 import { errorCode } from "../../utils/error.util";
-import { ConflictException, Injectable, Logger } from "@nestjs/common";
+import {
+  ConflictException,
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { InvoiceService } from "./invoice.service";
 import { throttledMap } from "../../utils/throttler.util";
@@ -410,23 +415,23 @@ export class FinanceService {
   async triggerMonthlyBilling(month: number, year: number) {
     this.logger.log(`🚀 TRIGGER: Bulk billing generation for ${month}/${year}`);
 
-    // Check if payroll already processed for this period to avoid duplicates
-    const existing = await this.prisma.payrollPayment.findFirst({
-      where: { month, year },
-    });
+    const payrollData = await this.calculateMonthlyPayroll(month, year);
 
-    if (existing) {
-      this.logger.warn(
-        `⚠️ Payroll for ${month}/${year} already exists. Aborting bulk trigger.`,
+    // A failed calculation is not a legitimate zero-amount payroll.
+    // Fail before any new rows are written; a retry can preserve existing rows.
+    if (
+      payrollData.some(
+        (entry) =>
+          entry.status === "ERROR" ||
+          !Number.isFinite(entry.totalAmount) ||
+          entry.totalAmount < 0,
+      )
+    ) {
+      throw new ServiceUnavailableException(
+        "No se pudo completar el cálculo de nómina. Reintente la generación.",
       );
-      return {
-        success: false,
-        message: "La nómina para este periodo ya fue generada.",
-        count: 0,
-      };
     }
 
-    const payrollData = await this.calculateMonthlyPayroll(month, year);
     const recordsToCreate = payrollData
       .filter((p) => p.totalAmount > 0)
       .map((p) => ({
@@ -449,20 +454,16 @@ export class FinanceService {
       };
     }
 
-    // REGLA PERFORMANCE: Process with batch size 5 (Optimized for 512MB-1GB RAM)
-    let count = 0;
-    await throttledMap(
-      recordsToCreate,
-      async (record) => {
-        await this.prisma.payrollPayment.create({
-          data: record,
-        });
-        count++;
-      },
-      5,
-    );
+    // The database uniqueness constraint on (driverId, month, year) is
+    // authoritative. Never update or delete an existing authorized payroll.
+    const { count } = await this.prisma.payrollPayment.createMany({
+      data: recordsToCreate,
+      skipDuplicates: true,
+    });
 
-    this.logger.log(`✅ Bulk billing completed: ${count} drivers credited.`);
+    this.logger.log(
+      `✅ Bulk billing completed: ${count} new payroll records created.`,
+    );
     return { success: true, count };
   }
 

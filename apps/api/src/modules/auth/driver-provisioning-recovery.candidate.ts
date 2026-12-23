@@ -8,8 +8,7 @@ import {
 
 const namespace = "public-driver-onboarding:single-use:v1";
 const path = "/onboarding/driver";
-const uuid =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 type Decision = {
   kind: "receipt-recovered" | "denied" | "reconciliation-required";
@@ -30,7 +29,11 @@ export async function recoverDriverProvisioningReceipt(
   accessToken: unknown,
 ): Promise<Decision> {
   const binding = buildDriverRegistrationBinding(bindingKey, form);
-  if (!binding || typeof accessToken !== "string" || accessToken.length > 8192) {
+  if (
+    !binding ||
+    typeof accessToken !== "string" ||
+    accessToken.length > 8192
+  ) {
     return { kind: "denied" };
   }
   try {

@@ -25,8 +25,8 @@ jobs:
         run: |
           set -euo pipefail
           files=(apps/api/src/modules/auth/driver-phone-session.candidate.spec.ts apps/api/src/modules/auth/driver-registration-finalizer.candidate.ts)
-          pnpm exec prettier --write "${files[@]}"
-          pnpm exec prettier --check "${files[@]}"
+          pnpm dlx prettier@3.9.10 --write "${files[@]}"
+          pnpm dlx prettier@3.9.10 --check "${files[@]}"
           git diff --check
           test "$(git diff --name-only | LC_ALL=C sort)" = "$(printf '%s\n' "${files[@]}" | LC_ALL=C sort)"
           git diff --binary -- "${files[@]}" > "$RUNNER_TEMP/auth-format.patch"

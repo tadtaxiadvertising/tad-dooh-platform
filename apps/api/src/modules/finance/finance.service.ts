@@ -1,5 +1,10 @@
 import { errorCode } from "../../utils/error.util";
-import { Injectable, Logger } from "@nestjs/common";
+import {
+  ConflictException,
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { InvoiceService } from "./invoice.service";
 import { throttledMap } from "../../utils/throttler.util";
@@ -410,23 +415,23 @@ export class FinanceService {
   async triggerMonthlyBilling(month: number, year: number) {
     this.logger.log(`🚀 TRIGGER: Bulk billing generation for ${month}/${year}`);
 
-    // Check if payroll already processed for this period to avoid duplicates
-    const existing = await this.prisma.payrollPayment.findFirst({
-      where: { month, year },
-    });
+    const payrollData = await this.calculateMonthlyPayroll(month, year);
 
-    if (existing) {
-      this.logger.warn(
-        `⚠️ Payroll for ${month}/${year} already exists. Aborting bulk trigger.`,
+    // A failed calculation is not a legitimate zero-amount payroll.
+    // Fail before any new rows are written; a retry can preserve existing rows.
+    if (
+      payrollData.some(
+        (entry) =>
+          entry.status === "ERROR" ||
+          !Number.isFinite(entry.totalAmount) ||
+          entry.totalAmount < 0,
+      )
+    ) {
+      throw new ServiceUnavailableException(
+        "No se pudo completar el cálculo de nómina. Reintente la generación.",
       );
-      return {
-        success: false,
-        message: "La nómina para este periodo ya fue generada.",
-        count: 0,
-      };
     }
 
-    const payrollData = await this.calculateMonthlyPayroll(month, year);
     const recordsToCreate = payrollData
       .filter((p) => p.totalAmount > 0)
       .map((p) => ({
@@ -449,27 +454,23 @@ export class FinanceService {
       };
     }
 
-    // REGLA PERFORMANCE: Process with batch size 5 (Optimized for 512MB-1GB RAM)
-    let count = 0;
-    await throttledMap(
-      recordsToCreate,
-      async (record) => {
-        await this.prisma.payrollPayment.create({
-          data: record,
-        });
-        count++;
-      },
-      5,
-    );
+    // The database uniqueness constraint on (driverId, month, year) is
+    // authoritative. Never update or delete an existing authorized payroll.
+    const { count } = await this.prisma.payrollPayment.createMany({
+      data: recordsToCreate,
+      skipDuplicates: true,
+    });
 
-    this.logger.log(`✅ Bulk billing completed: ${count} drivers credited.`);
+    this.logger.log(
+      `✅ Bulk billing completed: ${count} new payroll records created.`,
+    );
     return { success: true, count };
   }
 
   /**
    * Processes a payment for a driver and records it in the database.
    *
-   * FASE 2 (Item 7): transacción atómica (upsert payroll + ledger) + referencia
+   * F15: reclamación atómica de nómina persistida + ledger + wallet y referencia
    * interna `PAY-YYMM-UUID8` generada por el servidor (no controlada por el cliente).
    * El endpoint expuesto aplica IdempotencyInterceptor (Idempotency-Key).
    */
@@ -483,104 +484,133 @@ export class FinanceService {
       `Processing payment for driver ${driverId} - ${month}/${year}`,
     );
 
-    // Re-calculate to get current amount due and metrics
-    const payrollData = await this.calculateMonthlyPayroll(month, year);
-    const driverEntry = payrollData.find((p) => p.driverId === driverId);
-
-    if (!driverEntry) {
-      throw new Error("Driver not found for payroll calculation");
-    }
-
-    // Referencia interna generada por el servidor: PAY-<YYMM>-<uuid8>
-    const reference = `PAY-${String(year).slice(2)}${String(month).padStart(2, "0")}-${crypto.randomUUID().slice(0, 8)}`;
-
-    return this.prisma
-      .$transaction(async (tx) => {
-        // Guard de negocio: si el periodo ya fue liquidado, no pagar dos veces
-        const existing = await tx.payrollPayment.findUnique({
-          where: { driverId_month_year: { driverId, month, year } },
-        });
-        if (existing?.status === "PAID") {
-          this.logger.warn(
-            `⏭️ [PAYROLL] Periodo ${month}/${year} de ${driverId} ya fue liquidado. Evitando doble pago.`,
+    const result = await this.prisma.$transaction(
+      async (tx) => {
+        const where = { driverId_month_year: { driverId, month, year } };
+        const existing = await tx.payrollPayment.findUnique({ where });
+        if (!existing) {
+          throw new ConflictException(
+            "La nómina debe generarse antes de pagar.",
           );
-          return existing;
         }
 
-        // 1. Record the payroll payment (Detailed record)
-        const payrollRecord = await tx.payrollPayment.upsert({
+        const verifyPaid = async (record: typeof existing) => {
+          if (!record.referenceNum) {
+            throw new ConflictException("Nómina pagada sin referencia válida.");
+          }
+          const ledger = await tx.financialTransaction.findUnique({
+            where: { reference: record.referenceNum },
+          });
+          if (
+            !ledger ||
+            ledger.entityId !== driverId ||
+            ledger.type !== "OUTGOING" ||
+            ledger.category !== "OPEX_DRIVER_PAYOUT" ||
+            ledger.status !== "COMPLETED" ||
+            ledger.currency !== "DOP" ||
+            !Number.isFinite(record.amount) ||
+            record.amount <= 0 ||
+            ledger.amount !== record.amount ||
+            ledger.netAmount !== record.amount ||
+            ledger.taxAmount !== 0
+          ) {
+            throw new ConflictException(
+              "Nómina pagada sin ledger consistente.",
+            );
+          }
+          const wallet = await tx.wallet.findUnique({ where: { driverId } });
+          if (!wallet) {
+            throw new ConflictException("Nómina pagada sin wallet asociada.");
+          }
+          return { payrollRecord: record, notify: false };
+        };
+
+        if (existing.status === "PAID") {
+          return verifyPaid(existing);
+        }
+        if (
+          existing.status !== "PENDING" ||
+          !Number.isFinite(existing.amount) ||
+          existing.amount <= 0
+        ) {
+          throw new ConflictException("La nómina no puede liquidarse.");
+        }
+
+        // Claim the persisted amount once. PostgreSQL rechecks the predicate
+        // after a concurrent row writer commits; only the winner may credit.
+        const reference = `PAY-${String(year).slice(2)}${String(month).padStart(2, "0")}-${crypto.randomUUID().slice(0, 8)}`;
+        const claim = await tx.payrollPayment.updateMany({
           where: {
-            driverId_month_year: { driverId, month, year },
+            id: existing.id,
+            status: "PENDING",
+            amount: existing.amount,
           },
-          update: {
-            amount: driverEntry.totalAmount,
-            referenceNum: reference,
+          data: {
             status: "PAID",
-            paidAt: new Date(),
-            activeAds: driverEntry.activeAds,
-            gpsPoints: driverEntry.gpsPoints,
-            penaltyApplied: driverEntry.penaltyApplied || false,
-            penaltyPercentage: driverEntry.penaltyPercentage || 0,
-          },
-          create: {
-            driverId,
-            month,
-            year,
-            amount: driverEntry.totalAmount,
             referenceNum: reference,
-            status: "PAID",
             paidAt: new Date(),
-            activeAds: driverEntry.activeAds,
-            gpsPoints: driverEntry.gpsPoints,
-            penaltyApplied: driverEntry.penaltyApplied || false,
-            penaltyPercentage: driverEntry.penaltyPercentage || 0,
           },
         });
 
-        // 2. Record in the Financial Ledger (Unified truth)
+        if (claim.count !== 1) {
+          const current = await tx.payrollPayment.findUnique({ where });
+          if (current?.status === "PAID") {
+            return verifyPaid(current);
+          }
+          throw new ConflictException(
+            "La nómina cambió durante la liquidación.",
+          );
+        }
+
+        const payrollRecord = await tx.payrollPayment.findUniqueOrThrow({
+          where,
+        });
         await tx.financialTransaction.create({
           data: {
             type: "OUTGOING",
             category: "OPEX_DRIVER_PAYOUT",
-            amount: driverEntry.totalAmount,
-            netAmount: driverEntry.totalAmount,
+            amount: payrollRecord.amount,
+            netAmount: payrollRecord.amount,
             taxAmount: 0,
+            currency: "DOP",
             entityId: driverId,
             reference,
-            note: `Liquidación de ${driverEntry.activeAds} anuncios para ${driverEntry.driverName}. Periodo: ${month}/${year}.`,
+            note: `Liquidación de ${payrollRecord.activeAds} anuncios. Periodo: ${month}/${year}.`,
             status: "COMPLETED",
           },
         });
-
-        // 3. INCREMENT wallet balance (driver receives payment) - Upsert Wallet model
         await tx.wallet.upsert({
           where: { driverId },
-          update: { availableBalance: { increment: driverEntry.totalAmount } },
-          create: { driverId, availableBalance: driverEntry.totalAmount },
+          update: { availableBalance: { increment: payrollRecord.amount } },
+          create: { driverId, availableBalance: payrollRecord.amount },
         });
 
-        return payrollRecord;
-      })
-      .then(async (payrollRecord) => {
-        // 3. Notification unificada al conductor (post-commit, fire-and-forget)
-        await this.notificationsService
-          .sendDriverNotification(driverId, "PAYMENT_LIQUIDATED", {
-            amount: driverEntry.totalAmount,
-            currency: driverEntry.currency,
-            month,
-            year,
-            activeAds: driverEntry.activeAds,
-            paidAt:
-              payrollRecord.paidAt?.toISOString() || new Date().toISOString(),
-          })
-          .catch((err) =>
-            this.logger.warn(
-              `[PAYMENT_NOTIFY] No se pudo notificar a ${driverId}: ${err.message}`,
-            ),
-          );
+        return { payrollRecord, notify: true };
+      },
+      { isolationLevel: "ReadCommitted" },
+    );
 
-        return payrollRecord;
-      });
+    if (result.notify) {
+      // Only the winning committed claim may notify. Replays are read-only.
+      const { payrollRecord } = result;
+      await this.notificationsService
+        .sendDriverNotification(driverId, "PAYMENT_LIQUIDATED", {
+          amount: payrollRecord.amount,
+          currency: "DOP",
+          month,
+          year,
+          activeAds: payrollRecord.activeAds,
+          paidAt:
+            payrollRecord.paidAt?.toISOString() || new Date().toISOString(),
+        })
+        .catch((err) =>
+          this.logger.warn(
+            `[PAYMENT_NOTIFY] No se pudo notificar a ${driverId}: ${err.message}`,
+          ),
+        );
+    }
+
+    return result.payrollRecord;
   }
 
   /**

@@ -41,7 +41,15 @@ jobs:
             dir="$(mktemp -d)"
             mkdir "$dir/sock"
             name="tad-707-${GITHUB_RUN_ID}-${trial}"
-            cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; rm -rf "$dir"; }
+            cleanup() {
+              # Only remove the disposable directory created by mktemp above.
+              [[ "$dir" == /tmp/tmp.* && -d "$dir" && ! -L "$dir" ]] || return 1
+              docker rm -f "$name" >/dev/null 2>&1 || true
+              # PostgreSQL owns the socket and its directory. Restore access
+              # after stopping the isolated container, not during a trial.
+              sudo chown -R "$(id -u):$(id -g)" -- "$dir"
+              rm -rf -- "$dir"
+            }
             trap cleanup EXIT
             docker run --rm -d --network none --name "$name" --mount "type=bind,source=$dir/sock,target=/var/run/postgresql" -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=tad_payment_prisma_fixture "$image" >/dev/null
             ready=0

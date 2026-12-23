@@ -53,7 +53,7 @@
     "@sentry/profiling-node": "^10.46.0",
     "@supabase/supabase-js": "^2.99.0",
     "@types/nodemailer": "^7.0.11",
-    "axios": "^1.13.6",
+    "axios": "^1.23.0",
     "bcrypt": "^6.0.0",
     "bull": "^4.12.0",
     "class-transformer": "^0.5.1",
@@ -133,7 +133,7 @@
     "seed": "ts-node prisma/seed.ts"
   },
   "overrides": {
-    "axios": "^1.13.6",
+    "axios": "^1.23.0",
     "path-to-regexp": "0.1.7"
   }
 }

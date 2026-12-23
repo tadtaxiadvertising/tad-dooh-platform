@@ -8,7 +8,6 @@ import api, {
   getOfflineDevices,
   getPendingDevices,
   approvePendingDevice,
-  rejectPendingDevice,
 } from "@tad/services";
 import {
   RefreshCcw,
@@ -19,7 +18,6 @@ import {
   HardDrive,
   MapPin,
   Search,
-  Trash2,
   Zap,
   MonitorOff,
   Server,
@@ -36,7 +34,6 @@ import {
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
-  XCircle,
   Smartphone,
 } from "lucide-react";
 import clsx from "clsx";
@@ -205,24 +202,6 @@ export default function FleetPage() {
       toast.error("FALLA DE SISTEMA: Error enviando comando de hardware.");
     } finally {
       setCommanding(null);
-    }
-  };
-
-  const handleDeleteDevice = async (id: string, confirmed: boolean = false) => {
-    if (!confirmed) {
-      // We'll rely on AntigravityButton's confirmation for this call now.
-      return;
-    }
-    try {
-      await api.delete(`/devices/${id}`);
-      setStatusMessage("Pantalla eliminada exitosamente");
-      toast.success(
-        "PANTALLA PURGADA: El nodo ha sido removido de la red TAD.",
-      );
-      mutateFleet();
-      if (activeTab === "inventory") loadInventory();
-    } catch {
-      toast.error("ERROR CRÍTICO: No se pudo eliminar el dispositivo.");
     }
   };
 
@@ -500,7 +479,6 @@ export default function FleetPage() {
                           setSelectedDevice(device);
                           setIsModalOpen(true);
                         }}
-                        onDelete={() => handleDeleteDevice(device.id, true)}
                         isCommanding={commanding === device?.device_id}
                         playerLink={`${process.env.NEXT_PUBLIC_PLAYER_URL || "https://proyecto-ia-tad-player.rewvid.easypanel.host"}/?deviceId=${device.device_id}`}
                       />
@@ -925,29 +903,9 @@ export default function FleetPage() {
                               <ShieldCheck className="w-3 h-3" />
                               Aprobar
                             </AntigravityButton>
-                            <AntigravityButton
-                              actionName="reject_pending_device"
-                              confirmMessage={`¿Rechazar (eliminar) dispositivo ${device.deviceId}?`}
-                              onAsyncClick={async () => {
-                                try {
-                                  await rejectPendingDevice(device.deviceId);
-                                  setStatusMessage("Dispositivo Rechazado");
-                                  toast.warning(
-                                    "SOLICITUD RECHAZADA: El dispositivo ha sido bloqueado de la red.",
-                                  );
-                                  loadPending();
-                                } catch {
-                                  toast.error(
-                                    "ERROR: No se pudo procesar el rechazo del dispositivo.",
-                                  );
-                                }
-                              }}
-                              variant="danger"
-                              className="px-4 py-1.5 h-auto text-[9px] rounded-xl"
-                            >
-                              <XCircle className="w-3 h-3" />
-                              Rechazar
-                            </AntigravityButton>
+                            <span className="text-xs text-slate-400">
+                              Rechazo destructivo deshabilitado
+                            </span>
                           </div>
                         )}
                       </td>
@@ -1058,14 +1016,12 @@ function DeviceGridCard({
   isLoading,
   onCommand,
   onConfigure,
-  onDelete,
   isCommanding,
 }: {
   device?: FleetDevice;
   isLoading?: boolean;
   onCommand?: (id: string, type: string) => void;
   onConfigure?: () => void;
-  onDelete?: () => Promise<void>;
   isCommanding?: boolean;
   playerLink?: string;
 }) {
@@ -1139,16 +1095,6 @@ function DeviceGridCard({
           >
             <Edit2 className="w-4 h-4" />
           </button>
-          <AntigravityButton
-            actionName="delete_node"
-            confirmMessage={`¿Eliminar nodo ${device.device_id}? Se perderán sus vínculos.`}
-            onAsyncClick={async () => await onDelete()}
-            variant="danger"
-            className="p-2 mt-0.5 w-[34px] h-[34px] flex items-center justify-center rounded-xl"
-            title="Eliminar Pantalla"
-          >
-            <Trash2 className="w-4 h-4" />
-          </AntigravityButton>
           <div className="flex flex-col items-end gap-1.5 ml-1">
             <StatusSemaphore status={healthStatus} size="sm" />
             <div

@@ -203,20 +203,18 @@ describe("DeviceAdminController hardware/UUID lookup", () => {
     ).rejects.toThrow("synthetic DB unavailable");
   });
 
-  it("deletes canonical UUID assignments within the device transaction", async () => {
+  it("rejects physical deletion without mutating device history", async () => {
     const { controller, prisma, tx } = setup();
     prisma.device.findMany.mockResolvedValue([
       { id: uuid, deviceId: "TAD-0001" },
     ]);
-    await expect(controller.deleteDevice("TAD-0001")).resolves.toEqual({
-      success: true,
-      message: "Dispositivo TAD-0001 eliminado correctamente",
-    });
-    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
-    expect(tx.deviceCampaign.deleteMany).toHaveBeenCalledWith({
-      where: { device_id: uuid },
-    });
-    expect(tx.device.delete).toHaveBeenCalledWith({ where: { id: uuid } });
+    await expect(controller.deleteDevice("TAD-0001")).rejects.toThrow(
+      ConflictException,
+    );
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(tx.device.delete).not.toHaveBeenCalled();
+    expect(tx.playbackEvent.deleteMany).not.toHaveBeenCalled();
+    expect(tx.subscription.deleteMany).not.toHaveBeenCalled();
   });
 
   it("rejects ambiguous device deletion before transaction", async () => {

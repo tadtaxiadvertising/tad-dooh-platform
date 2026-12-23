@@ -77,8 +77,8 @@
 | `GET` | `/drivers/:id/hub-preview` | ADMIN | Admin preview of driver hub | `id` |
 | `GET` | `/drivers/device/:deviceId/hub-preview` | ADMIN | Admin preview by device | `deviceId` |
 | `GET` | `/drivers/tablet/:tabletId/hub` | `@Public` (x-tablet-key header) | Tablet hub data (offline-first) | `tabletId` + `x-tablet-key` |
-| `POST` | `/drivers/purge-all` | ADMIN + `x-admin-secret` header | **DANGER**: Purge ALL drivers/devices | `x-admin-secret` |
-| `DELETE` | `/drivers/:id` | ADMIN | Remove single driver | `id` |
+| `POST` | `/drivers/purge-all` | ADMIN + `x-admin-secret` header | Disabled: 403 `PURGE_NOT_ALLOWED`; no mutations | `x-admin-secret` |
+| `DELETE` | `/drivers/:id` | ADMIN | Physical deletion disabled: 409 `DRIVER_DELETE_NOT_ALLOWED`; no mutations | `id` |
 | `POST` | `/drivers/:id/active-ads` | — | Link active ad to driver | `campaignId` |
 
 **Kill-Switch Flow:**

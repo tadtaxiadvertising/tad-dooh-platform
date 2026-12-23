@@ -1,4 +1,5 @@
 import {
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -348,24 +349,12 @@ export class VerifiedMetricsService {
     };
   }
 
-  /**
-   * Marca eventos de reproducción como VERIFICADOS tras validación manual/automática.
-   * Idempotente por deviceId + videoId + timestamp (unique constraint).
-   */
-  async verifyPlaybackEvents(eventIds: string[], verifiedBy: string) {
-    this.logger.log(
-      `[VERIFIED_METRICS] Verifying ${eventIds.length} playback events by ${verifiedBy}`,
-    );
-
-    return this.prisma.$transaction(async (tx) => {
-      const updated = await tx.playbackEvent.updateMany({
-        where: { id: { in: eventIds } },
-        data: { verified: true },
-      });
-
-      this.logger.log(`[VERIFIED_METRICS] Verified ${updated.count} events`);
-      return { updated: updated.count };
-    });
+  /** Manual promotion is disabled until playback evidence can be verified. */
+  async verifyPlaybackEvents(
+    _eventIds: string[],
+    _verifiedBy: string,
+  ): Promise<never> {
+    throw new ConflictException("MANUAL_POP_VERIFICATION_DISABLED");
   }
 
   /**

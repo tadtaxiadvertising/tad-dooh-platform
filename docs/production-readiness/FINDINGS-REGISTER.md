@@ -41,3 +41,11 @@ Zero open P0/P1 release blockers; no destructive database migration; no secret e
 4. Continue the existing recovery-217 evidence, backup restoration, permissions, offline durability, telemetry, portals and pilot gates.
 
 No production changes are authorized by this document. Keep state transitions evidence-based; do not mark findings closed merely because a candidate exists.
+
+## Update — verified dependency candidate and FIN-003 reproduction
+
+- F15: all seven isolated payroll contracts passed at commit `cb8aa04759527f464c4b5d048eebddd0d5e38448`, including rollback and retry after wallet write. [CI 51212618621](https://github.com/tadtaxiadvertising/tad-dooh-platform/actions/runs/51212618621). The PR #1018 is still open; do not treat this as deployment certification.
+- SEC-005/006: exact pnpm-generated patch from rehearsal 51213762447 transferred with matching Git blob hashes to [PR #1019](https://github.com/tadtaxiadvertising/tad-dooh-platform/pull/1019), commit `e44466803036e2a39670f48388461c94695e0798`. Official Security Audit, TypeScript, lint, Prisma and frozen installation gates passed in [CI 51214350731](https://github.com/tadtaxiadvertising/tad-dooh-platform/actions/runs/51214350731). Full CI and integration pending; moderate/low dependency findings remain to triage.
+- FIN-003: source review confirmed the period-wide early return, individual writes, and per-driver calculation error sentinel filtered as zero. New isolated PostgreSQL harness covers partial-period replay, write failure and retry, concurrent requests, and explicit calculation failure. [Reproduction 51214689536](https://github.com/tadtaxiadvertising/tad-dooh-platform/actions/runs/51214689536) was in progress at observation. No production mutation or service fix yet.
+
+Release decision remains NO-GO. Do not merge a failing or unreviewed candidate or deploy as part of this audit.

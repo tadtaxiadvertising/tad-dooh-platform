@@ -1,0 +1,227 @@
+"use strict";
+
+// Exercise the real FinanceService and generated Prisma client against a disposable
+// PostgreSQL database. Never read an ambient DATABASE_URL or external database.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { randomUUID } = require("node:crypto");
+const { execFile } = require("node:child_process");
+const { promisify } = require("node:util");
+const { setTimeout: delay } = require("node:timers/promises");
+const exec = promisify(execFile);
+const api = path.resolve(__dirname, "..");
+const schema = path.join(api, "prisma/schema.prisma");
+const db = "tad_auth003_reservation_fixture";
+const container = "tad-auth003-reservation-" + randomUUID();
+
+function docker(args, timeout = 20000) {
+  return exec("docker", ["--host", "unix:///var/run/docker.sock", ...args],
+    { timeout, maxBuffer: 4 * 1024 * 1024 });
+}
+
+async function sql(statement) {
+  const result = await docker(["exec", container, "psql", "-X", "-qAt",
+    "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", db, "-c", statement]);
+  return result.stdout.trim();
+}
+
+async function waitReady() {
+  const deadline = Date.now() + 60000;
+  do {
+    try {
+      if (await sql("SELECT current_database() || ':' || current_setting('listen_addresses')") === db + ":*") return;
+    } catch { /* PostgreSQL is still initializing. */ }
+    await delay(250);
+  } while (Date.now() < deadline);
+  throw new Error("Fixture PostgreSQL did not become ready");
+}
+
+function selectFixtureDDL(full) {
+  const statements = full.split(";").map(part =>
+    part.split("\n").filter(line => !line.trim().startsWith("--")).join("\n").trim()
+  ).filter(Boolean);
+  const tables = ["drivers", "payroll_payments", "financial_transactions", "wallets", "idempotency_keys"];
+  const selected = [];
+  for (const type of ['CREATE TYPE "SystemStatus" AS ENUM', 'CREATE TYPE "Currency" AS ENUM']) {
+    const matches = statements.filter(statement => statement.startsWith(type));
+    assert.equal(matches.length, 1, "Missing generated enum " + type);
+    selected.push(matches[0]);
+  }
+  for (const table of tables) {
+    const matches = statements.filter(statement => statement.startsWith('CREATE TABLE "' + table + '" ('));
+    assert.equal(matches.length, 1, "Missing generated table " + table);
+    selected.push(matches[0]);
+  }
+  for (const statement of statements) {
+    const index = statement.match(/^CREATE (?:UNIQUE )?INDEX "[^"]+" ON "([^"]+)"/);
+    if (index && tables.includes(index[1])) selected.push(statement);
+    const fk = statement.match(/^ALTER TABLE "([^"]+)" ADD CONSTRAINT .* REFERENCES "([^"]+)"/);
+    if (fk && tables.includes(fk[1]) && tables.includes(fk[2])) selected.push(statement);
+  }
+  assert.ok(selected.some(s => s.startsWith("CREATE UNIQUE INDEX") &&
+    s.includes(' ON "payroll_payments"("driver_id", "month", "year")')),
+  "Missing generated payroll period unique constraint");
+  assert.ok(selected.some(s => s.startsWith("CREATE UNIQUE INDEX") &&
+    s.includes(' ON "wallets"("driver_id_text_217")')),
+  "Missing generated wallet driver unique constraint");
+  return selected.join(";\n") + ";";
+}
+
+async function verify() {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "tad-auth003-reservation-"));
+  const socket = path.join(directory, "sock");
+  fs.mkdirSync(socket);
+  const clients = [];
+  try {
+    await docker(["run", "--rm", "--detach", "--network", "none", "--name", container,
+      "--mount", "type=bind,source=" + socket + ",target=/var/run/postgresql",
+      "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "-e", "POSTGRES_DB=" + db,
+      "postgres:16"], 180000);
+    await waitReady();
+
+    const url = new URL("postgresql://postgres@localhost/" + db);
+    url.searchParams.set("host", socket);
+    url.searchParams.set("connection_limit", "2");
+    url.searchParams.set("sslmode", "disable");
+    process.env.DATABASE_URL = url.href;
+    const { PrismaClient } = require("@prisma/client");
+    clients.push(new PrismaClient({ datasources: { db: { url: url.href } } }));
+    clients.push(new PrismaClient({ datasources: { db: { url: url.href } } }));
+    const [first, second] = clients;
+    await first.$connect();
+    const identity = await first.$queryRawUnsafe(
+      "SELECT current_database() AS db, inet_server_addr() IS NULL AS socket");
+    assert.deepEqual(identity, [{ db, socket: true }], "Refusing non-fixture or TCP connection");
+
+    const prismaCli = require.resolve("prisma/build/index.js");
+    const diff = await exec(process.execPath, [prismaCli, "migrate", "diff",
+      "--from-empty", "--to-schema-datamodel", schema, "--script"],
+    { cwd: api, env: { ...process.env, DATABASE_URL: url.href }, timeout: 60000,
+      maxBuffer: 4 * 1024 * 1024 });
+    await sql(selectFixtureDDL(diff.stdout));
+
+    require("reflect-metadata");
+    require("ts-node").register({ transpileOnly: true, project: path.join(api, "tsconfig.json") });
+    const { beginDriverProvisioning: begin } =
+      require("../src/modules/auth/driver-provisioning-reservation.candidate.ts");
+    const bindingKey = Buffer.alloc(32, 17); // Synthetic fixture only.
+    const input = () => ({
+      attemptId: randomUUID(), phone: "+18095550101",
+      fullName: "Synthetic Driver", password: "synthetic-password-123",
+      vehicleModel: "Synthetic Vehicle", licensePlate: "FIXTURE-1",
+    });
+    function fixtureProvider(implementation) {
+      const calls = [];
+      return { calls, createNeutralIdentity: async data => {
+        calls.push({ correlation: data.correlation });
+        return implementation ? implementation(data) :
+          { kind: "created", correlation: data.correlation, authUserId: randomUUID() };
+      } };
+    }
+    const run = (client, provider, payload) => begin(client, provider, bindingKey, payload);
+    const rows = () => second.idempotencyKey.findMany();
+    const failures = [];
+    async function test(label, fn) {
+      try { await fn(); console.log("PASS " + label); }
+      catch (error) { failures.push(label); console.error("FAIL " + label + ": " + error.message); }
+    }
+    await test("one durable reservation, no sensitive form or credentials persisted", async () => {
+      const data = input();
+      const provider = fixtureProvider();
+      assert.deepEqual(await run(first,provider,data),{kind:"awaiting-phone-verification"});
+      assert.equal(provider.calls.length,1);
+      const receipt = await second.idempotencyKey.findUniqueOrThrow({where:{key:provider.calls[0].correlation}});
+      assert.equal(receipt.isLocked,true);
+      assert.equal(JSON.parse(receipt.response).state,"AUTH_CREATED");
+      const serialized = JSON.stringify(receipt);
+      for (const value of [data.attemptId,data.phone,data.fullName,data.password,data.vehicleModel,data.licensePlate]) {
+        assert.equal(serialized.includes(value),false);
+      }
+      assert.deepEqual(await run(second,provider,{...data,fullName:"Changed name"}),{kind:"reconciliation-required"});
+      assert.equal(provider.calls.length,1);
+      assert.deepEqual(await first.idempotencyKey.findUniqueOrThrow({where:{key:receipt.key}}),receipt);
+    });
+    await test("concurrent duplicate attempts invoke the provider only once", async () => {
+      const data = input(), provider = fixtureProvider();
+      const result = await Promise.all([run(first,provider,data),run(second,provider,data)]);
+      assert.deepEqual(result.map(x=>x.kind).sort(),["awaiting-phone-verification","reconciliation-required"]);
+      assert.equal(provider.calls.length,1);
+    });
+    await test("provider lost acknowledgement leaves a locked reservation", async () => {
+      const data = input(), provider = fixtureProvider(async () => { throw new Error("fixture provider ack lost"); });
+      assert.deepEqual(await run(first,provider,data),{kind:"reconciliation-required"});
+      const row = await second.idempotencyKey.findUniqueOrThrow({where:{key:provider.calls[0].correlation}});
+      assert.equal(row.isLocked,true);
+      assert.equal(row.response,null);
+      await first.idempotencyKey.update({where:{key:row.key},data:{expiresAt:new Date(0)}});
+      assert.deepEqual(await run(second,provider,data),{kind:"reconciliation-required"});
+      assert.equal(provider.calls.length,1);
+      assert.equal((await second.idempotencyKey.findUniqueOrThrow({where:{key:row.key}})).isLocked,true);
+    });
+    await test("reservation commit acknowledgement loss does not invoke provider", async () => {
+      const data = input(), provider = fixtureProvider();
+      const lost = {idempotencyKey:{createMany:async args=>{
+        await first.idempotencyKey.createMany(args); throw new Error("fixture reservation ack lost");
+      }}};
+      assert.deepEqual(await run(lost,provider,data),{kind:"reconciliation-required"});
+      assert.deepEqual(await run(second,provider,data),{kind:"reconciliation-required"});
+      assert.equal(provider.calls.length,0);
+    });
+    await test("receipt write failure never repeats provider creation", async () => {
+      const data = input(), provider = fixtureProvider();
+      const broken = {idempotencyKey:{
+        createMany:args=>first.idempotencyKey.createMany(args),
+        updateMany:async()=>{throw new Error("fixture receipt failure");}
+      }};
+      assert.deepEqual(await run(broken,provider,data),{kind:"reconciliation-required"});
+      assert.deepEqual(await run(second,provider,data),{kind:"reconciliation-required"});
+      assert.equal(provider.calls.length,1);
+      assert.equal((await second.idempotencyKey.findUniqueOrThrow({where:{key:provider.calls[0].correlation}})).response,null);
+    });
+    await test("mismatched provider correlation fails closed", async () => {
+      const data = input(), provider = fixtureProvider(async()=>({kind:"created",authUserId:randomUUID(),correlation:"wrong"}));
+      assert.deepEqual(await run(first,provider,data),{kind:"reconciliation-required"});
+      assert.equal((await second.idempotencyKey.findUniqueOrThrow({where:{key:provider.calls[0].correlation}})).response,null);
+    });
+    await test("invalid input causes no database or provider effect", async () => {
+      const before = await rows(), provider = fixtureProvider();
+      for (const change of [{attemptId:"invalid"},{phone:"8095550101"},{password:"short"},{vehicleModel:123},{fullName:" "}]) {
+        assert.deepEqual(await run(first,provider,{...input(),...change}),{kind:"denied"});
+      }
+      assert.equal(provider.calls.length,0);
+      assert.deepEqual(await rows(),before);
+    });
+    assert.equal(await first.driver.count(),0);
+    assert.equal(await first.wallet.count(),0);
+    assert.equal(await first.financialTransaction.count(),0);
+    assert.equal(await first.payrollPayment.count(),0);
+    if (failures.length) throw new Error("AUTH003 contracts failed: " + failures.join(", "));
+    console.log("TAD_AUTH003_RESERVATION_PASS");
+  } finally {
+    const disconnected = await Promise.allSettled(clients.map(client => client.$disconnect()));
+    try {
+      await docker(["stop", "--time", "10", container], 20000);
+    } catch (error) {
+      if (!error.stderr?.includes("No such container")) {
+        await docker(["rm", "-f", container]);
+        throw error;
+      }
+    }
+    fs.rmdirSync(socket);
+    fs.rmdirSync(directory);
+    for (const result of disconnected) if (result.status === "rejected") throw result.reason;
+  }
+}
+
+if (process.platform !== "linux" || process.argv.length !== 3 ||
+    process.argv[2] !== "--isolated-docker") {
+  console.error("Refused: use --isolated-docker on Linux with a fresh fixture");
+  process.exitCode = 2;
+} else {
+  verify().catch(error => {
+    console.error("TAD_AUTH003_RESERVATION_FAIL:", error.message);
+    process.exitCode = 1;
+  });
+}

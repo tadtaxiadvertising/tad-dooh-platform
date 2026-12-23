@@ -80,72 +80,74 @@ export async function finalizeVerifiedDriverRegistration(
 
     // Auth verification is deliberately outside the transaction. A verified
     // subject, not caller-supplied phone or password, is the recovery key.
-    return await prisma.$transaction(async (tx): Promise<Decision> => {
-      const existing = await tx.driver.findUnique({
-        where: { authUserId: user.id },
-        select: { id: true, phone: true, authUserId: true },
-      });
+    return await prisma.$transaction(
+      async (tx): Promise<Decision> => {
+        const existing = await tx.driver.findUnique({
+          where: { authUserId: user.id },
+          select: { id: true, phone: true, authUserId: true },
+        });
 
-      // Conservative compatibility probe: even a noncanonical legacy phone
-      // blocks creation. Never attach or change the pre-existing Driver.
-      // This probe is not a uniqueness guarantee against legacy writers.
-      const national = phone.slice(2);
-      const international = phone.slice(1);
-      const matches = await tx.$queryRaw<
-        Array<{ id: string; auth_user_id: string | null }>
-      >`
-        SELECT id, auth_user_id
-        FROM public.drivers
-        WHERE regexp_replace(phone, '[^0-9]', '', 'g')
-          IN (${national}, ${international})
-        LIMIT 2
-      `;
-      // A concurrent request for this same verified subject may have
-      // committed since findUnique. Do not misclassify it as a legacy collision.
-      if (
-        matches.some(
-          (row) =>
-            row.auth_user_id !== user.id ||
-            (existing !== null && row.id !== existing.id),
-        )
-      ) {
-        return { kind: "conflict" };
-      }
+        // Conservative compatibility probe: even a noncanonical legacy phone
+        // blocks creation. Never attach or change the pre-existing Driver.
+        // This probe is not a uniqueness guarantee against legacy writers.
+        const national = phone.slice(2);
+        const international = phone.slice(1);
+        const matches = await tx.$queryRaw<
+          Array<{ id: string; auth_user_id: string | null }>
+        >`
+          SELECT id, auth_user_id
+          FROM public.drivers
+          WHERE regexp_replace(phone, '[^0-9]', '', 'g')
+            IN (${national}, ${international})
+          LIMIT 2
+        `;
+        // A concurrent request for this same verified subject may have
+        // committed since findUnique. Do not misclassify it as a legacy collision.
+        if (
+          matches.some(
+            (row) =>
+              row.auth_user_id !== user.id ||
+              (existing !== null && row.id !== existing.id),
+          )
+        ) {
+          return { kind: "conflict" };
+        }
 
-      if (existing) {
-        return existing.authUserId === user.id &&
-          existing.phone === phone
-          ? { kind: "linked", driverId: existing.id }
-          : { kind: "conflict" };
-      }
+        if (existing) {
+          return existing.authUserId === user.id && existing.phone === phone
+            ? { kind: "linked", driverId: existing.id }
+            : { kind: "conflict" };
+        }
 
-      // Existing unique keys protect concurrent candidate callers. No
-      // UPDATE, UPSERT, DELETE, credential hash, wallet or role is written.
-      await tx.driver.createMany({
-        data: {
-          fullName: fullName.trim(),
-          phone,
-          authUserId: user.id,
-          status: BUSINESS_RULES.STATUS.DRIVER.INITIAL,
-          subscriptionPaid: false,
-          contractAccepted: false,
-          onboardingStatus: BUSINESS_RULES.STATUS.DRIVER.ONBOARDING.TOS_PENDING,
-        },
-        skipDuplicates: true,
-      });
-      const committed = await tx.driver.findUnique({
-        where: { authUserId: user.id },
-        select: { id: true, phone: true, authUserId: true },
-      });
-      if (
-        !committed ||
-        committed.phone !== phone ||
-        committed.authUserId !== user.id
-      ) {
-        return { kind: "conflict" };
-      }
-      return { kind: "linked", driverId: committed.id };
-    }, { isolationLevel: "ReadCommitted" });
+        // Existing unique keys protect concurrent candidate callers. No
+        // UPDATE, UPSERT, DELETE, credential hash, wallet or role is written.
+        await tx.driver.createMany({
+          data: {
+            fullName: fullName.trim(),
+            phone,
+            authUserId: user.id,
+            status: BUSINESS_RULES.STATUS.DRIVER.INITIAL,
+            subscriptionPaid: false,
+            contractAccepted: false,
+            onboardingStatus: BUSINESS_RULES.STATUS.DRIVER.ONBOARDING.TOS_PENDING,
+          },
+          skipDuplicates: true,
+        });
+        const committed = await tx.driver.findUnique({
+          where: { authUserId: user.id },
+          select: { id: true, phone: true, authUserId: true },
+        });
+        if (
+          !committed ||
+          committed.phone !== phone ||
+          committed.authUserId !== user.id
+        ) {
+          return { kind: "conflict" };
+        }
+        return { kind: "linked", driverId: committed.id };
+      },
+      { isolationLevel: "ReadCommitted" },
+    );
   } catch {
     // Unknown DB outcome is NOT evidence of rollback. Preserve Auth and
     // retry the same verified subject. Never compensate by deleting it.

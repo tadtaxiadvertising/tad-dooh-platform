@@ -19,12 +19,11 @@ type Decision =
  */
 export function canonicalDriverPhone(value: unknown): string | null {
   if (typeof value !== "string" || value.length > 32) return null;
-  const match = /^(?:\+?1[ -]?)?(?:\((809|829|849)\)|(809|829|849))[ -]?([2-9]\d{2})[ -]?(\d{4})$/.exec(
-    value.trim(),
-  );
-  return match
-    ? "+1" + (match[1] || match[2]) + match[3] + match[4]
-    : null;
+  const match =
+    /^(?:\+?1[ -]?)?(?:\((809|829|849)\)|(809|829|849))[ -]?([2-9]\d{2})[ -]?(\d{4})$/.exec(
+      value.trim(),
+    );
+  return match ? "+1" + (match[1] || match[2]) + match[3] + match[4] : null;
 }
 
 /**

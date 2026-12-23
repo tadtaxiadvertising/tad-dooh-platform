@@ -56,13 +56,11 @@ describe("AUTH-002 verified linked-driver phone session candidate", () => {
     };
     const findUnique = jest.fn().mockResolvedValue(driver);
     const prisma = { driver: { findUnique } };
-    const run = (input: unknown = phone, password: unknown = "fixture-password") =>
-      verifyDriverPhoneSession(
-        provider as never,
-        prisma as never,
-        input,
-        password,
-      );
+    const run = (
+      input: unknown = phone,
+      password: unknown = "fixture-password",
+    ) =>
+      verifyDriverPhoneSession(provider as never, prisma as never, input, password);
     return {
       user,
       driver,
@@ -80,15 +78,19 @@ describe("AUTH-002 verified linked-driver phone session candidate", () => {
     (value) => expect(canonicalDriverPhone(value)).toBe(phone),
   );
 
-  it.each(["", "8095550100 ext 5", "2125550100", "+442079460000", "abc8095550100", null])(
-    "rejects unsupported syntax: %p",
-    async (value) => {
-      const f = fixture();
-      expect(canonicalDriverPhone(value)).toBeNull();
-      expect(await f.run(value)).toEqual({ kind: "denied" });
-      expect(f.provider.createIsolatedAnonClient).not.toHaveBeenCalled();
-    },
-  );
+  it.each([
+    "",
+    "8095550100 ext 5",
+    "2125550100",
+    "+442079460000",
+    "abc8095550100",
+    null,
+  ])("rejects unsupported syntax: %p", async (value) => {
+    const f = fixture();
+    expect(canonicalDriverPhone(value)).toBeNull();
+    expect(await f.run(value)).toEqual({ kind: "denied" });
+    expect(f.provider.createIsolatedAnonClient).not.toHaveBeenCalled();
+  });
 
   it("returns only a fresh verified session with an exact existing link", async () => {
     const f = fixture();
@@ -144,7 +146,9 @@ describe("AUTH-002 verified linked-driver phone session candidate", () => {
     { status: "BLOQUEADO" },
   ])("denies missing or inconsistent durable driver link: %p", async (change) => {
     const f = fixture();
-    f.findUnique.mockResolvedValue(change === null ? null : { ...f.driver, ...change });
+    f.findUnique.mockResolvedValue(
+      change === null ? null : { ...f.driver, ...change },
+    );
     expect(await f.run()).toEqual({ kind: "denied" });
   });
 

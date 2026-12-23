@@ -11,7 +11,9 @@ const root = path.resolve(__dirname, "..");
 test("the workspace and frozen lockfile pin exactly the same dependency overrides", () => {
   const workspace = readOverrides();
   const locked = readOverrides("pnpm-lock.yaml");
-  assert.equal(Object.keys(workspace).length, 18);
+  assert.equal(Object.keys(workspace).length, 20);
+  assert.equal(workspace.axios, "1.21.0");
+  assert.equal(workspace["google-spreadsheet>es-toolkit"], "1.53.1");
   assert.deepEqual(workspace, locked);
   assert.equal(workspace.multer, "2.5.0");
   assert.equal(workspace["cross-spawn"], "7.1.1");

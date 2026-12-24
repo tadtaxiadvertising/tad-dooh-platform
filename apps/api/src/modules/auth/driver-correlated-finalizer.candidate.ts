@@ -121,7 +121,13 @@ export async function finalizeCorrelatedDriverRegistration(
           return previous &&
             previous.phone === phone &&
             previous.authUserId === user.id &&
-            receipt.response === linkedReceipt(previous.id)
+            (receipt.response === linkedReceipt(previous.id) ||
+              receipt.response ===
+                JSON.stringify({
+                  state: "CLAIMS_PENDING",
+                  authUserId: user.id,
+                  driverId: previous.id,
+                }))
             ? { kind: "linked", driverId: previous.id }
             : { kind: "conflict" };
         }

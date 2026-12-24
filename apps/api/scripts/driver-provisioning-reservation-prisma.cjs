@@ -374,6 +374,81 @@ async function verify() {
       }
     });
 
+
+    const { prepareDriverClaimsActivation: prepare } =
+      require("../src/modules/auth/driver-claims-preparation.candidate.ts");
+    async function linked(phone) {
+      const f=await ready(phone);
+      const result=await f.finish(first);
+      assert.equal(result.kind,"linked");
+      return {...f,driverId:result.driverId,
+        prepare:(client,form=f.data,change={})=>prepare(f.proof(change),client,bindingKey,form,f.token)};
+    }
+    await test("AUTH008 prepares only exact committed link and preserves neutral proof",async()=>{
+      const f=await linked("+18095550121");
+      const driver=await first.driver.findUniqueOrThrow({where:{id:f.driverId}});
+      const expected={kind:"claims-pending",driverId:f.driverId};
+      assert.deepEqual(await f.prepare(first),expected);
+      const receipt=await f.receipt();
+      assert.equal(receipt.isLocked,true);
+      assert.deepEqual(JSON.parse(receipt.response),{state:"CLAIMS_PENDING",authUserId:f.id,driverId:f.driverId});
+      assert.deepEqual(await f.prepare(second),expected);
+      assert.deepEqual(await f.finish(second),{kind:"linked",driverId:f.driverId});
+      assert.deepEqual(await first.driver.findUniqueOrThrow({where:{id:f.driverId}}),driver);
+      assert.deepEqual(await f.receipt(),receipt);
+      assert.equal(f.provider.calls.length,1);
+      assert.equal(f.user.app_metadata.role,"GUEST");
+      assert.equal(f.user.app_metadata.tad_driver_registration,f.correlation);
+    });
+    await test("AUTH008 concurrent preparation returns same committed receipt",async()=>{
+      const f=await linked("+18095550122");
+      const results=await Promise.all([f.prepare(first),f.prepare(second)]);
+      assert.deepEqual(results,[{kind:"claims-pending",driverId:f.driverId},{kind:"claims-pending",driverId:f.driverId}]);
+      assert.equal(await first.driver.count({where:{authUserId:f.id}}),1);
+    });
+    await test("AUTH008 cannot prepare a reservation before driver linking",async()=>{
+      const f=await ready("+18095550123");
+      assert.deepEqual(await prepare(f.proof(),first,bindingKey,f.data,f.token),{kind:"denied"});
+      assert.equal(JSON.parse((await f.receipt()).response).state,"AUTH_CREATED");
+      assert.equal(await first.driver.count({where:{authUserId:f.id}}),0);
+    });
+    await test("AUTH008 denies changed form and invalid provider proof",async()=>{
+      const f=await linked("+18095550124");
+      for(const change of [{fullName:"Changed"},{vehicleModel:"Changed"},{attemptId:randomUUID()}]){
+        assert.deepEqual(await f.prepare(first,{...f.data,...change}),{kind:"denied"});
+      }
+      for(const change of [{phone_confirmed_at:null},{id:randomUUID()},{app_metadata:{role:"ADMIN",tad_driver_registration:f.correlation}},
+        {app_metadata:{role:"GUEST",tad_driver_registration:"wrong"}}]){
+        assert.deepEqual(await f.prepare(second,f.data,change),{kind:"denied"});
+      }
+      assert.equal(JSON.parse((await f.receipt()).response).state,"DRIVER_LINKED");
+    });
+    await test("AUTH008 refuses blocked or relinked driver even on pending replay",async()=>{
+      const f=await linked("+18095550125");
+      assert.equal((await f.prepare(first)).kind,"claims-pending");
+      await first.driver.update({where:{id:f.driverId},data:{status:"BLOQUEADO"}});
+      assert.deepEqual(await f.prepare(second),{kind:"denied"});
+      await first.driver.update({where:{id:f.driverId},data:{status:"PENDIENTE_PAGO",authUserId:null}});
+      assert.deepEqual(await f.prepare(second),{kind:"denied"});
+      assert.equal(JSON.parse((await f.receipt()).response).state,"CLAIMS_PENDING");
+    });
+    await test("AUTH008 refuses mismatched driver receipt",async()=>{
+      const f=await linked("+18095550126");
+      const response=JSON.stringify({state:"DRIVER_LINKED",authUserId:f.id,driverId:randomUUID()});
+      await first.idempotencyKey.update({where:{key:f.correlation},data:{response}});
+      assert.deepEqual(await f.prepare(second),{kind:"denied"});
+      assert.equal((await f.receipt()).response,response);
+    });
+    await test("AUTH008 lost preparation acknowledgement replays without new writes",async()=>{
+      const f=await linked("+18095550127");
+      const lost={$transaction:async (...args)=>{
+        await first.$transaction(...args);throw new Error("fixture acknowledgement lost");
+      }};
+      assert.deepEqual(await f.prepare(lost),{kind:"retry-required"});
+      const row=await f.receipt();
+      assert.deepEqual(await f.prepare(second),{kind:"claims-pending",driverId:f.driverId});
+      assert.deepEqual(await f.receipt(),row);
+    });
     assert.equal(await first.wallet.count(),0);
     assert.equal(await first.financialTransaction.count(),0);
     assert.equal(await first.payrollPayment.count(),0);
@@ -381,6 +456,7 @@ async function verify() {
     console.log("TAD_AUTH003_RESERVATION_PASS");
     console.log("TAD_AUTH005_CORRELATED_RECOVERY_PASS");
     console.log("TAD_AUTH007_ATOMIC_LINK_PASS");
+    console.log("TAD_AUTH008_CLAIMS_PREPARATION_PASS");
   } finally {
     const disconnected = await Promise.allSettled(clients.map(client => client.$disconnect()));
     try {

@@ -18,7 +18,10 @@ describe("Generic session role containment", () => {
     const updateUserById = jest.fn().mockResolvedValue({ error: null });
     const refreshSession = jest.fn().mockResolvedValue({
       data: {
-        session: { access_token: "fixture-new", refresh_token: "fixture-refresh" },
+        session: {
+          access_token: "fixture-new",
+          refresh_token: "fixture-refresh",
+        },
       },
       error: null,
     });
@@ -28,7 +31,10 @@ describe("Generic session role containment", () => {
         signInWithPassword: jest.fn().mockResolvedValue({
           data: {
             user,
-            session: { access_token: "fixture-old", refresh_token: "fixture-refresh" },
+            session: {
+              access_token: "fixture-old",
+              refresh_token: "fixture-refresh",
+            },
           },
           error: null,
         }),
@@ -40,22 +46,40 @@ describe("Generic session role containment", () => {
       user: { findUnique: jest.fn().mockResolvedValue(records.admin ?? null) },
       advertiser: {
         findUnique: jest.fn().mockResolvedValue(records.advertiser ?? null),
-        create: jest.fn().mockResolvedValue({ id: "new-advertiser", status: "PENDING_ONBOARDING" }),
+        create: jest
+          .fn()
+          .mockResolvedValue({
+            id: "new-advertiser",
+            status: "PENDING_ONBOARDING",
+          }),
       },
-      driver: { findUnique: jest.fn().mockResolvedValue(records.driver ?? null) },
+      driver: {
+        findUnique: jest.fn().mockResolvedValue(records.driver ?? null),
+      },
     };
     const service = Object.create(AuthService.prototype) as AuthService;
     Object.assign(service, {
       prisma,
       supabaseService: { getAnonClient: () => client, getClient: () => client },
-      logger: { log: jest.fn(), warn: jest.fn(), debug: jest.fn(), error: jest.fn() },
+      logger: {
+        log: jest.fn(),
+        warn: jest.fn(),
+        debug: jest.fn(),
+        error: jest.fn(),
+      },
     });
     return {
-      prisma, updateUserById, refreshSession,
-      login: () => service.login({ email: user.email, password: "fixture-password" }),
-      oauth: (intended_role: OAuthPortalRole) => service.exchangeOAuth({
-        access_token: "fixture-old", refresh_token: "fixture-refresh", intended_role,
-      }),
+      prisma,
+      updateUserById,
+      refreshSession,
+      login: () =>
+        service.login({ email: user.email, password: "fixture-password" }),
+      oauth: (intended_role: OAuthPortalRole) =>
+        service.exchangeOAuth({
+          access_token: "fixture-old",
+          refresh_token: "fixture-refresh",
+          intended_role,
+        }),
     };
   }
   const admin = { id: "admin-1", role: "ADMIN" };
@@ -70,29 +94,43 @@ describe("Generic session role containment", () => {
     [{ role: "ADMIN", entityId: "other-admin" }, { admin }],
     [{}, { admin, driver }],
     [{}, { advertiser, driver }],
-  ])("denies incompatible email role inference: %p", async (metadata, records) => {
-    const f = fixture(metadata, records);
-    await expect(f.login()).rejects.toMatchObject({ status: 403 });
-    expect(f.updateUserById).not.toHaveBeenCalled();
-    expect(f.refreshSession).not.toHaveBeenCalled();
-  });
+  ])(
+    "denies incompatible email role inference: %p",
+    async (metadata, records) => {
+      const f = fixture(metadata, records);
+      await expect(f.login()).rejects.toMatchObject({ status: 403 });
+      expect(f.updateUserById).not.toHaveBeenCalled();
+      expect(f.refreshSession).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
     [{ role: "ADMIN" }, {}, OAuthPortalRole.ADVERTISER],
     [{ role: "DRIVER", entityId: driver.id }, {}, OAuthPortalRole.ADVERTISER],
     [{}, { driver }, OAuthPortalRole.ADVERTISER],
     [{}, { admin }, OAuthPortalRole.ADVERTISER],
-    [{ role: "ADVERTISER", entityId: "other-advertiser" }, { advertiser }, OAuthPortalRole.ADVERTISER],
-    [{ role: "ADVERTISER", entityId: advertiser.id }, {}, OAuthPortalRole.ADVERTISER],
+    [
+      { role: "ADVERTISER", entityId: "other-advertiser" },
+      { advertiser },
+      OAuthPortalRole.ADVERTISER,
+    ],
+    [
+      { role: "ADVERTISER", entityId: advertiser.id },
+      {},
+      OAuthPortalRole.ADVERTISER,
+    ],
     [{ role: "GUEST" }, { admin }, OAuthPortalRole.ADMIN],
     [{ role: "ADMIN" }, { admin, driver }, OAuthPortalRole.ADMIN],
-  ])("denies incompatible OAuth role inference: %p", async (metadata, records, role) => {
-    const f = fixture(metadata, records);
-    await expect(f.oauth(role)).rejects.toMatchObject({ status: 403 });
-    expect(f.prisma.advertiser.create).not.toHaveBeenCalled();
-    expect(f.updateUserById).not.toHaveBeenCalled();
-    expect(f.refreshSession).not.toHaveBeenCalled();
-  });
+  ])(
+    "denies incompatible OAuth role inference: %p",
+    async (metadata, records, role) => {
+      const f = fixture(metadata, records);
+      await expect(f.oauth(role)).rejects.toMatchObject({ status: 403 });
+      expect(f.prisma.advertiser.create).not.toHaveBeenCalled();
+      expect(f.updateUserById).not.toHaveBeenCalled();
+      expect(f.refreshSession).not.toHaveBeenCalled();
+    },
+  );
 
   it("preserves explicit neutral advertiser enrollment", async () => {
     const f = fixture({ role: "GUEST" });

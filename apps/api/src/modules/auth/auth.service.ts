@@ -137,10 +137,14 @@ export class AuthService {
       ]);
 
       if (driver && (adminUser?.role === "ADMIN" || advertiser)) {
-        throw new ForbiddenException("Identity requires individual reconciliation");
+        throw new ForbiddenException(
+          "Identity requires individual reconciliation",
+        );
       }
       if (adminUser?.role === "ADMIN" && advertiser) {
-        throw new ForbiddenException("Identity requires individual reconciliation");
+        throw new ForbiddenException(
+          "Identity requires individual reconciliation",
+        );
       }
 
       // Determinar rol e ID de entidad
@@ -505,19 +509,24 @@ export class AuthService {
     const currentMeta = payload.app_metadata;
     const intendedRole = dto.intended_role;
     if (
-      (intendedRole === OAuthPortalRole.ADMIN && currentMeta?.role !== "ADMIN") ||
+      (intendedRole === OAuthPortalRole.ADMIN &&
+        currentMeta?.role !== "ADMIN") ||
       (currentMeta?.role !== undefined &&
         currentMeta.role !== "GUEST" &&
         currentMeta.role !== intendedRole)
     ) {
-      throw new ForbiddenException("Identity requires individual reconciliation");
+      throw new ForbiddenException(
+        "Identity requires individual reconciliation",
+      );
     }
     const linkedDriver = await this.prisma.driver.findUnique({
       where: { authUserId: userId },
       select: { id: true },
     });
     if (linkedDriver) {
-      throw new ForbiddenException("Identity requires individual reconciliation");
+      throw new ForbiddenException(
+        "Identity requires individual reconciliation",
+      );
     }
 
     let resolvedRole: string | null = null;
@@ -533,18 +542,28 @@ export class AuthService {
     if (dto.intended_role === OAuthPortalRole.ADMIN) {
       const adminUser = await this.prisma.user.findUnique({ where: { email } });
       if (adminUser?.role === "ADMIN") {
-        const advertiser = await this.prisma.advertiser.findUnique({ where: { email }, select: { id: true } });
+        const advertiser = await this.prisma.advertiser.findUnique({
+          where: { email },
+          select: { id: true },
+        });
         if (advertiser) {
-          throw new ForbiddenException("Identity requires individual reconciliation");
+          throw new ForbiddenException(
+            "Identity requires individual reconciliation",
+          );
         }
         resolvedRole = "ADMIN";
         if (currentMeta?.entityId === adminUser.id) entityId = adminUser.id;
         profile = { ...adminUser, role: resolvedRole };
       }
     } else if (dto.intended_role === OAuthPortalRole.ADVERTISER) {
-      const adminUser = await this.prisma.user.findUnique({ where: { email }, select: { role: true } });
+      const adminUser = await this.prisma.user.findUnique({
+        where: { email },
+        select: { role: true },
+      });
       if (adminUser?.role === "ADMIN") {
-        throw new ForbiddenException("Identity requires individual reconciliation");
+        throw new ForbiddenException(
+          "Identity requires individual reconciliation",
+        );
       }
       const advertiser = await this.prisma.advertiser.findUnique({
         where: { email },
@@ -566,7 +585,9 @@ export class AuthService {
           (currentMeta?.role !== undefined && currentMeta.role !== "GUEST") ||
           currentMeta?.entityId != null
         ) {
-          throw new ForbiddenException("Identity requires individual reconciliation");
+          throw new ForbiddenException(
+            "Identity requires individual reconciliation",
+          );
         }
         // Auto-create advertiser record for new users - they'll complete onboarding
         const newAdvertiser = await this.prisma.advertiser.create({

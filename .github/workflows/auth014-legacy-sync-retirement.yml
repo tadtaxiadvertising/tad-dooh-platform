@@ -1,0 +1,32 @@
+name: AUTH-014 legacy sync retirement
+on:
+  push:
+    branches: [fix/auth014-retire-legacy-auth-sync-20261224]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install pinned dependencies
+        run: |
+          set -euo pipefail
+          test "$(pnpm --version)" = "10.34.9"
+          pnpm install --frozen-lockfile
+          pnpm --filter @tad/impact-calculator run build
+      - name: Legacy script containment contracts
+        run: node --test apps/api/scripts/sync-auth-users.contract.test.cjs
+      - name: API TypeScript
+        run: pnpm --filter api exec tsc --noEmit
+      - name: Exact source format
+        run: pnpm dlx prettier@3.9.10 --check apps/api/scripts/sync-auth-users.ts

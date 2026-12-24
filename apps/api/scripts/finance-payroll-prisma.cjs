@@ -127,42 +127,65 @@ function gatedPrisma(client, waitAtPayrollRead, afterWalletWrite) {
   });
 }
 
+// Synchronous, non-sensitive breadcrumbs survive abrupt native termination.
+function stage(label) {
+  fs.writeSync(2, "TAD_PAYROLL_STAGE " + label + "\n");
+}
+
 async function verify() {
+  stage("runtime node=" + process.version + " platform=" + process.platform + " arch=" + process.arch);
+  stage("fixture-directory-start");
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "tad-finance-payroll-"));
   const socket = path.join(directory, "sock");
   fs.mkdirSync(socket);
   const clients = [];
   try {
+    stage("container-start");
     await docker(["run", "--rm", "--detach", "--network", "none", "--name", container,
       "--mount", "type=bind,source=" + socket + ",target=/var/run/postgresql",
       "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "-e", "POSTGRES_DB=" + db,
       "postgres:16"], 180000);
+    stage("container-started");
     await waitReady();
+    stage("postgres-ready");
 
     const url = new URL("postgresql://postgres@localhost/" + db);
     url.searchParams.set("host", socket);
     url.searchParams.set("connection_limit", "2");
     url.searchParams.set("sslmode", "disable");
     process.env.DATABASE_URL = url.href;
-    const { PrismaClient } = require("@prisma/client");
+    stage("prisma-import-start");
+    const { PrismaClient, Prisma } = require("@prisma/client");
+    stage("prisma-imported client=" + (Prisma?.prismaVersion?.client ?? "unknown") +
+      " engine=" + (Prisma?.prismaVersion?.engine ?? "unknown"));
     clients.push(new PrismaClient({ datasources: { db: { url: url.href } } }));
     clients.push(new PrismaClient({ datasources: { db: { url: url.href } } }));
     const [first, second] = clients;
+    stage("clients-created");
+    stage("first-client-connect-start");
     await first.$connect();
+    stage("first-client-connected");
+    stage("fixture-identity-query-start");
     const identity = await first.$queryRawUnsafe(
       "SELECT current_database() AS db, inet_server_addr() IS NULL AS socket");
     assert.deepEqual(identity, [{ db, socket: true }], "Refusing non-fixture or TCP connection");
 
+    stage("fixture-identity-verified");
     const prismaCli = require.resolve("prisma/build/index.js");
+    stage("schema-diff-start");
     const diff = await exec(process.execPath, [prismaCli, "migrate", "diff",
       "--from-empty", "--to-schema-datamodel", schema, "--script"],
     { cwd: api, env: { ...process.env, DATABASE_URL: url.href }, timeout: 60000,
       maxBuffer: 4 * 1024 * 1024 });
+    stage("schema-diff-complete");
     await sql(selectFixtureDDL(diff.stdout));
+    stage("fixture-ddl-applied");
 
     require("reflect-metadata");
     require("ts-node").register({ transpileOnly: true, project: path.join(api, "tsconfig.json") });
+    stage("service-load-start");
     const { FinanceService } = require("../src/modules/finance/finance.service.ts");
+    stage("service-loaded");
     const notifications = [];
     function service(client, wait = async () => {}, afterWalletWrite = async () => {}) {
       const notificationSink = {
@@ -190,8 +213,10 @@ async function verify() {
 
     const failures = [];
     async function runCase(label, operation) {
+      stage("case-start " + label);
       try {
         await operation();
+        stage("case-complete " + label);
       } catch (error) {
         failures.push(label + ": " + (error?.stack || error?.message || String(error)));
         console.error("FAIL " + label + ": " + error.message);
@@ -388,7 +413,9 @@ async function verify() {
     }
     console.log("TAD_FINANCE_PAYROLL_PRISMA_PASS");
   } finally {
+    stage("cleanup-disconnect-start");
     const disconnected = await Promise.allSettled(clients.map(client => client.$disconnect()));
+    stage("cleanup-disconnect-settled");
     try {
       await docker(["stop", "--time", "10", container], 20000);
     } catch (error) {
@@ -397,8 +424,10 @@ async function verify() {
         throw error;
       }
     }
+    stage("cleanup-container-stopped");
     fs.rmdirSync(socket);
     fs.rmdirSync(directory);
+    stage("cleanup-directory-removed");
     for (const result of disconnected) if (result.status === "rejected") throw result.reason;
   }
 }

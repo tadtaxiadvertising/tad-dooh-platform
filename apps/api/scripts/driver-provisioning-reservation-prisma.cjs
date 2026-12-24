@@ -42,7 +42,7 @@ function selectFixtureDDL(full) {
   const statements = full.split(";").map(part =>
     part.split("\n").filter(line => !line.trim().startsWith("--")).join("\n").trim()
   ).filter(Boolean);
-  const tables = ["drivers", "payroll_payments", "financial_transactions", "wallets", "idempotency_keys"];
+  const tables = ["drivers", "payroll_payments", "financial_transactions", "wallets", "idempotency_keys", "users", "advertisers"];
   const selected = [];
   for (const type of ['CREATE TYPE "SystemStatus" AS ENUM', 'CREATE TYPE "Currency" AS ENUM']) {
     const matches = statements.filter(statement => statement.startsWith(type));
@@ -616,6 +616,102 @@ async function verify() {
       assert.equal(await first.driver.count({where:{authUserId:f.id}}),0);
       assert.equal((await classification(f.id)).state,"REVOKED");
     });
+
+    const { verifyClassifiedBusinessSession: admit } =
+      require("../src/modules/auth/classified-business-session.candidate.ts");
+    function admission(subject, meta, tokenMeta=meta, change={}) {
+      const token=jwt.sign({sub:subject,role:"authenticated",aud:"authenticated",
+        session_id:randomUUID(),app_metadata:tokenMeta},"fixture-signing-material-not-production",{expiresIn:"5m"});
+      const provider={createIsolatedAnonClient:()=>({auth:{getUser:async supplied=>{
+        assert.equal(supplied,token);
+        return {data:{user:{id:subject,is_anonymous:false,app_metadata:meta,...change}},error:null};
+      }}})};
+      return (db=first)=>admit(provider,db,token);
+    }
+    async function revoke(subject) {
+      await first.$executeRaw`UPDATE public.auth_subject_registry SET state='REVOKED'
+        WHERE auth_subject=CAST(${subject} AS uuid)`;
+    }
+    async function approvedAdmin() {
+      const subject=randomUUID();
+      const admin=await first.user.create({data:{email:randomUUID()+"@example.invalid",
+        name:"Fixture administrator",password:"synthetic-placeholder",role:"ADMIN"}});
+      await first.$executeRaw`INSERT INTO public.auth_subject_registry(auth_subject,origin,state,entity_id)
+        VALUES(CAST(${subject} AS uuid),'ADMIN','BOUND',${admin.id})`;
+      return {subject,admin,meta:{role:"ADMIN",entityId:admin.id}};
+    }
+    await test("AUTH013 revoked registry denies preparation and leaves receipt unchanged",async()=>{
+      const f=await linked("+18095550151");
+      await revoke(f.id);
+      const receipt=await f.receipt();
+      assert.deepEqual(await f.prepare(second),{kind:"denied"});
+      assert.deepEqual(await f.receipt(),receipt);
+    });
+    await test("AUTH013 revoked registry denies staging without provider writes",async()=>{
+      const f=await stagedFixture("+18095550152");
+      await revoke(f.id);
+      assert.deepEqual(await f.stage(first),{kind:"denied"});
+      assert.equal(f.calls.length,0);
+      assert.equal(JSON.parse((await f.receipt()).response).state,"CLAIMS_PENDING");
+    });
+    await test("AUTH013 revocation after staging denies replay",async()=>{
+      const f=await stagedFixture("+18095550153");
+      assert.equal((await f.stage(first)).kind,"claims-staged");
+      await revoke(f.id);
+      assert.deepEqual(await f.stage(second),{kind:"denied"});
+      assert.equal(f.calls.length,1);
+    });
+    await test("AUTH013 unknown and driver-classified subjects cannot enter ADMIN",async()=>{
+      const a=await approvedAdmin();
+      assert.deepEqual(await admission(randomUUID(),a.meta)(),{kind:"denied"});
+      const f=await linked("+18095550154");
+      assert.deepEqual(await admission(f.id,a.meta)(),{kind:"denied"});
+    });
+    await test("AUTH013 approved ADMIN requires exact live business role and classification",async()=>{
+      const a=await approvedAdmin();
+      const check=admission(a.subject,a.meta);
+      assert.deepEqual(await check(),{kind:"authorized",authUserId:a.subject,role:"ADMIN",entityId:a.admin.id});
+      assert.deepEqual(await admission(a.subject,{...a.meta,entityId:randomUUID()})(),{kind:"denied"});
+      await first.user.update({where:{id:a.admin.id},data:{role:"GUEST"}});
+      assert.deepEqual(await check(second),{kind:"denied"});
+      await first.user.update({where:{id:a.admin.id},data:{role:"ADMIN"}});
+      await revoke(a.subject);
+      assert.deepEqual(await check(second),{kind:"denied"});
+    });
+    await test("AUTH013 approved advertiser must be active and cannot bypass enrollment marker",async()=>{
+      const subject=randomUUID(),advertiser=await first.advertiser.create({data:{
+        email:randomUUID()+"@example.invalid",companyName:"Fixture company",contactName:"Fixture contact"}});
+      await first.$executeRaw`INSERT INTO public.auth_subject_registry(auth_subject,origin,state,entity_id)
+        VALUES(CAST(${subject} AS uuid),'ADVERTISER','BOUND',${advertiser.id})`;
+      const meta={role:"ADVERTISER",entityId:advertiser.id};
+      assert.deepEqual(await admission(subject,meta)(),{kind:"authorized",authUserId:subject,role:"ADVERTISER",entityId:advertiser.id});
+      assert.deepEqual(await admission(subject,{...meta,tad_onboarding_reservation:"fixture-pending"})(),{kind:"denied"});
+      const f=await linked("+18095550155");
+      assert.deepEqual(await admission(f.id,meta)(),{kind:"denied"});
+      await first.advertiser.update({where:{id:advertiser.id},data:{status:"INACTIVE"}});
+      assert.deepEqual(await admission(subject,meta)(second),{kind:"denied"});
+    });
+    await test("AUTH013 DRIVER requires committed receipt and exact registry correlation",async()=>{
+      const f=await linked("+18095550156");
+      const meta={role:"DRIVER",entityId:f.driverId,tad_driver_activation:f.correlation};
+      const check=admission(f.id,meta);
+      assert.deepEqual(await check(),{kind:"denied"});
+      // Synthetic receipt only; this fixture does not implement a release writer.
+      await first.idempotencyKey.update({where:{key:f.correlation},data:{isLocked:false,
+        response:JSON.stringify({state:"SESSION_READY",authUserId:f.id,driverId:f.driverId})}});
+      assert.deepEqual(await check(second),{kind:"authorized",authUserId:f.id,role:"DRIVER",entityId:f.driverId});
+      assert.deepEqual(await admission(f.id,{role:"DRIVER",entityId:f.driverId})(),{kind:"denied"});
+      assert.deepEqual(await admission(f.id,{...meta,tad_driver_activation:"f".repeat(64)})(),{kind:"denied"});
+      await revoke(f.id);
+      assert.deepEqual(await check(second),{kind:"denied"});
+    });
+    await test("AUTH013 stale provider claims pending markers and database outage deny access",async()=>{
+      const a=await approvedAdmin();
+      assert.deepEqual(await admission(a.subject,a.meta,{...a.meta,role:"ADVERTISER"})(),{kind:"denied"});
+      assert.deepEqual(await admission(a.subject,{...a.meta,tad_driver_registration:"a".repeat(64)})(),{kind:"denied"});
+      assert.deepEqual(await admission(a.subject,a.meta,a.meta,{is_anonymous:true})(),{kind:"denied"});
+      assert.deepEqual(await admission(a.subject,a.meta)({$transaction:async()=>{throw new Error("fixture unavailable");}}),{kind:"unavailable"});
+    });
     assert.equal(await first.wallet.count(),0);
     assert.equal(await first.financialTransaction.count(),0);
     assert.equal(await first.payrollPayment.count(),0);
@@ -626,6 +722,7 @@ async function verify() {
     console.log("TAD_AUTH008_CLAIMS_PREPARATION_PASS");
     console.log("TAD_AUTH009_CLAIMS_STAGING_PASS");
     console.log("TAD_AUTH012_ATOMIC_CLASSIFICATION_PASS");
+    console.log("TAD_AUTH013_CLASSIFIED_ADMISSION_PASS");
   } finally {
     const disconnected = await Promise.allSettled(clients.map(client => client.$disconnect()));
     try {

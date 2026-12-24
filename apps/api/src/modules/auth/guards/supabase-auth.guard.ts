@@ -21,6 +21,8 @@ import {
 } from "../legacy-driver-session";
 import { BUSINESS_RULES } from "../../../common/constants/business-rules";
 
+import { assertCommittedDriverSession } from "../committed-driver-session";
+
 type VerifiedSession = { user: AuthUser; correlation?: unknown };
 
 /**
@@ -171,6 +173,21 @@ export class SupabaseAuthGuard implements CanActivate {
       }
       return;
     }
+    try {
+      await assertCommittedDriverSession(
+        this.prisma,
+        undefined,
+        user.id,
+        user.role,
+        user.entityId ?? null,
+      );
+    } catch {
+      delete request.user;
+      if (strict) {
+        throw new UnauthorizedException("Sesión de conductor no autorizada.");
+      }
+      return;
+    }
     request.user = user;
     request.supabaseSessionVerified = true;
     if (token !== undefined) {
@@ -295,7 +312,12 @@ export class SupabaseAuthGuard implements CanActivate {
     }
 
     // --- CACHE LOOKUP ---
-    const cachedSession = SupabaseAuthGuard.getCachedSession(token);
+    const activation = tokenClaims?.app_metadata?.tad_driver_activation;
+    const requiresFreshDriverProof =
+      activation !== undefined || tokenClaims?.app_metadata?.role === "DRIVER";
+    const cachedSession = requiresFreshDriverProof
+      ? undefined
+      : SupabaseAuthGuard.getCachedSession(token);
     if (cachedSession) {
       return this.acceptVerifiedSession(request, strict, cachedSession);
     }
@@ -305,7 +327,7 @@ export class SupabaseAuthGuard implements CanActivate {
       this.configService.get<string>("JWT_SECRET");
 
     // --- ESTRATEGIA 1: Validación Local JWT ---
-    if (jwtSecret) {
+    if (jwtSecret && !requiresFreshDriverProof) {
       try {
         const decodedToken = jwt.decode(token, { complete: true });
         const alg = (decodedToken?.header?.alg || "HS256") as jwt.Algorithm;
@@ -407,6 +429,51 @@ export class SupabaseAuthGuard implements CanActivate {
           }
           return;
         }
+        const currentActivation = data.user.app_metadata?.tad_driver_activation;
+        if (activation !== undefined || currentActivation !== undefined) {
+          // Correlated sessions require fresh provider metadata AND the exact
+          // committed business receipt. Never use a cached activation decision.
+          try {
+            if (
+              activation !== currentActivation ||
+              data.user.app_metadata?.role !== "DRIVER" ||
+              data.user.app_metadata?.tad_onboarding_reservation !==
+                undefined ||
+              tokenClaims?.app_metadata?.role !== "DRIVER" ||
+              tokenClaims?.sub !== data.user.id ||
+              tokenClaims?.app_metadata?.entityId !==
+                data.user.app_metadata?.entityId
+            ) {
+              throw new UnauthorizedException(
+                "Sesión de conductor no autorizada.",
+              );
+            }
+            await assertCommittedDriverSession(
+              this.prisma,
+              currentActivation,
+              data.user.id,
+              data.user.app_metadata?.role || "GUEST",
+              data.user.app_metadata?.entityId ?? null,
+            );
+          } catch {
+            delete request.user;
+            if (strict) {
+              return Promise.reject(
+                new UnauthorizedException("Sesión de conductor no autorizada."),
+              );
+            }
+            return;
+          }
+          // Already validated live ownership and receipt; never cache.
+          request.user = {
+            id: data.user.id,
+            email: data.user.email ?? "",
+            role: "DRIVER",
+            entityId: data.user.app_metadata?.entityId,
+          };
+          request.supabaseSessionVerified = true;
+          return;
+        }
         // Only server-returned app_metadata may authorize application roles.
         // JWT claims can be stale after an admin revokes a role or entity link.
         // Never restore revoked privileges from the presented token.
@@ -426,7 +493,7 @@ export class SupabaseAuthGuard implements CanActivate {
             },
             correlation: data.user.app_metadata?.tad_onboarding_reservation,
           },
-          token,
+          roleFromMeta === "DRIVER" ? undefined : token,
         );
       }
 
@@ -447,7 +514,9 @@ export class SupabaseAuthGuard implements CanActivate {
       const decoded = jwt.decode(token) as jwt.JwtPayload;
       if (
         decoded &&
-        decoded.app_metadata?.tad_onboarding_reservation === undefined
+        decoded.app_metadata?.tad_onboarding_reservation === undefined &&
+        decoded.app_metadata?.tad_driver_activation === undefined &&
+        decoded.app_metadata?.role !== "DRIVER"
       ) {
         this.logger.warn(`🚩 [AUTH] DEV BYPASS UTILIZADO: ${decoded.email}`);
         request.user = {

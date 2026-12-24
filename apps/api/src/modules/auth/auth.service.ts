@@ -20,6 +20,35 @@ import {
 import { OAuthExchangeDto, OAuthPortalRole } from "./dto/oauth-exchange.dto";
 import { assertCommittedAdvertiserRegistration } from "./committed-advertiser-registration";
 
+type MaintenanceIdentity = {
+  id: string;
+  email?: string;
+  is_anonymous?: boolean;
+  app_metadata?: Record<string, unknown>;
+};
+
+// The legacy maintenance paths cannot reconcile correlated identities.
+// Never replace an existing incompatible role/entity through email matching.
+function assertMaintenanceMetadata(
+  user: MaintenanceIdentity,
+  target: { role: string; entityId: string },
+): void {
+  const meta = user.app_metadata;
+  if (
+    user.is_anonymous === true ||
+    meta?.tad_driver_registration !== undefined ||
+    meta?.tad_driver_activation !== undefined ||
+    meta?.tad_onboarding_reservation !== undefined ||
+    (meta?.role !== undefined &&
+      meta.role !== "GUEST" &&
+      meta.role !== target.role) ||
+    (meta?.entityId != null &&
+      (meta.entityId !== target.entityId || meta.role !== target.role))
+  ) {
+    throw new ForbiddenException("Identity requires individual reconciliation");
+  }
+}
+
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
@@ -585,6 +614,27 @@ export class AuthService {
    *
    * Protected by BOOTSTRAP_SECRET env var to prevent abuse.
    */
+  private async assertCurrentMaintenanceIdentity(
+    selected: MaintenanceIdentity,
+    email: string,
+    target: { role: string; entityId: string },
+  ): Promise<void> {
+    assertMaintenanceMetadata(selected, target);
+    const { data, error } = await this.supabaseService
+      .getClient()
+      .auth.admin.getUserById(selected.id);
+    const current = data?.user;
+    if (
+      error ||
+      !current ||
+      current.id !== selected.id ||
+      current.email?.toLowerCase() !== email.toLowerCase()
+    ) {
+      throw new ForbiddenException("Identity requires individual reconciliation");
+    }
+    assertMaintenanceMetadata(current, target);
+  }
+
   async syncUsersToSupabaseAuth(
     bootstrapSecret: string,
   ): Promise<{ synced: number; errors: string[] }> {
@@ -622,7 +672,7 @@ export class AuthService {
 
     // Fetch all Auth identities once, paging through the complete result set.
     // A partial listing must never be treated as proof that a user is absent.
-    const authUsers: Array<{ id: string; email?: string }> = [];
+    const authUsers: MaintenanceIdentity[] = [];
     const pageSize = 1000;
     for (let page = 1; ; page++) {
       const { data, error } = await serviceClient.auth.admin.listUsers({
@@ -658,6 +708,7 @@ export class AuthService {
           );
           return;
         }
+        await this.assertCurrentMaintenanceIdentity(existing, email, appMeta);
         const { error: updateError } =
           await serviceClient.auth.admin.updateUserById(existing.id, {
             app_metadata: appMeta,
@@ -737,7 +788,7 @@ export class AuthService {
     const serviceClient = this.supabaseService.getClient();
     // listUsers is paginated: a single page cannot establish user absence.
     // Stop on the first match, but fail closed if any page cannot be fetched.
-    let user: { id: string; email?: string } | undefined;
+    let user: MaintenanceIdentity | undefined;
     const pageSize = 1000;
     for (let page = 1; ; page++) {
       const { data, error: listError } =
@@ -756,6 +807,11 @@ export class AuthService {
     if (!user) {
       throw new NotFoundException("User not found in Supabase Auth");
     }
+
+    await this.assertCurrentMaintenanceIdentity(user, email, {
+      role: "ADMIN",
+      entityId: admin.id,
+    });
 
     // Confirm the user without resetting or changing their password
     const { error: updateError } =

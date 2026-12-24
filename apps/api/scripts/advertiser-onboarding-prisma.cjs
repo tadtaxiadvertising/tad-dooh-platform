@@ -131,6 +131,16 @@ async function verify() {
       targetCity: "Santiago",
     };
 
+    // A missing header must not create an uncorrelated Auth subject or
+    // commercial rows, even for internal callers of the actual service.
+    await assert.rejects(a.onboardAdvertiser(request), error => error.getStatus() === 400);
+    assert.equal(provisioned.length, 0);
+    assert.equal(deleted.length, 0);
+    assert.equal(await first.advertiser.count(), 0);
+    assert.equal(await first.campaign.count(), 0);
+    assert.equal(await first.idempotencyKey.count(), 0);
+    console.log("PASS required advertiser reservation rejects missing attempt before side effects");
+
     const attempt = randomUUID();
     // Distinct email ensures the loser cannot be rejected merely by the
     // advertiser email index; it must lose the real reservation race.

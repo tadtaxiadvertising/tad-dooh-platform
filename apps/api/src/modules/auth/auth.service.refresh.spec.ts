@@ -15,7 +15,7 @@ describe("AuthService login token refresh security", () => {
   };
   const adminUpdate = jest.fn();
   const supabase = {
-    getAnonClient: jest.fn(() => anonClient),
+    createIsolatedAnonClient: jest.fn(() => anonClient),
     getClient: jest.fn(() => ({
       auth: { admin: { updateUserById: adminUpdate } },
     })),

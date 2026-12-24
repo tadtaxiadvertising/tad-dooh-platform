@@ -39,6 +39,7 @@ describe("AUTH-006 pending driver registration authorization boundary", () => {
     };
     const supabase = {
       getAnonClient: jest.fn(() => client),
+      createIsolatedAnonClient: jest.fn(() => client),
       getClient: jest.fn(() => client),
     };
     const prisma = {

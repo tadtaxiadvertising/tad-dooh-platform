@@ -48,7 +48,11 @@ describe("AUTH-010 current committed driver authorization", () => {
     const client = {
       auth: { getUser, signInWithPassword, admin: { updateUserById } },
     };
-    const supabase = { getAnonClient: () => client, getClient: () => client };
+    const supabase = {
+      getAnonClient: () => client,
+      createIsolatedAnonClient: () => client,
+      getClient: () => client,
+    };
     const prisma = {
       driver: { findUnique: jest.fn().mockResolvedValue(driver) },
       idempotencyKey: { findUnique: jest.fn().mockResolvedValue(receipt) },

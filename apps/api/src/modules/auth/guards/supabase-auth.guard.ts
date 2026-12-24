@@ -437,12 +437,16 @@ export class SupabaseAuthGuard implements CanActivate {
             if (
               activation !== currentActivation ||
               data.user.app_metadata?.role !== "DRIVER" ||
-              data.user.app_metadata?.tad_onboarding_reservation !== undefined ||
+              data.user.app_metadata?.tad_onboarding_reservation !==
+                undefined ||
               tokenClaims?.app_metadata?.role !== "DRIVER" ||
               tokenClaims?.sub !== data.user.id ||
-              tokenClaims?.app_metadata?.entityId !== data.user.app_metadata?.entityId
+              tokenClaims?.app_metadata?.entityId !==
+                data.user.app_metadata?.entityId
             ) {
-              throw new UnauthorizedException("Sesión de conductor no autorizada.");
+              throw new UnauthorizedException(
+                "Sesión de conductor no autorizada.",
+              );
             }
             await assertCommittedDriverSession(
               this.prisma,

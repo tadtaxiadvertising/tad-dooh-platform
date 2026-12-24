@@ -28,15 +28,26 @@ describe("AUTH-010 current committed driver authorization", () => {
       path: "/onboarding/driver",
       method: "POST",
       isLocked: false,
-      response: JSON.stringify({ state: "SESSION_READY", authUserId, driverId }),
+      response: JSON.stringify({
+        state: "SESSION_READY",
+        authUserId,
+        driverId,
+      }),
     };
-    const getUser = jest.fn().mockResolvedValue({ data: { user }, error: null });
+    const getUser = jest
+      .fn()
+      .mockResolvedValue({ data: { user }, error: null });
     const signInWithPassword = jest.fn().mockResolvedValue({
-      data: { user, session: { access_token: "fixture", refresh_token: "fixture" } },
+      data: {
+        user,
+        session: { access_token: "fixture", refresh_token: "fixture" },
+      },
       error: null,
     });
     const updateUserById = jest.fn();
-    const client = { auth: { getUser, signInWithPassword, admin: { updateUserById } } };
+    const client = {
+      auth: { getUser, signInWithPassword, admin: { updateUserById } },
+    };
     const supabase = { getAnonClient: () => client, getClient: () => client };
     const prisma = {
       driver: { findUnique: jest.fn().mockResolvedValue(driver) },
@@ -46,24 +57,43 @@ describe("AUTH-010 current committed driver authorization", () => {
     };
     const reflector = { getAllAndOverride: jest.fn().mockReturnValue(false) };
     const guard = new SupabaseAuthGuard(
-      reflector as never, supabase as never, { get: () => key } as never,
-      {} as never, prisma as never,
+      reflector as never,
+      supabase as never,
+      { get: () => key } as never,
+      {} as never,
+      prisma as never,
     );
     const strategy = Object.create(JwtStrategy.prototype) as JwtStrategy;
     Object.assign(strategy, { supabaseService: supabase, prisma });
     const service = Object.create(AuthService.prototype) as AuthService;
     Object.assign(service, {
-      supabaseService: supabase, prisma,
-      logger: { log: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() },
+      supabaseService: supabase,
+      prisma,
+      logger: {
+        log: jest.fn(),
+        debug: jest.fn(),
+        warn: jest.fn(),
+        error: jest.fn(),
+      },
     });
     function token(metadata: Record<string, unknown> = meta) {
-      return jwt.sign({
-        sub: authUserId, role: "authenticated", session_id: "fixture-session",
-        app_metadata: metadata,
-      }, key, { audience: "authenticated", expiresIn: "5m" });
+      return jwt.sign(
+        {
+          sub: authUserId,
+          role: "authenticated",
+          session_id: "fixture-session",
+          app_metadata: metadata,
+        },
+        key,
+        { audience: "authenticated", expiresIn: "5m" },
+      );
     }
     function request(access = token()) {
-      return { headers: { authorization: "Bearer " + access }, method: "GET", url: "/fixture" };
+      return {
+        headers: { authorization: "Bearer " + access },
+        method: "GET",
+        url: "/fixture",
+      };
     }
     async function check(access = token(), isPublic = false) {
       reflector.getAllAndOverride.mockReturnValue(isPublic);
@@ -76,7 +106,20 @@ describe("AUTH-010 current committed driver authorization", () => {
       await guard.canActivate(context);
       return req;
     }
-    return { meta, user, driver, receipt, prisma, getUser, updateUserById, token, check, strategy, request, service };
+    return {
+      meta,
+      user,
+      driver,
+      receipt,
+      prisma,
+      getUser,
+      updateUserById,
+      token,
+      check,
+      strategy,
+      request,
+      service,
+    };
   }
 
   it("requires fresh provider and exact receipt even for an identical signed token", async () => {
@@ -98,27 +141,37 @@ describe("AUTH-010 current committed driver authorization", () => {
     async (state) => {
       const f = fixture();
       f.prisma.idempotencyKey.findUnique.mockResolvedValue({
-        ...f.receipt, response: JSON.stringify({ state, authUserId, driverId }),
+        ...f.receipt,
+        response: JSON.stringify({ state, authUserId, driverId }),
       });
       await expect(f.check()).rejects.toBeInstanceOf(UnauthorizedException);
     },
   );
 
   it.each([{ isLocked: true }, { path: "/other" }, { response: "invalid" }])(
-    "denies inconsistent receipts: %p", async (change) => {
+    "denies inconsistent receipts: %p",
+    async (change) => {
       const f = fixture();
-      f.prisma.idempotencyKey.findUnique.mockResolvedValue({ ...f.receipt, ...change });
+      f.prisma.idempotencyKey.findUnique.mockResolvedValue({
+        ...f.receipt,
+        ...change,
+      });
       await expect(f.check()).rejects.toBeInstanceOf(UnauthorizedException);
     },
   );
 
-  it.each([null, { authUserId: null }, { status: "BLOQUEADO" }, { id: "other-driver" }])(
-    "rechecks current durable ownership: %p", async (change) => {
-      const f = fixture();
-      f.prisma.driver.findUnique.mockResolvedValue(change === null ? null : { ...f.driver, ...change });
-      await expect(f.check()).rejects.toBeInstanceOf(UnauthorizedException);
-    },
-  );
+  it.each([
+    null,
+    { authUserId: null },
+    { status: "BLOQUEADO" },
+    { id: "other-driver" },
+  ])("rechecks current durable ownership: %p", async (change) => {
+    const f = fixture();
+    f.prisma.driver.findUnique.mockResolvedValue(
+      change === null ? null : { ...f.driver, ...change },
+    );
+    await expect(f.check()).rejects.toBeInstanceOf(UnauthorizedException);
+  });
 
   it("denies stale token when provider changes activation or role", async () => {
     const f = fixture();
@@ -129,14 +182,21 @@ describe("AUTH-010 current committed driver authorization", () => {
       { ...f.meta, tad_driver_registration: correlation },
       { role: "DRIVER", entityId: driverId },
     ]) {
-      f.getUser.mockResolvedValue({ data: { user: { ...f.user, app_metadata } }, error: null });
-      await expect(f.check(token)).rejects.toBeInstanceOf(UnauthorizedException);
+      f.getUser.mockResolvedValue({
+        data: { user: { ...f.user, app_metadata } },
+        error: null,
+      });
+      await expect(f.check(token)).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
     }
   });
 
   it("denies database or provider outage without local fallback", async () => {
     const f = fixture();
-    f.prisma.driver.findUnique.mockRejectedValueOnce(new Error("fixture outage"));
+    f.prisma.driver.findUnique.mockRejectedValueOnce(
+      new Error("fixture outage"),
+    );
     await expect(f.check()).rejects.toBeInstanceOf(UnauthorizedException);
     f.getUser.mockRejectedValueOnce(new Error("fixture provider outage"));
     await expect(f.check()).rejects.toBeInstanceOf(UnauthorizedException);
@@ -151,7 +211,10 @@ describe("AUTH-010 current committed driver authorization", () => {
   it("checks preexisting uncorrelated Supabase driver ownership without changing legacy JWT", async () => {
     const f = fixture();
     const app_metadata = { role: "DRIVER", entityId: driverId };
-    f.getUser.mockResolvedValue({ data: { user: { ...f.user, app_metadata } }, error: null });
+    f.getUser.mockResolvedValue({
+      data: { user: { ...f.user, app_metadata } },
+      error: null,
+    });
     const token = f.token(app_metadata);
     expect(await f.check(token)).toHaveProperty("user");
     expect(f.prisma.idempotencyKey.findUnique).not.toHaveBeenCalled();
@@ -162,15 +225,30 @@ describe("AUTH-010 current committed driver authorization", () => {
   it("enforces the same receipt and current link in Passport", async () => {
     const f = fixture();
     const request = f.request() as never;
-    expect(await f.strategy.validate(request, {})).toMatchObject({ id: authUserId, entityId: driverId });
+    expect(await f.strategy.validate(request, {})).toMatchObject({
+      id: authUserId,
+      entityId: driverId,
+    });
     f.prisma.idempotencyKey.findUnique.mockResolvedValue(null);
-    await expect(f.strategy.validate(request, {})).rejects.toBeInstanceOf(UnauthorizedException);
+    await expect(f.strategy.validate(request, {})).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
   });
 
   it("prevents generic email or OAuth role reassignment of activated registrations", async () => {
     const f = fixture();
-    await expect(f.service.login({ email: "driver@example.invalid", password: "fixture-password" })).rejects.toMatchObject({ status: 403 });
-    await expect(f.service.exchangeOAuth({ access_token: f.token(), intended_role: OAuthPortalRole.ADVERTISER })).rejects.toMatchObject({ status: 403 });
+    await expect(
+      f.service.login({
+        email: "driver@example.invalid",
+        password: "fixture-password",
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(
+      f.service.exchangeOAuth({
+        access_token: f.token(),
+        intended_role: OAuthPortalRole.ADVERTISER,
+      }),
+    ).rejects.toMatchObject({ status: 403 });
     expect(f.prisma.user.findUnique).not.toHaveBeenCalled();
     expect(f.prisma.advertiser.create).not.toHaveBeenCalled();
     expect(f.updateUserById).not.toHaveBeenCalled();

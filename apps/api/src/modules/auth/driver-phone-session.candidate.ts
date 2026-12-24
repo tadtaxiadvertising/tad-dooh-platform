@@ -127,7 +127,13 @@ export async function verifyDriverPhoneSession(
     }
 
     if (meta.tad_driver_activation !== undefined) {
-      await assertCommittedDriverSession(prisma, meta.tad_driver_activation, user.id, "DRIVER", driver.id);
+      await assertCommittedDriverSession(
+        prisma,
+        meta.tad_driver_activation,
+        user.id,
+        "DRIVER",
+        driver.id,
+      );
     }
 
     return {

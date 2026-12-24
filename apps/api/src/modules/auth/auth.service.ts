@@ -409,9 +409,9 @@ export class AuthService {
       throw new UnauthorizedException("Token de Supabase inválido o expirado.");
     }
     if (
-        data.user.app_metadata?.tad_driver_registration !== undefined ||
-        data.user.app_metadata?.tad_driver_activation !== undefined
-      ) {
+      data.user.app_metadata?.tad_driver_registration !== undefined ||
+      data.user.app_metadata?.tad_driver_activation !== undefined
+    ) {
       throw new ForbiddenException("Registro de conductor pendiente.");
     }
     const payload = {

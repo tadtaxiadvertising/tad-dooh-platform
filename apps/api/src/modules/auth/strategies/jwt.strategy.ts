@@ -69,16 +69,31 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     }
 
     const claims = jwt.decode(token);
-    const tokenMeta = claims && typeof claims !== "string" ? claims.app_metadata : undefined;
+    const tokenMeta =
+      claims && typeof claims !== "string" ? claims.app_metadata : undefined;
     const activation = appMeta.tad_driver_activation;
-    if (tokenMeta?.tad_driver_registration !== undefined || tokenMeta?.tad_driver_activation !== activation) {
+    if (
+      tokenMeta?.tad_driver_registration !== undefined ||
+      tokenMeta?.tad_driver_activation !== activation
+    ) {
       throw new UnauthorizedException("Sesión de conductor no autorizada.");
     }
-    if (activation !== undefined && (appMeta.tad_onboarding_reservation !== undefined || tokenMeta?.role !== "DRIVER" || tokenMeta?.entityId !== appMeta.entityId)) {
+    if (
+      activation !== undefined &&
+      (appMeta.tad_onboarding_reservation !== undefined ||
+        tokenMeta?.role !== "DRIVER" ||
+        tokenMeta?.entityId !== appMeta.entityId)
+    ) {
       throw new UnauthorizedException("Sesión de conductor no autorizada.");
     }
     try {
-      await assertCommittedDriverSession(this.prisma, activation, user.id, appMeta.role || "GUEST", appMeta.entityId ?? null);
+      await assertCommittedDriverSession(
+        this.prisma,
+        activation,
+        user.id,
+        appMeta.role || "GUEST",
+        appMeta.entityId ?? null,
+      );
     } catch {
       throw new UnauthorizedException("Sesión de conductor no autorizada.");
     }

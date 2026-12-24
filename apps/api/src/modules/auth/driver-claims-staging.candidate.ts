@@ -98,7 +98,10 @@ export async function stageDriverClaims(
     type Proof = NonNullable<Awaited<ReturnType<typeof readProof>>>;
     type Step = Decision | { kind: "invoke"; driverId: string };
 
-    async function transition(proof: Proof, allowClaim: boolean): Promise<Step> {
+    async function transition(
+      proof: Proof,
+      allowClaim: boolean,
+    ): Promise<Step> {
       return prisma.$transaction(
         async (tx): Promise<Step> => {
           await tx.$queryRaw`
@@ -179,16 +182,15 @@ export async function stageDriverClaims(
     if (!current || current.kind !== "neutral") {
       return { kind: "reconciliation-required" };
     }
-    const update = await provider.getClient().auth.admin.updateUserById(
-      authUserId,
-      {
+    const update = await provider
+      .getClient()
+      .auth.admin.updateUserById(authUserId, {
         app_metadata: {
           role: "DRIVER",
           entityId: step.driverId,
           tad_driver_registration: binding.correlation,
         },
-      },
-    );
+      });
     if (update.error) return { kind: "reconciliation-required" };
 
     // A successful SDK response is not the receipt. Verify provider state

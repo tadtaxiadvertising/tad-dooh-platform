@@ -35,22 +35,3 @@ jobs:
         run: pnpm --filter api test --runInBand --runTestsByPath src/modules/auth/pending-driver-registration-boundary.spec.ts src/modules/auth/driver-phone-session.candidate.spec.ts
       - name: Exact committed-source format
         run: pnpm dlx prettier@3.9.10 --check apps/api/src/modules/auth/driver-claims-staging.candidate.ts "apps/api/src/modules/auth/driver-phone-session.candidate*.ts"
-      - name: Capture exact formatter patch on failed source check
-        if: failure()
-        shell: bash
-        run: |
-          set -euo pipefail
-          file=apps/api/src/modules/auth/driver-claims-staging.candidate.ts
-          pnpm dlx prettier@3.9.10 --write "$file"
-          pnpm dlx prettier@3.9.10 --check "$file"
-          git diff --check
-          test "$(git diff --name-only)" = "$file"
-          git diff --binary -- "$file" > "$RUNNER_TEMP/auth009-format.patch"
-          node <<'NODE'
-          const fs = require("node:fs");
-          const assert = require("node:assert/strict");
-          const patch = fs.readFileSync(process.env.RUNNER_TEMP + "/auth009-format.patch", "utf8");
-          assert.ok(patch.length < 32000);
-          assert.doesNotMatch(patch, /https?:\/\/[^\s\/]+@|-----BEGIN .*PRIVATE KEY-----|_authToken/i);
-          console.log("TAD_AUTH009_FORMAT_PATCH_JSON " + JSON.stringify(patch));
-          NODE

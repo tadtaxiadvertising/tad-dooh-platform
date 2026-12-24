@@ -30,23 +30,3 @@ jobs:
         run: pnpm --filter api test --runInBand --runTestsByPath src/modules/auth/generic-role-boundary.spec.ts src/modules/auth/auth.service.login.spec.ts src/modules/auth/auth.service.oauth-refresh.spec.ts src/modules/auth/auth.service.oauth-verification.spec.ts src/modules/auth/committed-driver-session.spec.ts src/modules/auth/pending-driver-registration-boundary.spec.ts src/modules/auth/auth.service.sync.spec.ts src/modules/auth/auth.service.bootstrap.spec.ts
       - name: Exact source formatting
         run: pnpm dlx prettier@3.9.10 --check apps/api/src/modules/auth/generic-role-boundary.spec.ts apps/api/src/modules/auth/auth.service.ts apps/api/src/modules/auth/auth.service.oauth-refresh.spec.ts
-      - name: Capture stable exact test format on failed gate
-        if: failure()
-        shell: bash
-        run: |
-          set -euo pipefail
-          file=apps/api/src/modules/auth/generic-role-boundary.spec.ts
-          pnpm dlx prettier@3.9.10 --write "$file"
-          pnpm dlx prettier@3.9.10 --check "$file" || pnpm dlx prettier@3.9.10 --write "$file"
-          pnpm dlx prettier@3.9.10 --check "$file"
-          git diff --check
-          test "$(git diff --name-only)" = "$file"
-          git diff --binary -- "$file" > "$RUNNER_TEMP/stable-role-format.patch"
-          node <<'NODE'
-          const fs = require("node:fs");
-          const assert = require("node:assert/strict");
-          const patch = fs.readFileSync(process.env.RUNNER_TEMP + "/stable-role-format.patch", "utf8");
-          assert.ok(patch.length < 16000);
-          assert.doesNotMatch(patch, /https?:\/\/[^\s\/]+@|-----BEGIN .*PRIVATE KEY-----|_authToken/i);
-          console.log("TAD_STABLE_ROLE_PATCH_JSON " + JSON.stringify(patch));
-          NODE

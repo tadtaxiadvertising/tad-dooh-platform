@@ -46,12 +46,10 @@ describe("Generic session role containment", () => {
       user: { findUnique: jest.fn().mockResolvedValue(records.admin ?? null) },
       advertiser: {
         findUnique: jest.fn().mockResolvedValue(records.advertiser ?? null),
-        create: jest
-          .fn()
-          .mockResolvedValue({
-            id: "new-advertiser",
-            status: "PENDING_ONBOARDING",
-          }),
+        create: jest.fn().mockResolvedValue({
+          id: "new-advertiser",
+          status: "PENDING_ONBOARDING",
+        }),
       },
       driver: {
         findUnique: jest.fn().mockResolvedValue(records.driver ?? null),

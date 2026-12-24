@@ -110,14 +110,21 @@ async function verify() {
     const { OnboardingService } = require("../src/modules/onboarding/onboarding.service.ts");
     const provisioned = [];
     const deleted = [];
+    const identities = new Map();
     const auth = { getClient: () => ({ auth: { admin: {
-      async createUser() {
+      async createUser(input) {
         const id = randomUUID();
         provisioned.push(id);
-        return { data: { user: { id } }, error: null };
+        const user = { id, email: input.email, is_anonymous: false, app_metadata: input.app_metadata };
+        identities.set(id, user);
+        return { data: { user }, error: null };
+      },
+      async getUserById(id) {
+        return { data: { user: identities.get(id) ?? null }, error: null };
       },
       async deleteUser(id) {
         deleted.push(id);
+        identities.delete(id);
         return { error: null };
       },
     } } }) };

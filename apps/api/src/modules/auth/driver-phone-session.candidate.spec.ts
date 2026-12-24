@@ -177,6 +177,52 @@ describe("AUTH-002 verified linked-driver phone session candidate", () => {
     expect(await f.run()).toEqual({ kind: "unavailable" });
   });
 
+  it("denies staged DRIVER claims while provider registration marker remains", async () => {
+    const f = fixture();
+    f.getUser.mockResolvedValue({
+      data: {
+        user: {
+          ...f.user,
+          app_metadata: {
+            ...f.user.app_metadata,
+            tad_driver_registration: "a".repeat(64),
+          },
+        },
+      },
+      error: null,
+    });
+    expect(await f.run()).toEqual({ kind: "denied" });
+    expect(f.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("denies stale pending marker in token even after provider removes it", async () => {
+    const f = fixture();
+    const access_token = jwt.sign(
+      {
+        sub: authId,
+        role: "authenticated",
+        aud: "authenticated",
+        session_id: "10000000-0000-4000-8000-000000000003",
+        app_metadata: {
+          role: "DRIVER",
+          entityId: driverId,
+          tad_driver_registration: "a".repeat(64),
+        },
+      },
+      "fixture-signing-key-not-production",
+      { expiresIn: "5m" },
+    );
+    f.signInWithPassword.mockResolvedValue({
+      data: {
+        user: f.user,
+        session: { access_token, refresh_token: "synthetic-refresh-token" },
+      },
+      error: null,
+    });
+    expect(await f.run()).toEqual({ kind: "denied" });
+    expect(f.findUnique).not.toHaveBeenCalled();
+  });
+
   it("rejects a token that is not a Supabase user-session shape", async () => {
     const f = fixture();
     f.signInWithPassword.mockResolvedValue({

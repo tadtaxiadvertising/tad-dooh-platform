@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import * as jwt from "jsonwebtoken";
+import { lockDriverClassification } from "./driver-subject-classification.candidate";
 import type { SupabaseService } from "../supabase/supabase.service";
 import { BUSINESS_RULES } from "../../common/constants/business-rules";
 import {
@@ -114,6 +115,14 @@ export async function stageDriverClaims(
             select: { response: true },
           });
           if (!receipt?.response) return { kind: "denied" };
+          const classification = await lockDriverClassification(
+            tx,
+            authUserId,
+            scope.key,
+          );
+          if (!classification || classification.state !== "BOUND") {
+            return { kind: "denied" };
+          }
 
           const locked = await tx.$queryRaw<Array<{ id: string }>>`
             SELECT id FROM public.drivers
@@ -128,6 +137,7 @@ export async function stageDriverClaims(
           if (
             !driver ||
             driver.id !== locked[0].id ||
+            driver.id !== classification.entity_id ||
             driver.authUserId !== authUserId ||
             driver.phone !== input.phone ||
             driver.status !== BUSINESS_RULES.STATUS.DRIVER.INITIAL

@@ -5,6 +5,7 @@ import { Test } from "@nestjs/testing";
 import { randomBytes } from "node:crypto";
 import { AddressInfo } from "node:net";
 import * as jwt from "jsonwebtoken";
+import { committedDriverHttpFixture } from "../auth/committed-driver-http.fixture";
 import { AdvertisersService } from "../advertisers/advertisers.service";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { SupabaseAuthGuard } from "../auth/guards/supabase-auth.guard";
@@ -21,12 +22,21 @@ describe("Manual PoP verification HTTP containment (#1006)", () => {
   let app: INestApplication;
   let base: string;
   const secret = randomBytes(32).toString("hex");
+  const committed = committedDriverHttpFixture(secret, "synthetic-user");
   const access = jest.fn(() => {
     throw new Error("Unexpected database access");
   });
   const prisma = {
     playbackEvent: { updateMany: access },
-    idempotencyKey: { findUnique: access, create: access, update: access },
+    driver: committed.driver,
+    idempotencyKey: {
+      findUnique: (args: { where: { key: string } }) =>
+        args.where.key === committed.metadata.tad_driver_activation
+          ? committed.receipt.findUnique(args)
+          : access(),
+      create: access,
+      update: access,
+    },
     $transaction: access,
   };
   const token = (role: string, expiresIn = 60) =>
@@ -35,7 +45,7 @@ describe("Manual PoP verification HTTP containment (#1006)", () => {
         sub: "synthetic-user",
         session_id: "synthetic-session",
         role: "authenticated",
-        app_metadata: { role },
+        app_metadata: role === "DRIVER" ? committed.metadata : { role },
       },
       secret,
       { audience: "authenticated", expiresIn },
@@ -53,10 +63,7 @@ describe("Manual PoP verification HTTP containment (#1006)", () => {
           useValue: {
             getAnonClient: () => ({
               auth: {
-                getUser: async () => ({
-                  data: { user: null },
-                  error: { message: "Synthetic invalid session" },
-                }),
+                getUser: committed.getUser,
               },
             }),
           },

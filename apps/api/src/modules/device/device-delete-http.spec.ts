@@ -5,6 +5,7 @@ import { Test } from "@nestjs/testing";
 import { randomBytes } from "node:crypto";
 import { AddressInfo } from "node:net";
 import * as jwt from "jsonwebtoken";
+import { committedDriverHttpFixture } from "../auth/committed-driver-http.fixture";
 import { AdvertisersService } from "../advertisers/advertisers.service";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { SupabaseAuthGuard } from "../auth/guards/supabase-auth.guard";
@@ -23,10 +24,13 @@ describe("Device deletion HTTP containment (isolated)", () => {
   let app: INestApplication;
   let base: string;
   const secret = randomBytes(32).toString("hex");
+  const committed = committedDriverHttpFixture(secret, "synthetic-user");
   const findMany = jest.fn();
   const remove = jest.fn();
   const transaction = jest.fn();
   const prisma = {
+    driver: committed.driver,
+    idempotencyKey: committed.receipt,
     device: { findMany, delete: remove },
     $transaction: transaction,
   };
@@ -36,7 +40,7 @@ describe("Device deletion HTTP containment (isolated)", () => {
         sub: "synthetic-user",
         session_id: "synthetic-session",
         role: "authenticated",
-        app_metadata: { role },
+        app_metadata: role === "DRIVER" ? committed.metadata : { role },
       },
       secret,
       { audience: "authenticated", expiresIn },
@@ -56,10 +60,7 @@ describe("Device deletion HTTP containment (isolated)", () => {
           useValue: {
             getAnonClient: () => ({
               auth: {
-                getUser: async () => ({
-                  data: { user: null },
-                  error: { message: "Synthetic invalid session" },
-                }),
+                getUser: committed.getUser,
               },
             }),
           },

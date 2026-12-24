@@ -5,6 +5,7 @@ import { Test } from "@nestjs/testing";
 import { randomBytes } from "node:crypto";
 import { AddressInfo } from "node:net";
 import * as jwt from "jsonwebtoken";
+import { committedDriverHttpFixture } from "../auth/committed-driver-http.fixture";
 import { AdvertisersService } from "../advertisers/advertisers.service";
 import { ReferralService } from "../referral/referral.service";
 import { PayrollAuditService } from "./payroll-audit.service";
@@ -24,11 +25,13 @@ describe("Individual driver deletion HTTP containment (#1003)", () => {
   let app: INestApplication;
   let base: string;
   const secret = randomBytes(32).toString("hex");
+  const committed = committedDriverHttpFixture(secret, "synthetic-user");
   const access = jest.fn(() => {
     throw new Error("Unexpected database access");
   });
   const prisma = {
-    driver: { delete: access, deleteMany: access },
+    driver: { ...committed.driver, delete: access, deleteMany: access },
+    idempotencyKey: committed.receipt,
     device: { updateMany: access },
     $transaction: access,
   };
@@ -38,7 +41,7 @@ describe("Individual driver deletion HTTP containment (#1003)", () => {
         sub: "synthetic-user",
         session_id: "synthetic-session",
         role: "authenticated",
-        app_metadata: { role },
+        app_metadata: role === "DRIVER" ? committed.metadata : { role },
       },
       secret,
       { audience: "authenticated", expiresIn },
@@ -59,10 +62,7 @@ describe("Individual driver deletion HTTP containment (#1003)", () => {
           useValue: {
             getAnonClient: () => ({
               auth: {
-                getUser: async () => ({
-                  data: { user: null },
-                  error: { message: "Synthetic invalid session" },
-                }),
+                getUser: committed.getUser,
               },
             }),
           },

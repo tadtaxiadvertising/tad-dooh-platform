@@ -1,6 +1,7 @@
 import { INestApplication, Logger } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import * as jwt from "jsonwebtoken";
+import { committedDriverHttpFixture } from "./modules/auth/committed-driver-http.fixture";
 
 describe("API module startup and global authentication", () => {
   let app: INestApplication | undefined;
@@ -50,20 +51,27 @@ describe("API module startup and global authentication", () => {
       updateMany: jest.fn().mockResolvedValue({ count: 0 }),
       deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
     };
+    const committed = committedDriverHttpFixture(
+      fixture.JWT_SECRET,
+      "startup-user-fixture",
+    );
     const prisma = {
+      driver: committed.driver,
+      idempotencyKey: committed.receipt,
       isDatabaseAvailable: false,
       device: emptyModel,
       deviceHeartbeat: emptyModel,
       analyticsEvent: emptyModel,
       systemSetting: emptyModel,
     };
-    const authClient = { auth: { getUser: jest.fn() } };
+    const authClient = { auth: { getUser: committed.getUser } };
     const module = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PrismaService)
       .useValue(prisma)
       .overrideProvider(SupabaseService)
       .useValue({
         getClient: () => authClient,
+        getAnonClient: () => authClient,
         getAuthClient: () => authClient,
       })
       // Never contact optional providers from the module integration test.
@@ -94,7 +102,7 @@ describe("API module startup and global authentication", () => {
           sub: "startup-user-fixture",
           session_id: "startup-session-fixture",
           role: "authenticated",
-          app_metadata: { role },
+          app_metadata: role === "DRIVER" ? committed.metadata : { role },
         },
         fixture.JWT_SECRET,
         { audience: "authenticated", expiresIn: "1m" },
@@ -115,6 +123,7 @@ describe("API module startup and global authentication", () => {
         expect(authentication).toHaveBeenCalledTimes(1);
       }
     }
-    expect(authClient.auth.getUser).not.toHaveBeenCalled();
+    expect(authClient.auth.getUser).toHaveBeenCalledTimes(2);
+    expect(committed.receipt.findUnique).toHaveBeenCalledTimes(2);
   }, 30_000);
 });

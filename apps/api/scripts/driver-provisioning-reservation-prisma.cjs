@@ -449,6 +449,104 @@ async function verify() {
       assert.deepEqual(await f.prepare(second),{kind:"claims-pending",driverId:f.driverId});
       assert.deepEqual(await f.receipt(),row);
     });
+
+    const { stageDriverClaims: stage } =
+      require("../src/modules/auth/driver-claims-staging.candidate.ts");
+    async function stagedFixture(phone, mode="normal", prepared=true) {
+      const f=await linked(phone);
+      if(prepared) assert.equal((await f.prepare(first)).kind,"claims-pending");
+      let user={...f.user,app_metadata:{...f.user.app_metadata}};
+      const calls=[];
+      const provider={
+        createIsolatedAnonClient:()=>({auth:{getUser:async supplied=>{
+          assert.equal(supplied,f.token);return {data:{user},error:null};
+        }}}),
+        getClient:()=>({auth:{admin:{updateUserById:async(id,attrs)=>{
+          calls.push({id,attrs});
+          assert.equal(id,f.id);
+          assert.deepEqual(attrs,{app_metadata:{role:"DRIVER",entityId:f.driverId,tad_driver_registration:f.correlation}});
+          if(mode==="no-effect") throw new Error("fixture transport failure");
+          user={...user,app_metadata:{...user.app_metadata,...attrs.app_metadata}};
+          if(mode==="lost-ack") throw new Error("fixture acknowledgement lost");
+          if(mode==="revoked") await second.driver.update({where:{id:f.driverId},data:{status:"BLOQUEADO"}});
+          return {data:{user},error:null};
+        }}}}),
+      };
+      return {...f,calls,current:()=>user,change:change=>{user={...user,...change};},
+        stage:(client,form=f.data)=>stage(provider,client,bindingKey,form,f.token)};
+    }
+    await test("AUTH009 stages exact claims without removing pending marker",async()=>{
+      const f=await stagedFixture("+18095550131");
+      const expected={kind:"claims-staged",driverId:f.driverId};
+      const before=await first.driver.findUniqueOrThrow({where:{id:f.driverId}});
+      assert.deepEqual(await f.stage(first),expected);
+      const receipt=await f.receipt();
+      assert.equal(receipt.isLocked,true);
+      assert.deepEqual(JSON.parse(receipt.response),{state:"CLAIMS_STAGED",authUserId:f.id,driverId:f.driverId});
+      assert.equal(f.current().app_metadata.tad_driver_registration,f.correlation);
+      assert.deepEqual(await f.stage(second),expected);
+      assert.equal(f.calls.length,1);
+      assert.deepEqual(await f.receipt(),receipt);
+      assert.deepEqual(await first.driver.findUniqueOrThrow({where:{id:f.driverId}}),before);
+    });
+    await test("AUTH009 concurrent requests invoke admin update at most once",async()=>{
+      const f=await stagedFixture("+18095550132");
+      const result=await Promise.all([f.stage(first),f.stage(second)]);
+      assert.ok(result.some(r=>r.kind==="claims-staged"));
+      assert.ok(result.every(r=>["claims-staged","reconciliation-required"].includes(r.kind)));
+      assert.equal(f.calls.length,1);
+      assert.equal((await f.stage(second)).kind,"claims-staged");
+    });
+    await test("AUTH009 lost provider acknowledgement reconciles without second write",async()=>{
+      const f=await stagedFixture("+18095550133","lost-ack");
+      assert.deepEqual(await f.stage(first),{kind:"reconciliation-required"});
+      assert.equal(JSON.parse((await f.receipt()).response).state,"CLAIMS_UPDATE_UNKNOWN");
+      assert.deepEqual(await f.stage(second),{kind:"claims-staged",driverId:f.driverId});
+      assert.equal(f.calls.length,1);
+    });
+    await test("AUTH009 uncertain provider no-effect stays locked without blind retry",async()=>{
+      const f=await stagedFixture("+18095550134","no-effect");
+      for(const client of [first,second]) assert.deepEqual(await f.stage(client),{kind:"reconciliation-required"});
+      assert.equal(f.calls.length,1);
+      const receipt=await f.receipt();
+      assert.equal(receipt.isLocked,true);
+      assert.equal(JSON.parse(receipt.response).state,"CLAIMS_UPDATE_UNKNOWN");
+      assert.equal(f.current().app_metadata.role,"GUEST");
+    });
+    await test("AUTH009 missing preparation and changed form deny admin writes",async()=>{
+      const f=await stagedFixture("+18095550135","normal",false);
+      assert.deepEqual(await f.stage(first),{kind:"denied"});
+      assert.equal((await f.prepare(first)).kind,"claims-pending");
+      assert.deepEqual(await f.stage(second,{...f.data,fullName:"Changed"}),{kind:"denied"});
+      assert.equal(f.calls.length,0);
+    });
+    await test("AUTH009 blocked or mismatched provider identity denies staging",async()=>{
+      const f=await stagedFixture("+18095550136");
+      f.change({app_metadata:{role:"ADMIN",tad_driver_registration:f.correlation}});
+      assert.deepEqual(await f.stage(first),{kind:"denied"});
+      f.change({app_metadata:{...f.user.app_metadata}});
+      await first.driver.update({where:{id:f.driverId},data:{status:"BLOQUEADO"}});
+      assert.deepEqual(await f.stage(second),{kind:"denied"});
+      assert.equal(f.calls.length,0);
+    });
+    await test("AUTH009 revocation during provider write prevents staged receipt",async()=>{
+      const f=await stagedFixture("+18095550137","revoked");
+      assert.deepEqual(await f.stage(first),{kind:"reconciliation-required"});
+      assert.equal(JSON.parse((await f.receipt()).response).state,"CLAIMS_UPDATE_UNKNOWN");
+      assert.equal(f.current().app_metadata.tad_driver_registration,f.correlation);
+      assert.deepEqual(await f.stage(second),{kind:"denied"});
+      assert.equal(f.calls.length,1);
+    });
+    await test("AUTH009 lost claim acknowledgement never invokes provider",async()=>{
+      const f=await stagedFixture("+18095550138");
+      const lost={$transaction:async (...args)=>{
+        await first.$transaction(...args);throw new Error("fixture claim acknowledgement lost");
+      }};
+      assert.deepEqual(await f.stage(lost),{kind:"reconciliation-required"});
+      assert.deepEqual(await f.stage(second),{kind:"reconciliation-required"});
+      assert.equal(f.calls.length,0);
+      assert.equal(JSON.parse((await f.receipt()).response).state,"CLAIMS_UPDATE_UNKNOWN");
+    });
     assert.equal(await first.wallet.count(),0);
     assert.equal(await first.financialTransaction.count(),0);
     assert.equal(await first.payrollPayment.count(),0);
@@ -457,6 +555,7 @@ async function verify() {
     console.log("TAD_AUTH005_CORRELATED_RECOVERY_PASS");
     console.log("TAD_AUTH007_ATOMIC_LINK_PASS");
     console.log("TAD_AUTH008_CLAIMS_PREPARATION_PASS");
+    console.log("TAD_AUTH009_CLAIMS_STAGING_PASS");
   } finally {
     const disconnected = await Promise.allSettled(clients.map(client => client.$disconnect()));
     try {

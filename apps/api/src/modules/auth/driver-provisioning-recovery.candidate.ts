@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import * as jwt from "jsonwebtoken";
+import { recordClassifiedDriverReceipt } from "./driver-subject-classification.candidate";
 import type { SupabaseService } from "../supabase/supabase.service";
 import {
   buildDriverRegistrationBinding,
@@ -23,7 +24,7 @@ type Decision = {
  */
 export async function recoverDriverProvisioningReceipt(
   provider: Pick<SupabaseService, "createIsolatedAnonClient">,
-  prisma: Pick<PrismaClient, "idempotencyKey">,
+  prisma: Pick<PrismaClient, "$transaction">,
   bindingKey: Buffer,
   form: DriverRegistrationForm,
   accessToken: unknown,
@@ -85,23 +86,8 @@ export async function recoverDriverProvisioningReceipt(
       requestHash: binding.requestHash,
       isLocked: true,
     };
-    const response = JSON.stringify({
-      state: "AUTH_CREATED",
-      authUserId: user.id,
-    });
-    const recorded = await prisma.idempotencyKey.updateMany({
-      where: { ...where, response: null },
-      data: { response },
-    });
-    if (recorded.count === 1) return { kind: "receipt-recovered" };
-
-    // Replay and concurrent recovery are accepted only on the same exact
-    // scope, request binding, verified subject and existing receipt.
-    const existing = await prisma.idempotencyKey.findFirst({
-      where: { ...where, response },
-      select: { key: true },
-    });
-    return { kind: existing ? "receipt-recovered" : "denied" };
+    const recorded = await recordClassifiedDriverReceipt(prisma, where, user.id);
+    return { kind: recorded ? "receipt-recovered" : "denied" };
   } catch {
     // An uncertain database outcome is not grounds for another Auth create.
     return { kind: "reconciliation-required" };

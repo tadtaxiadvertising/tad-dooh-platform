@@ -1,0 +1,51 @@
+name: AUTH-015 advertiser provider proof
+on:
+  push:
+    branches: [fix/auth015-advertiser-provider-proof-20261224]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          test "$(pnpm --version)" = "10.34.9"
+          pnpm install --frozen-lockfile
+          pnpm --filter @tad/impact-calculator run build
+      - name: API TypeScript
+        run: pnpm --filter api exec tsc --noEmit
+      - name: Onboarding regressions
+        run: pnpm --filter api test --runInBand --runTestsByPath src/modules/onboarding/onboarding.service.spec.ts
+      - name: Disposable PostgreSQL onboarding contracts
+        run: node apps/api/scripts/advertiser-onboarding-prisma.cjs --isolated-docker
+      - name: Exact source formatting
+        run: pnpm dlx prettier@3.9.10 --check apps/api/src/modules/onboarding/onboarding.service.ts apps/api/src/modules/onboarding/onboarding.service.spec.ts
+      - name: Capture exact formatter output on failure
+        if: failure()
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=(apps/api/src/modules/onboarding/onboarding.service.ts apps/api/src/modules/onboarding/onboarding.service.spec.ts)
+          pnpm dlx prettier@3.9.10 --write "${files[@]}"
+          pnpm dlx prettier@3.9.10 --check "${files[@]}"
+          git diff --check
+          git diff --binary -- "${files[@]}" > "$RUNNER_TEMP/proof-format.patch"
+          node <<'NODE'
+          const fs = require("node:fs");
+          const patch = fs.readFileSync(process.env.RUNNER_TEMP + "/proof-format.patch", "utf8");
+          require("node:assert/strict").ok(patch.length < 18000);
+          require("node:assert/strict").doesNotMatch(patch, /https?:\/\/[^\s\/]+@|-----BEGIN .*PRIVATE KEY-----|_authToken/i);
+          console.log("TAD_PROVIDER_PROOF_FORMAT_JSON " + JSON.stringify(patch));
+          NODE

@@ -1,0 +1,83 @@
+name: OPS-002 payroll native diagnostics
+on:
+  push:
+    branches: [validation/ops002-payroll-native-diagnostic-20261224]
+permissions:
+  contents: read
+jobs:
+  reproduce:
+    name: Full payroll harness (${{ matrix.sequence }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        sequence: [standalone, after-ci-prefix]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.34.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @tad/impact-calculator run build
+      - name: Record non-sensitive native runtime provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          pnpm --version
+          uname -m
+          openssl version
+          getconf GNU_LIBC_VERSION
+          sha256sum pnpm-lock.yaml apps/api/prisma/schema.prisma
+          docker pull postgres:16
+          docker image inspect postgres:16 --format '{{index .RepoDigests 0}}'
+          find node_modules/.pnpm -name 'libquery_engine-*.so.node' -type f -exec sha256sum {} \; -exec ldd {} \;
+          node --check apps/api/scripts/finance-payroll-prisma.cjs
+          # Never emit environment variables, process reports or core dumps.
+          ulimit -c 0
+      - name: Replicate preceding CI test sequence
+        if: matrix.sequence == 'after-ci-prefix'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          node --test scripts/impact-calculator-build-contract.test.cjs
+          (
+            cd apps/api/scripts/private-invoice
+            pnpm exec tsc --strict --target ES2022 --module commonjs --outDir build private-invoice-contract.ts
+            node --test private-invoice-contract.test.cjs
+          )
+          pnpm --filter api test --runInBand
+          node scripts/advertiser-registration-postgres.cjs --isolated-docker
+          node apps/api/scripts/advertiser-onboarding-prisma.cjs --isolated-docker
+          node apps/api/scripts/payment-evidence-prisma.cjs --isolated-docker
+      - name: Three independent full payroll trials (all must pass)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          failures=0
+          for trial in 1 2 3; do
+            echo "TAD_OPS002_TRIAL_START sequence=${{ matrix.sequence }} trial=$trial"
+            set +e
+            timeout 360s node apps/api/scripts/finance-payroll-prisma.cjs --isolated-docker
+            rc=$?
+            set -e
+            echo "TAD_OPS002_TRIAL_END sequence=${{ matrix.sequence }} trial=$trial exit=$rc"
+            if [ "$rc" -ne 0 ]; then failures=$((failures+1)); fi
+            # Native termination can bypass finally. Only stop containers
+            # belonging to this harness on this disposable hosted runner.
+            while IFS= read -r name; do
+              [[ "$name" =~ ^tad-finance-payroll-[a-f0-9-]{36}$ ]] || continue
+              docker rm -f "$name"
+            done < <(docker ps -a --format '{{.Names}}')
+          done
+          echo "TAD_OPS002_FAILURES=$failures"
+          test "$failures" = 0

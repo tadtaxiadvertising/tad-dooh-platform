@@ -79,19 +79,24 @@ describe("AuthService bootstrap sync", () => {
     { tad_onboarding_reservation: "a".repeat(64) },
     { role: "ADMIN", entityId: "other-entity" },
     { role: "ADVERTISER", entityId: "other-entity" },
-  ])("does not overwrite protected or incompatible metadata: %p", async (app_metadata) => {
-    listUsers.mockResolvedValue({
-      data: {
-        users: [{ id: "auth-1", email: "advertiser@example.com", app_metadata }],
-      },
-      error: null,
-    });
-    const result = await service().syncUsersToSupabaseAuth("test-secret");
-    expect(result.synced).toBe(0);
-    expect(result.errors).toHaveLength(1);
-    expect(updateUserById).not.toHaveBeenCalled();
-    expect(createUser).not.toHaveBeenCalled();
-  });
+  ])(
+    "does not overwrite protected or incompatible metadata: %p",
+    async (app_metadata) => {
+      listUsers.mockResolvedValue({
+        data: {
+          users: [
+            { id: "auth-1", email: "advertiser@example.com", app_metadata },
+          ],
+        },
+        error: null,
+      });
+      const result = await service().syncUsersToSupabaseAuth("test-secret");
+      expect(result.synced).toBe(0);
+      expect(result.errors).toHaveLength(1);
+      expect(updateUserById).not.toHaveBeenCalled();
+      expect(createUser).not.toHaveBeenCalled();
+    },
+  );
 
   it("denies stale listing when the fresh identity becomes correlated", async () => {
     listUsers.mockResolvedValue({
@@ -99,11 +104,13 @@ describe("AuthService bootstrap sync", () => {
       error: null,
     });
     getUserById.mockResolvedValue({
-      data: { user: {
-        id: "auth-1",
-        email: "advertiser@example.com",
-        app_metadata: { tad_driver_registration: "a".repeat(64) },
-      } },
+      data: {
+        user: {
+          id: "auth-1",
+          email: "advertiser@example.com",
+          app_metadata: { tad_driver_registration: "a".repeat(64) },
+        },
+      },
       error: null,
     });
     const result = await service().syncUsersToSupabaseAuth("test-secret");
@@ -116,7 +123,10 @@ describe("AuthService bootstrap sync", () => {
       data: { users: [{ id: "auth-1", email: "advertiser@example.com" }] },
       error: null,
     });
-    getUserById.mockResolvedValue({ data: { user: null }, error: new Error("fixture unavailable") });
+    getUserById.mockResolvedValue({
+      data: { user: null },
+      error: new Error("fixture unavailable"),
+    });
     const result = await service().syncUsersToSupabaseAuth("test-secret");
     expect(result.synced).toBe(0);
     expect(updateUserById).not.toHaveBeenCalled();

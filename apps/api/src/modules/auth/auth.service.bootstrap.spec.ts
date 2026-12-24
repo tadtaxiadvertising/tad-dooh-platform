@@ -88,25 +88,33 @@ describe("AuthService bootstrap confirmation authorization", () => {
     { tad_onboarding_reservation: "a".repeat(64) },
     { role: "DRIVER", entityId: "other-entity" },
     { role: "ADMIN", entityId: "other-entity" },
-  ])("does not confirm protected or incompatible identity: %p", async (app_metadata) => {
+  ])(
+    "does not confirm protected or incompatible identity: %p",
+    async (app_metadata) => {
+      prisma.user.findUnique.mockResolvedValue({
+        id: "prisma-admin-1",
+        role: "ADMIN",
+      });
+      listUsers.mockResolvedValue({
+        data: {
+          users: [
+            { id: "supabase-1", email: "admin@example.com", app_metadata },
+          ],
+        },
+        error: null,
+      });
+      await expect(
+        service().confirmUserByEmail("admin@example.com", "test-only-secret"),
+      ).rejects.toMatchObject({ status: 403 });
+      expect(updateUserById).not.toHaveBeenCalled();
+    },
+  );
+
+  it("denies confirmation if the current identity changed since listing", async () => {
     prisma.user.findUnique.mockResolvedValue({
       id: "prisma-admin-1",
       role: "ADMIN",
     });
-    listUsers.mockResolvedValue({
-      data: {
-        users: [{ id: "supabase-1", email: "admin@example.com", app_metadata }],
-      },
-      error: null,
-    });
-    await expect(
-      service().confirmUserByEmail("admin@example.com", "test-only-secret"),
-    ).rejects.toMatchObject({ status: 403 });
-    expect(updateUserById).not.toHaveBeenCalled();
-  });
-
-  it("denies confirmation if the current identity changed since listing", async () => {
-    prisma.user.findUnique.mockResolvedValue({ id: "prisma-admin-1", role: "ADMIN" });
     getUserById.mockResolvedValue({
       data: { user: { id: "supabase-1", email: "other@example.com" } },
       error: null,
@@ -118,13 +126,18 @@ describe("AuthService bootstrap confirmation authorization", () => {
   });
 
   it("denies confirmation if the fresh identity has a pending marker", async () => {
-    prisma.user.findUnique.mockResolvedValue({ id: "prisma-admin-1", role: "ADMIN" });
+    prisma.user.findUnique.mockResolvedValue({
+      id: "prisma-admin-1",
+      role: "ADMIN",
+    });
     getUserById.mockResolvedValue({
-      data: { user: {
-        id: "supabase-1",
-        email: "admin@example.com",
-        app_metadata: { tad_driver_activation: "a".repeat(64) },
-      } },
+      data: {
+        user: {
+          id: "supabase-1",
+          email: "admin@example.com",
+          app_metadata: { tad_driver_activation: "a".repeat(64) },
+        },
+      },
       error: null,
     });
     await expect(

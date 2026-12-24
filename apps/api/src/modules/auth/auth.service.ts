@@ -630,7 +630,9 @@ export class AuthService {
       current.id !== selected.id ||
       current.email?.toLowerCase() !== email.toLowerCase()
     ) {
-      throw new ForbiddenException("Identity requires individual reconciliation");
+      throw new ForbiddenException(
+        "Identity requires individual reconciliation",
+      );
     }
     assertMaintenanceMetadata(current, target);
   }

@@ -102,6 +102,8 @@ export async function verifyDriverPhoneSession(
       !meta.entityId ||
       meta.tad_onboarding_reservation !== undefined ||
       meta.tad_driver_registration !== undefined ||
+      typeof meta.tad_driver_activation !== "string" ||
+      !/^[a-f0-9]{64}$/.test(meta.tad_driver_activation) ||
       claims.app_metadata?.role !== "DRIVER" ||
       claims.app_metadata?.entityId !== meta.entityId ||
       claims.app_metadata?.tad_onboarding_reservation !== undefined ||
@@ -126,15 +128,13 @@ export async function verifyDriverPhoneSession(
       return { kind: "denied" };
     }
 
-    if (meta.tad_driver_activation !== undefined) {
-      await assertCommittedDriverSession(
-        prisma,
-        meta.tad_driver_activation,
-        user.id,
-        "DRIVER",
-        driver.id,
-      );
-    }
+    await assertCommittedDriverSession(
+      prisma,
+      meta.tad_driver_activation,
+      user.id,
+      "DRIVER",
+      driver.id,
+    );
 
     return {
       kind: "verified-session",

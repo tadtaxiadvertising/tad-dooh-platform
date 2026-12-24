@@ -4,7 +4,8 @@ import { BUSINESS_RULES } from "../../common/constants/business-rules";
 
 /**
  * A provider session with DRIVER metadata is not proof of current ownership.
- * New activated registrations additionally require the exact durable receipt.
+ * All Supabase DRIVER sessions require an exact durable activation receipt.
+ * Missing metadata never implies a grandfathered account.
  * This check does not apply to the separately scoped legacy hub JWT.
  * SESSION_READY is reserved for a future reviewed activation protocol.
  */
@@ -23,8 +24,8 @@ export async function assertCommittedDriverSession(
     role !== "DRIVER" ||
     !authUserId ||
     !entityId ||
-    (correlation !== undefined &&
-      (typeof correlation !== "string" || !/^[a-f0-9]{64}$/.test(correlation)))
+    typeof correlation !== "string" ||
+    !/^[a-f0-9]{64}$/.test(correlation)
   ) {
     throw denied();
   }
@@ -42,8 +43,6 @@ export async function assertCommittedDriverSession(
   ) {
     throw denied();
   }
-  if (typeof correlation !== "string") return;
-
   const receipt = await prisma.idempotencyKey.findUnique({
     where: { key: correlation },
     select: {

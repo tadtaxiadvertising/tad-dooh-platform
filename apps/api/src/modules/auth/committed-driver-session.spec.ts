@@ -208,7 +208,7 @@ describe("AUTH-010 current committed driver authorization", () => {
     expect(await f.check(f.token(), true)).not.toHaveProperty("user");
   });
 
-  it("checks preexisting uncorrelated Supabase driver ownership without changing legacy JWT", async () => {
+  it("denies a Supabase DRIVER session if both registration markers disappear", async () => {
     const f = fixture();
     const app_metadata = { role: "DRIVER", entityId: driverId };
     f.getUser.mockResolvedValue({
@@ -216,10 +216,11 @@ describe("AUTH-010 current committed driver authorization", () => {
       error: null,
     });
     const token = f.token(app_metadata);
-    expect(await f.check(token)).toHaveProperty("user");
-    expect(f.prisma.idempotencyKey.findUnique).not.toHaveBeenCalled();
-    f.prisma.driver.findUnique.mockResolvedValue(null);
     await expect(f.check(token)).rejects.toBeInstanceOf(UnauthorizedException);
+    await expect(f.strategy.validate(f.request(token) as never, {})).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(f.prisma.idempotencyKey.findUnique).not.toHaveBeenCalled();
   });
 
   it("enforces the same receipt and current link in Passport", async () => {

@@ -313,9 +313,11 @@ export class SupabaseAuthGuard implements CanActivate {
 
     // --- CACHE LOOKUP ---
     const activation = tokenClaims?.app_metadata?.tad_driver_activation;
-    const cachedSession = activation === undefined
-      ? SupabaseAuthGuard.getCachedSession(token)
-      : undefined;
+    const requiresFreshDriverProof =
+      activation !== undefined || tokenClaims?.app_metadata?.role === "DRIVER";
+    const cachedSession = requiresFreshDriverProof
+      ? undefined
+      : SupabaseAuthGuard.getCachedSession(token);
     if (cachedSession) {
       return this.acceptVerifiedSession(request, strict, cachedSession);
     }
@@ -325,7 +327,7 @@ export class SupabaseAuthGuard implements CanActivate {
       this.configService.get<string>("JWT_SECRET");
 
     // --- ESTRATEGIA 1: Validación Local JWT ---
-    if (jwtSecret && activation === undefined) {
+    if (jwtSecret && !requiresFreshDriverProof) {
       try {
         const decodedToken = jwt.decode(token, { complete: true });
         const alg = (decodedToken?.header?.alg || "HS256") as jwt.Algorithm;
@@ -432,7 +434,14 @@ export class SupabaseAuthGuard implements CanActivate {
           // Correlated sessions require fresh provider metadata AND the exact
           // committed business receipt. Never use a cached activation decision.
           try {
-            if (activation !== currentActivation) {
+            if (
+              activation !== currentActivation ||
+              data.user.app_metadata?.role !== "DRIVER" ||
+              data.user.app_metadata?.tad_onboarding_reservation !== undefined ||
+              tokenClaims?.app_metadata?.role !== "DRIVER" ||
+              tokenClaims?.sub !== data.user.id ||
+              tokenClaims?.app_metadata?.entityId !== data.user.app_metadata?.entityId
+            ) {
               throw new UnauthorizedException("Sesión de conductor no autorizada.");
             }
             await assertCommittedDriverSession(
@@ -480,7 +489,7 @@ export class SupabaseAuthGuard implements CanActivate {
             },
             correlation: data.user.app_metadata?.tad_onboarding_reservation,
           },
-          token,
+          roleFromMeta === "DRIVER" ? undefined : token,
         );
       }
 

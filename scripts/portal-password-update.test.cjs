@@ -4,16 +4,16 @@ const fs = require('node:fs');
 const path = require('node:path');
 const ts = require('../apps/advertiser/node_modules/typescript');
 
-function load(relative, imports) {
+function load(relative, imports, globals={}) {
   const file=path.resolve(__dirname,'..',relative);
   const code=ts.transpileModule(fs.readFileSync(file,'utf8'),{
     compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true},
   }).outputText;
   const module={exports:{}};
-  new Function('exports','module','require',code)(module.exports,module,name=>{
+  new Function('exports','module','require',...Object.keys(globals),code)(module.exports,module,name=>{
     assert.ok(Object.hasOwn(imports,name),name);
     return imports[name];
-  });
+  },...Object.values(globals));
   return module.exports;
 }
 
@@ -84,4 +84,56 @@ for(const options of [{throwWrite:true},{writeError:true},{updatedUser:{...user,
 test('confirmed write with failed revocation does not claim revoked sessions',async()=>{
   const f=fixture({revokeError:true});
   assert.deepEqual(await run(f),{kind:'updated',revocation:'unconfirmed'});
+});
+
+async function submitForm(decision) {
+  const calls=[],removed=[],redirects=[],messages=[],pending=[];
+  const refs=[];
+  let stateIndex=0;
+  const services={
+    supabase:{auth:{
+      updateUser:async()=>{calls.push('shared.updateUser');return {error:null};},
+      signOut:async args=>{calls.push(['localSignOut',args]);return {error:null};},
+    }},
+    createIsolatedPasswordClient:()=>{throw new Error('helper fixture owns client');},
+    updateVerifiedPortalPassword:async()=>{calls.push('verifiedUpdate');return decision;},
+    UpdatePasswordSchema:{safeParse:()=>({success:true,data:{password}})},
+    getPortalConfig:()=>config,
+    getAuthCircuitBreaker:()=>({execute:fn=>fn()}),
+  };
+  const jsx=(type,props)=>({type,props});
+  const {UpdatePassword}=load('packages/ui/components/UpdatePassword.tsx',{
+    react:{useState:initial=>[stateIndex++<2?password:initial,value=>{if(typeof value==='string')messages.push(value);}],useEffect:()=>{},useRef:initial=>{const r={current:initial};refs.push(r);return r;}},
+    'react/jsx-runtime':{jsx,jsxs:jsx},'next/router':{useRouter:()=>({pathname:'/admin/update-password',replace:p=>redirects.push(p)})},
+    '@tad/services':services,'@tad/services/session-cookies':{clearAuthCookies:()=>calls.push('clearCookies')},
+    'lucide-react':{},clsx:()=>'', 'next/head':()=>null,
+    sonner:{toast:{success:msg=>messages.push(msg),warning:msg=>messages.push(msg)}},
+  },{localStorage:{removeItem:key=>removed.push(key)},setTimeout:fn=>{pending.push(Promise.resolve().then(fn));return 0;}});
+  function findForm(node) {
+    if(Array.isArray(node))return node.map(findForm).find(Boolean);
+    if(!node||typeof node!=='object')return null;
+    if(node.type==='form')return node;
+    return findForm(node.props?.children);
+  }
+  const form=findForm(UpdatePassword({config}));
+  assert.ok(form);
+  await Promise.all([form.props.onSubmit({preventDefault(){}}),form.props.onSubmit({preventDefault(){}})]);
+  await Promise.all(pending);
+  return {calls,removed,redirects,messages};
+}
+test('actual password form uses one verified mutation despite two simultaneous submits',async()=>{
+  const r=await submitForm({kind:'updated',revocation:'confirmed'});
+  assert.equal(r.calls.filter(x=>x==='verifiedUpdate').length,1);
+  assert.ok(!r.calls.includes('shared.updateUser'));
+  assert.ok(r.removed.includes('tad_admin_token_refresh'));
+  assert.ok(r.calls.includes('clearCookies'));
+  assert.deepEqual(r.redirects,['/admin/login']);
+});
+test('actual password form clears credentials without claiming success on ambiguous write',async()=>{
+  const r=await submitForm({kind:'outcome-unknown'});
+  assert.equal(r.calls.filter(x=>x==='verifiedUpdate').length,1);
+  assert.ok(r.calls.includes('clearCookies'));
+  assert.ok(r.removed.includes('tad_admin_token_refresh'));
+  assert.ok(!r.messages.includes('Contraseña actualizada con éxito'));
+  assert.match(r.redirects[0],/^\/admin\/login/);
 });

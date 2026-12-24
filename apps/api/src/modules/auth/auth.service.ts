@@ -49,6 +49,23 @@ function assertMaintenanceMetadata(
   }
 }
 
+// Containment until the durable subject registry is deployed. Never infer a
+// different role from email, or clear an existing entity binding.
+function assertCompatibleSessionRole(
+  meta: Record<string, unknown> | undefined,
+  role: string,
+  entityId: string | null,
+): void {
+  if (
+    (role === "ADMIN" && meta?.role !== "ADMIN") ||
+    (meta?.role !== undefined && meta.role !== "GUEST" && meta.role !== role) ||
+    (meta?.entityId != null &&
+      (meta.entityId !== entityId || meta.role !== role))
+  ) {
+    throw new ForbiddenException("Identity requires individual reconciliation");
+  }
+}
+
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
@@ -119,12 +136,26 @@ export class AuthService {
         this.prisma.driver.findUnique({ where: { authUserId: userId } }),
       ]);
 
+      if (driver && (adminUser?.role === "ADMIN" || advertiser)) {
+        throw new ForbiddenException(
+          "Identity requires individual reconciliation",
+        );
+      }
+      if (adminUser?.role === "ADMIN" && advertiser) {
+        throw new ForbiddenException(
+          "Identity requires individual reconciliation",
+        );
+      }
+
       // Determinar rol e ID de entidad
       let role = "GUEST";
       let entityId: string | null = null;
 
       if (adminUser?.role === "ADMIN") {
         role = "ADMIN";
+        if (data.user.app_metadata?.entityId === adminUser.id) {
+          entityId = adminUser.id;
+        }
         this.logger.debug(`Found Admin User with role: ${role}`);
       } else if (advertiser) {
         role = "ADVERTISER";
@@ -149,6 +180,8 @@ export class AuthService {
           "Tu cuenta no tiene un rol asignado en la plataforma.",
         );
       }
+
+      assertCompatibleSessionRole(data.user.app_metadata, role, entityId);
 
       // 3. Inyectar Custom Claims en app_metadata SYNCHRONOUSLY before returning token
       // This ensures the Supabase user record has the correct role for subsequent getUser calls
@@ -463,6 +496,39 @@ export class AuthService {
 
     this.logger.debug(`🔍 OAuth token verified for ${email}`);
 
+    // Correlated advertisers must never enter the admin path. Keep the
+    // existing receipt check before any business lookup or write.
+    if (dto.intended_role === OAuthPortalRole.ADMIN) {
+      await assertCommittedAdvertiserRegistration(
+        this.prisma,
+        payload.app_metadata?.tad_onboarding_reservation,
+        userId,
+        null,
+      );
+    }
+    const currentMeta = payload.app_metadata;
+    const intendedRole = dto.intended_role;
+    if (
+      (intendedRole === OAuthPortalRole.ADMIN &&
+        currentMeta?.role !== "ADMIN") ||
+      (currentMeta?.role !== undefined &&
+        currentMeta.role !== "GUEST" &&
+        currentMeta.role !== intendedRole)
+    ) {
+      throw new ForbiddenException(
+        "Identity requires individual reconciliation",
+      );
+    }
+    const linkedDriver = await this.prisma.driver.findUnique({
+      where: { authUserId: userId },
+      select: { id: true },
+    });
+    if (linkedDriver) {
+      throw new ForbiddenException(
+        "Identity requires individual reconciliation",
+      );
+    }
+
     let resolvedRole: string | null = null;
     let entityId: string | null = null;
     let profile: {
@@ -474,18 +540,31 @@ export class AuthService {
     } | null = null;
 
     if (dto.intended_role === OAuthPortalRole.ADMIN) {
-      await assertCommittedAdvertiserRegistration(
-        this.prisma,
-        payload.app_metadata?.tad_onboarding_reservation,
-        userId,
-        null,
-      );
       const adminUser = await this.prisma.user.findUnique({ where: { email } });
       if (adminUser?.role === "ADMIN") {
+        const advertiser = await this.prisma.advertiser.findUnique({
+          where: { email },
+          select: { id: true },
+        });
+        if (advertiser) {
+          throw new ForbiddenException(
+            "Identity requires individual reconciliation",
+          );
+        }
         resolvedRole = "ADMIN";
+        if (currentMeta?.entityId === adminUser.id) entityId = adminUser.id;
         profile = { ...adminUser, role: resolvedRole };
       }
     } else if (dto.intended_role === OAuthPortalRole.ADVERTISER) {
+      const adminUser = await this.prisma.user.findUnique({
+        where: { email },
+        select: { role: true },
+      });
+      if (adminUser?.role === "ADMIN") {
+        throw new ForbiddenException(
+          "Identity requires individual reconciliation",
+        );
+      }
       const advertiser = await this.prisma.advertiser.findUnique({
         where: { email },
       });
@@ -500,6 +579,16 @@ export class AuthService {
         entityId = advertiser.id;
         profile = { ...advertiser, role: resolvedRole };
       } else {
+        // Never create a replacement profile for an already classified or
+        // entity-bound identity whose business row is missing.
+        if (
+          (currentMeta?.role !== undefined && currentMeta.role !== "GUEST") ||
+          currentMeta?.entityId != null
+        ) {
+          throw new ForbiddenException(
+            "Identity requires individual reconciliation",
+          );
+        }
         // Auto-create advertiser record for new users - they'll complete onboarding
         const newAdvertiser = await this.prisma.advertiser.create({
           data: {
@@ -526,6 +615,8 @@ export class AuthService {
         `Tu cuenta de Google (${email}) no está autorizada para acceder al portal ${dto.intended_role}. Contacta al administrador.`,
       );
     }
+
+    assertCompatibleSessionRole(currentMeta, resolvedRole, entityId);
 
     const claimsChanged =
       payload?.app_metadata?.role !== resolvedRole ||

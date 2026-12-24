@@ -59,7 +59,10 @@ export class AuthService {
       }
 
       // Pending driver registrations cannot use generic role inference.
-      if (data.user.app_metadata?.tad_driver_registration !== undefined) {
+      if (
+        data.user.app_metadata?.tad_driver_registration !== undefined ||
+        data.user.app_metadata?.tad_driver_activation !== undefined
+      ) {
         throw new ForbiddenException("Registro de conductor pendiente.");
       }
 
@@ -405,7 +408,10 @@ export class AuthService {
     if (error || !data.user?.id || !data.user.email) {
       throw new UnauthorizedException("Token de Supabase inválido o expirado.");
     }
-    if (data.user.app_metadata?.tad_driver_registration !== undefined) {
+    if (
+        data.user.app_metadata?.tad_driver_registration !== undefined ||
+        data.user.app_metadata?.tad_driver_activation !== undefined
+      ) {
       throw new ForbiddenException("Registro de conductor pendiente.");
     }
     const payload = {

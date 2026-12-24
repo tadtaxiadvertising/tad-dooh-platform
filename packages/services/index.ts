@@ -6,6 +6,7 @@ export * from './error-message';
 export * from './file-checksum';
 export * from './types';
 export * from './supabase';
+export * from './portal-password-update';
 export * from './mobile-gateway';
 export * from './auth-schemas';
 export * from './session-cookies';

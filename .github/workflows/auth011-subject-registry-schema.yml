@@ -1,7 +1,7 @@
 name: AUTH-011 isolated subject registry schema
 on:
   push:
-    branches: [validation/auth011-subject-registry-schema-20261224]
+    branches: [validation/auth011-subject-registry-schema-20261224, validation/auth015-advertiser-classification-20261224]
 permissions:
   contents: read
 jobs:

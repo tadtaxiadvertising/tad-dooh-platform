@@ -100,9 +100,11 @@ export async function verifyDriverPhoneSession(
       typeof meta.entityId !== "string" ||
       !meta.entityId ||
       meta.tad_onboarding_reservation !== undefined ||
+      meta.tad_driver_registration !== undefined ||
       claims.app_metadata?.role !== "DRIVER" ||
       claims.app_metadata?.entityId !== meta.entityId ||
-      claims.app_metadata?.tad_onboarding_reservation !== undefined
+      claims.app_metadata?.tad_onboarding_reservation !== undefined ||
+      claims.app_metadata?.tad_driver_registration !== undefined
     ) {
       return { kind: "denied" };
     }

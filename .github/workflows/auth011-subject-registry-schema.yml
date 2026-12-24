@@ -1,0 +1,54 @@
+name: AUTH-011 isolated subject registry schema
+on:
+  push:
+    branches: [validation/auth011-subject-registry-schema-20261224]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Rehearse additive schema and permissions on disposable PostgreSQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="tad-auth011-fixture-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          db=tad_auth011_registry_fixture
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          docker run --rm -d --network none --name "$name" -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB="$db" postgres:17
+          psql_fixture() {
+            docker exec -i "$name" psql -X -v ON_ERROR_STOP=1 -U postgres -d "$db" "$@"
+          }
+          for trial in $(seq 1 60); do
+            if docker exec "$name" pg_isready -U postgres -d "$db" >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          test "$(psql_fixture -qAt -c "SELECT current_database() || ':' || (inet_server_addr() IS NULL)::text")" = "$db:true"
+          # Simulate hosted API roles and permissive default ACLs; candidate must revoke them.
+          psql_fixture <<'SQL'
+          CREATE ROLE anon NOLOGIN;
+          CREATE ROLE authenticated NOLOGIN;
+          CREATE ROLE service_role NOLOGIN BYPASSRLS;
+          ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
+          ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, authenticated, service_role;
+          SQL
+          psql_fixture < apps/api/prisma/candidates/auth-subject-registry.sql
+          psql_fixture < apps/api/prisma/candidates/auth-subject-registry.contract.sql
+          # Separate concurrent transactions claim the same correlation.
+          set +e
+          psql_fixture -c "INSERT INTO public.auth_subject_registry(auth_subject,origin,registration_correlation) VALUES ('00000000-0000-4000-8000-000000000021','DRIVER_REGISTRATION',repeat('c',64)) ON CONFLICT DO NOTHING RETURNING auth_subject" > "$RUNNER_TEMP/auth011-a" &
+          a=$!
+          psql_fixture -c "INSERT INTO public.auth_subject_registry(auth_subject,origin,registration_correlation) VALUES ('00000000-0000-4000-8000-000000000022','DRIVER_REGISTRATION',repeat('c',64)) ON CONFLICT DO NOTHING RETURNING auth_subject" > "$RUNNER_TEMP/auth011-b" &
+          b=$!
+          wait "$a"; status_a=$?
+          wait "$b"; status_b=$?
+          set -e
+          test "$status_a" = 0
+          test "$status_b" = 0
+          test "$(psql_fixture -qAt -c "SELECT count(*) FROM public.auth_subject_registry WHERE registration_correlation=repeat('c',64)")" = 1
+          echo "PASS AUTH011 concurrent correlation uniqueness"
+          echo "TAD_AUTH011_REGISTRY_REHEARSAL_PASS"

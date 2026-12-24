@@ -27,6 +27,34 @@ describe("Request-scoped Auth clients", () => {
       { expiresIn: "5m" },
     );
   }
+  function passwordUser(label: string, authorized: boolean) {
+    const n = label === "first" ? "1" : "2";
+    return {
+      id: "20000000-0000-4000-8000-00000000000" + n,
+      email: label + "@example.invalid",
+      is_anonymous: false,
+      app_metadata: authorized
+        ? {
+            role: "ADVERTISER",
+            entityId: "30000000-0000-4000-8000-00000000000" + n,
+          }
+        : {},
+    };
+  }
+  function passwordToken(label: string, authorized: boolean) {
+    const user = passwordUser(label, authorized);
+    return jwt.sign(
+      {
+        sub: user.id,
+        session_id: user.id,
+        role: "authenticated",
+        aud: "authenticated",
+        app_metadata: user.app_metadata,
+      },
+      "synthetic-isolation-only",
+      { expiresIn: "5m" },
+    );
+  }
   function fixture() {
     const arrivals: Array<() => void> = [];
     const clients: Array<{
@@ -44,39 +72,39 @@ describe("Request-scoped Auth clients", () => {
             arrivals.push(resolve);
             if (arrivals.length === 2) arrivals.forEach((done) => done());
           });
+          const label = email.split("@")[0];
+          const user = passwordUser(label, false);
           return {
             data: {
-              user: { id: subject, email, app_metadata: {} },
+              user,
               session: {
-                access_token: "old-" + subject,
-                refresh_token: "refresh-" + subject,
+                user,
+                access_token: passwordToken(label, false),
+                refresh_token: "refresh-" + label,
               },
             },
             error: null,
           };
         }),
-        getUser: jest.fn(async (token: string) => {
-          subject = token.slice("old-".length);
-          return {
-            data: {
-              user: {
-                id: subject,
-                email: subject + "@example.invalid",
-                app_metadata: {},
-              },
-            },
-            error: null,
-          };
-        }),
-        refreshSession: jest.fn(async () => ({
-          data: {
-            session: {
-              access_token: "new-" + subject,
-              refresh_token: "new-refresh-" + subject,
-            },
-          },
+        getUser: jest.fn(async (_token: string) => ({
+          data: { user: passwordUser(subject!, true) },
           error: null,
         })),
+        refreshSession: jest.fn(async () => {
+          const label = subject!;
+          const user = passwordUser(label, true);
+          return {
+            data: {
+              user,
+              session: {
+                user,
+                access_token: passwordToken(label, true),
+                refresh_token: "new-refresh-" + label,
+              },
+            },
+            error: null,
+          };
+        }),
       };
       clients.push(auth);
       return { auth };
@@ -101,7 +129,8 @@ describe("Request-scoped Auth clients", () => {
               id:
                 where.email === oauthUser.email
                   ? oauthEntity
-                  : "entity-" + where.email.split("@")[0],
+                  : passwordUser(where.email.split("@")[0], true).app_metadata
+                      .entityId,
               status: "ACTIVE",
             }),
           ),
@@ -134,9 +163,13 @@ describe("Request-scoped Auth clients", () => {
         }),
       ),
     );
-    expect(results.map((result) => result.access_token)).toEqual([
-      "new-first",
-      "new-second",
+    expect(results.map((result) => jwt.decode(result.access_token))).toEqual([
+      expect.objectContaining({ sub: passwordUser("first", true).id }),
+      expect.objectContaining({ sub: passwordUser("second", true).id }),
+    ]);
+    expect(results.map((result) => result.refresh_token)).toEqual([
+      "new-refresh-first",
+      "new-refresh-second",
     ]);
     expect(f.createIsolatedAnonClient).toHaveBeenCalledTimes(2);
     expect(f.getAnonClient).not.toHaveBeenCalled();

@@ -20,6 +20,7 @@ import {
 import { OAuthExchangeDto, OAuthPortalRole } from "./dto/oauth-exchange.dto";
 import { assertCommittedAdvertiserRegistration } from "./committed-advertiser-registration";
 import {
+  matchesInitialPasswordSession,
   matchesVerifiedBusinessAccess,
   renewVerifiedBusinessSession,
 } from "./verified-session-renewal.candidate";
@@ -152,7 +153,7 @@ export class AuthService {
       }
 
       // Determinar rol e ID de entidad
-      let role = "GUEST";
+      let role: "GUEST" | "ADMIN" | "ADVERTISER" | "DRIVER" = "GUEST";
       let entityId: string | null = null;
 
       if (adminUser?.role === "ADMIN") {
@@ -186,6 +187,31 @@ export class AuthService {
       }
 
       assertCompatibleSessionRole(data.user.app_metadata, role, entityId);
+      // A generic email login cannot produce a committed DRIVER session.
+      // The dedicated driver flow owns the activation correlation.
+      if (role === "DRIVER") {
+        throw new ForbiddenException(
+          "Identity requires individual reconciliation",
+        );
+      }
+      if (
+        !matchesInitialPasswordSession(
+          data.session.access_token,
+          data.user,
+          data.session.user,
+          data.session.refresh_token,
+        )
+      ) {
+        throw new ForbiddenException("No se pudo verificar la sesión inicial.");
+      }
+
+      const authorization = {
+        subject: userId,
+        role,
+        entityId,
+        advertiserCorrelation:
+          data.user.app_metadata?.tad_onboarding_reservation,
+      };
 
       // 3. Inyectar Custom Claims en app_metadata SYNCHRONOUSLY before returning token
       // This ensures the Supabase user record has the correct role for subsequent getUser calls
@@ -206,38 +232,31 @@ export class AuthService {
         );
       }
 
-      this.logger.log(
-        `✅ Login exitoso: ${email} | Rol: ${role} | Entity: ${entityId || "N/A"}`,
+      const renewed = await renewVerifiedBusinessSession(
+        { createIsolatedAnonClient: () => anonClient },
+        data.session.access_token,
+        data.session.refresh_token,
+        authorization,
       );
-
-      // Reissue tokens so the returned access_token carries the freshly
-      // injected app_metadata.role. The session from signInWithPassword
-      // was signed BEFORE the injection and its claims are immutable, so
-      // returning it would give SSR/middleware decoders a GUEST role →
-      // instant logout. Refresh against GoTrue and use the new tokens.
-      // Never return tokens issued before the authorization claims were updated.
-      let accessToken: string;
-      let refreshToken: string;
-      try {
-        const { data: refreshed, error: refreshError } =
-          await anonClient.auth.refreshSession({
-            refresh_token: data.session.refresh_token,
-          });
-        if (
-          refreshError ||
-          !refreshed.session?.access_token ||
-          !refreshed.session?.refresh_token
-        ) {
-          throw new Error("Authorization token refresh failed");
-        }
-        accessToken = refreshed.session.access_token;
-        refreshToken = refreshed.session.refresh_token;
-      } catch {
+      if (renewed.kind !== "verified") {
         this.logger.error("No se pudo renovar la sesión autorizada");
         throw new ForbiddenException(
           "No se pudo establecer una sesión autorizada. Intenta nuevamente.",
         );
       }
+
+      await assertCommittedAdvertiserRegistration(
+        this.prisma,
+        authorization.advertiserCorrelation,
+        userId,
+        role === "ADVERTISER" ? entityId : null,
+      );
+
+      this.logger.log(
+        `✅ Login exitoso: ${email} | Rol: ${role} | Entity: ${entityId || "N/A"}`,
+      );
+      const accessToken = renewed.accessToken;
+      const refreshToken = renewed.refreshToken;
 
       return {
         access_token: accessToken,

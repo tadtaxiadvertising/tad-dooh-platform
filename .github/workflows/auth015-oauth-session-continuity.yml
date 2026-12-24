@@ -1,0 +1,32 @@
+name: AUTH-015 OAuth session continuity
+on:
+  push:
+    branches: [fix/auth015-oauth-session-continuity-20261224]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install pinned dependencies
+        run: |
+          set -euo pipefail
+          test "$(pnpm --version)" = "10.34.9"
+          pnpm install --frozen-lockfile
+          pnpm --filter @tad/impact-calculator run build
+      - name: API TypeScript
+        run: pnpm --filter api exec tsc --noEmit
+      - name: OAuth continuity and prior authorization contracts
+        run: pnpm --filter api test --runInBand --runTestsByPath src/modules/auth/auth.service.oauth-continuity.spec.ts src/modules/auth/auth.service.oauth-refresh.spec.ts src/modules/auth/auth.service.oauth-verification.spec.ts src/modules/auth/generic-role-boundary.spec.ts src/modules/auth/auth.service.isolation.spec.ts src/modules/auth/verified-session-renewal.candidate.spec.ts src/modules/auth/pending-driver-registration-boundary.spec.ts src/modules/auth/committed-driver-session.spec.ts src/modules/auth/auth.service.refresh.spec.ts src/modules/auth/auth.service.login.spec.ts
+      - name: Exact source formatting
+        run: pnpm dlx prettier@3.9.10 --check apps/api/src/modules/auth/auth.service.ts apps/api/src/modules/auth/auth.service.oauth-continuity.spec.ts apps/api/src/modules/auth/auth.service.oauth-refresh.spec.ts apps/api/src/modules/auth/auth.service.isolation.spec.ts apps/api/src/modules/auth/generic-role-boundary.spec.ts apps/api/src/modules/auth/verified-session-renewal.candidate.ts

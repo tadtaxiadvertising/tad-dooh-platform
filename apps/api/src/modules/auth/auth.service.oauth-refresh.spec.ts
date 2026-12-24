@@ -1,7 +1,34 @@
+import * as jwt from "jsonwebtoken";
 import { AuthService } from "./auth.service";
 import { OAuthPortalRole } from "./dto/oauth-exchange.dto";
 
 describe("OAuth exchange claims refresh", () => {
+  const subject = "10000000-0000-4000-8000-000000000011";
+  const entity = "10000000-0000-4000-8000-000000000012";
+  const adminSubject = "10000000-0000-4000-8000-000000000013";
+  const sessionId = "10000000-0000-4000-8000-000000000014";
+  function signed(metadata: Record<string, unknown>, sub = subject) {
+    return jwt.sign(
+      {
+        sub,
+        session_id: sessionId,
+        role: "authenticated",
+        aud: "authenticated",
+        app_metadata: metadata,
+      },
+      "synthetic-oauth-refresh-only",
+      { expiresIn: "5m" },
+    );
+  }
+  function authorizedUser(metadata: Record<string, unknown>) {
+    return {
+      id: subject,
+      email: "adv@example.com",
+      is_anonymous: false,
+      app_metadata: metadata,
+    };
+  }
+  const authorized = authorizedUser({ role: "ADVERTISER", entityId: entity });
   const getUser = jest.fn();
   const refreshSession = jest.fn();
   const updateUserById = jest.fn();
@@ -31,7 +58,7 @@ describe("OAuth exchange claims refresh", () => {
     return instance;
   };
   const dto = {
-    access_token: "old-access",
+    access_token: signed({}),
     refresh_token: "old-refresh",
     intended_role: OAuthPortalRole.ADVERTISER,
   };
@@ -42,17 +69,23 @@ describe("OAuth exchange claims refresh", () => {
     prisma.driver.findUnique.mockResolvedValue(null);
     getUser.mockResolvedValue({
       data: {
-        user: { id: "auth-1", email: "adv@example.com", app_metadata: {} },
+        user: authorizedUser({}),
       },
       error: null,
     });
     prisma.advertiser.findUnique.mockResolvedValue({
-      id: "adv-1",
+      id: entity,
       email: "adv@example.com",
       contactName: "Advertiser",
       status: "PENDING_REVIEW",
     });
-    updateUserById.mockResolvedValue({ error: null });
+    updateUserById.mockImplementation(async (_id, { app_metadata }) => {
+      getUser.mockResolvedValue({
+        data: { user: authorizedUser(app_metadata) },
+        error: null,
+      });
+      return { error: null };
+    });
   });
 
   it("rejects an OAuth exchange when updated claims cannot be refreshed", async () => {
@@ -75,17 +108,20 @@ describe("OAuth exchange claims refresh", () => {
   });
 
   it("returns only refreshed credentials when claims change", async () => {
+    const access = signed(authorized.app_metadata);
     refreshSession.mockResolvedValue({
       data: {
+        user: authorized,
         session: {
-          access_token: "fresh-access",
+          user: authorized,
+          access_token: access,
           refresh_token: "fresh-refresh",
         },
       },
       error: null,
     });
     const result = await service().exchangeOAuth(dto);
-    expect(result.access_token).toBe("fresh-access");
+    expect(result.access_token).toBe(access);
     expect(result.refresh_token).toBe("fresh-refresh");
   });
 
@@ -93,18 +129,20 @@ describe("OAuth exchange claims refresh", () => {
     getUser.mockResolvedValue({
       data: {
         user: {
-          id: "auth-1",
+          id: subject,
           email: "adv@example.com",
-          app_metadata: { role: "ADVERTISER", entityId: "adv-1" },
+          is_anonymous: false,
+          app_metadata: { role: "ADVERTISER", entityId: entity },
         },
       },
       error: null,
     });
+    const access = signed(authorized.app_metadata);
     const result = await service().exchangeOAuth({
-      access_token: "valid-access",
+      access_token: access,
       intended_role: OAuthPortalRole.ADVERTISER,
     });
-    expect(result.access_token).toBe("valid-access");
+    expect(result.access_token).toBe(access);
     expect(updateUserById).not.toHaveBeenCalled();
     expect(refreshSession).not.toHaveBeenCalled();
   });
@@ -116,8 +154,8 @@ describe("OAuth exchange claims refresh", () => {
     isLocked: false,
     response: JSON.stringify({
       state: "COMMITTED",
-      authUserId: "auth-1",
-      advertiserId: "adv-1",
+      authUserId: subject,
+      advertiserId: entity,
       campaignId: "camp-1",
     }),
   };
@@ -126,11 +164,12 @@ describe("OAuth exchange claims refresh", () => {
     getUser.mockResolvedValue({
       data: {
         user: {
-          id: "auth-1",
+          id: subject,
           email: "adv@example.com",
+          is_anonymous: false,
           app_metadata: {
             role: "ADVERTISER",
-            entityId: "adv-1",
+            entityId: entity,
             tad_onboarding_reservation: correlation,
           },
         },
@@ -163,14 +202,14 @@ describe("OAuth exchange claims refresh", () => {
       response: JSON.stringify({
         state: "COMMITTED",
         authUserId: "another-auth",
-        advertiserId: "adv-1",
+        advertiserId: entity,
       }),
     },
     {
       ...committed,
       response: JSON.stringify({
         state: "COMMITTED",
-        authUserId: "auth-1",
+        authUserId: subject,
         advertiserId: "another-advertiser",
       }),
     },
@@ -191,9 +230,17 @@ describe("OAuth exchange claims refresh", () => {
   it("allows the matching committed correlated advertiser", async () => {
     correlatedIdentity();
     prisma.idempotencyKey.findUnique.mockResolvedValue(committed);
-    const result = await service().exchangeOAuth(dto);
-    expect(result.user.entityId).toBe("adv-1");
-    expect(result.access_token).toBe(dto.access_token);
+    const access = signed({
+      role: "ADVERTISER",
+      entityId: entity,
+      tad_onboarding_reservation: correlation,
+    });
+    const result = await service().exchangeOAuth({
+      access_token: access,
+      intended_role: OAuthPortalRole.ADVERTISER,
+    });
+    expect(result.user.entityId).toBe(entity);
+    expect(result.access_token).toBe(access);
     expect(prisma.idempotencyKey.findUnique).toHaveBeenCalledWith(
       expect.objectContaining({ where: { key: correlation } }),
     );
@@ -215,7 +262,7 @@ describe("OAuth exchange claims refresh", () => {
   it("denies admin portal access to a Prisma user without ADMIN role", async () => {
     getUser.mockResolvedValue({
       data: {
-        user: { id: "auth-1", email: "staff@example.com", app_metadata: {} },
+        user: { id: subject, email: "staff@example.com", app_metadata: {} },
       },
       error: null,
     });
@@ -239,8 +286,9 @@ describe("OAuth exchange claims refresh", () => {
     getUser.mockResolvedValue({
       data: {
         user: {
-          id: "auth-admin",
+          id: adminSubject,
           email: "admin@example.com",
+          is_anonymous: false,
           app_metadata: { role: "ADMIN", entityId: null },
         },
       },
@@ -251,11 +299,12 @@ describe("OAuth exchange claims refresh", () => {
       email: "admin@example.com",
       role: "ADMIN",
     });
+    const access = signed({ role: "ADMIN", entityId: null }, adminSubject);
     const result = await service().exchangeOAuth({
-      access_token: "admin-token",
+      access_token: access,
       intended_role: OAuthPortalRole.ADMIN,
     });
-    expect(result.access_token).toBe("admin-token");
+    expect(result.access_token).toBe(access);
     expect(updateUserById).not.toHaveBeenCalled();
   });
 });

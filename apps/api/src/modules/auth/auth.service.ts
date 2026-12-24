@@ -19,6 +19,10 @@ import {
 } from "../../common/constants/business-rules";
 import { OAuthExchangeDto, OAuthPortalRole } from "./dto/oauth-exchange.dto";
 import { assertCommittedAdvertiserRegistration } from "./committed-advertiser-registration";
+import {
+  matchesVerifiedBusinessAccess,
+  renewVerifiedBusinessSession,
+} from "./verified-session-renewal.candidate";
 
 type MaintenanceIdentity = {
   id: string;
@@ -529,7 +533,7 @@ export class AuthService {
       );
     }
 
-    let resolvedRole: string | null = null;
+    let resolvedRole: "ADMIN" | "ADVERTISER" | null = null;
     let entityId: string | null = null;
     let profile: {
       role: string;
@@ -589,6 +593,11 @@ export class AuthService {
             "Identity requires individual reconciliation",
           );
         }
+        if (!dto.refresh_token) {
+          throw new ForbiddenException(
+            "Se requiere renovar la sesión autorizada.",
+          );
+        }
         // Auto-create advertiser record for new users - they'll complete onboarding
         const newAdvertiser = await this.prisma.advertiser.create({
           data: {
@@ -621,6 +630,20 @@ export class AuthService {
     const claimsChanged =
       payload?.app_metadata?.role !== resolvedRole ||
       payload?.app_metadata?.entityId !== entityId;
+    const authorization = {
+      subject: userId,
+      role: resolvedRole,
+      entityId,
+      advertiserCorrelation: payload.app_metadata?.tad_onboarding_reservation,
+    };
+    const accessMatches = matchesVerifiedBusinessAccess(
+      dto.access_token,
+      data.user,
+      authorization,
+    );
+    if ((claimsChanged || !accessMatches) && !dto.refresh_token) {
+      throw new ForbiddenException("Se requiere renovar la sesión autorizada.");
+    }
     if (claimsChanged) {
       const { error: updateError } = await this.supabaseService
         .getClient()
@@ -637,38 +660,37 @@ export class AuthService {
       }
     }
 
-    // A token issued before a claims update cannot carry the new permissions.
-    // Never return stale tokens if the refresh fails or is unavailable.
+    // A caller-supplied refresh token is not evidence of session ownership.
+    // If provided, rotate once and verify the resulting credential pair.
+    // If absent, only return an already verified, role-bearing access token.
     let accessToken = dto.access_token;
-    let refreshToken = dto.refresh_token || "";
-    if (claimsChanged) {
-      if (!dto.refresh_token) {
-        throw new ForbiddenException(
-          "Se requiere renovar la sesión autorizada.",
-        );
-      }
-      try {
-        const { data: refreshed, error: refreshError } =
-          await anonClient.auth.refreshSession({
-            refresh_token: dto.refresh_token,
-          });
-        if (
-          refreshError ||
-          !refreshed.session?.access_token ||
-          !refreshed.session?.refresh_token
-        ) {
-          throw new ForbiddenException(
-            "No se pudo renovar la sesión autorizada.",
-          );
-        }
-        accessToken = refreshed.session.access_token;
-        refreshToken = refreshed.session.refresh_token;
-      } catch {
+    let refreshToken = "";
+    if (dto.refresh_token) {
+      const renewed = await renewVerifiedBusinessSession(
+        { createIsolatedAnonClient: () => anonClient },
+        dto.access_token,
+        dto.refresh_token,
+        authorization,
+      );
+      if (renewed.kind !== "verified") {
         throw new ForbiddenException(
           "No se pudo renovar la sesión autorizada.",
         );
       }
+      accessToken = renewed.accessToken;
+      refreshToken = renewed.refreshToken;
+    } else if (!accessMatches) {
+      throw new ForbiddenException(
+        "No se pudo establecer una sesión autorizada.",
+      );
     }
+
+    await assertCommittedAdvertiserRegistration(
+      this.prisma,
+      authorization.advertiserCorrelation,
+      userId,
+      resolvedRole === "ADVERTISER" ? entityId : null,
+    );
 
     this.logger.log(
       `✅ OAuth exchange success: ${email} → ${resolvedRole} | Entity: ${entityId || "N/A"}`,

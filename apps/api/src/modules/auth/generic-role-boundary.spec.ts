@@ -1,7 +1,24 @@
+import * as jwt from "jsonwebtoken";
 import { AuthService } from "./auth.service";
 import { OAuthPortalRole } from "./dto/oauth-exchange.dto";
 
 describe("Generic session role containment", () => {
+  const subject = "10000000-0000-4000-8000-000000000021";
+  const sessionId = "10000000-0000-4000-8000-000000000022";
+  const newEntity = "10000000-0000-4000-8000-000000000023";
+  function signed(meta: Record<string, unknown>) {
+    return jwt.sign(
+      {
+        sub: subject,
+        session_id: sessionId,
+        role: "authenticated",
+        aud: "authenticated",
+        app_metadata: meta,
+      },
+      "synthetic-role-boundary-only",
+      { expiresIn: "5m" },
+    );
+  }
   function fixture(
     metadata: Record<string, unknown>,
     records: {
@@ -11,20 +28,26 @@ describe("Generic session role containment", () => {
     } = {},
   ) {
     const user = {
-      id: "fixture-auth",
+      id: subject,
+      is_anonymous: false,
       email: "user@example.invalid",
       app_metadata: metadata,
     };
-    const updateUserById = jest.fn().mockResolvedValue({ error: null });
-    const refreshSession = jest.fn().mockResolvedValue({
+    const updateUserById = jest.fn(async (_id, { app_metadata }) => {
+      user.app_metadata = app_metadata;
+      return { error: null };
+    });
+    const refreshSession = jest.fn(async () => ({
       data: {
+        user,
         session: {
-          access_token: "fixture-new",
+          user,
+          access_token: signed(user.app_metadata),
           refresh_token: "fixture-refresh",
         },
       },
       error: null,
-    });
+    }));
     const client = {
       auth: {
         getUser: jest.fn().mockResolvedValue({ data: { user }, error: null }),
@@ -47,7 +70,7 @@ describe("Generic session role containment", () => {
       advertiser: {
         findUnique: jest.fn().mockResolvedValue(records.advertiser ?? null),
         create: jest.fn().mockResolvedValue({
-          id: "new-advertiser",
+          id: newEntity,
           status: "PENDING_ONBOARDING",
         }),
       },
@@ -75,17 +98,17 @@ describe("Generic session role containment", () => {
       refreshSession,
       login: () =>
         service.login({ email: user.email, password: "fixture-password" }),
-      oauth: (intended_role: OAuthPortalRole) =>
+      oauth: (intended_role: OAuthPortalRole, includeRefresh = true) =>
         service.exchangeOAuth({
-          access_token: "fixture-old",
-          refresh_token: "fixture-refresh",
+          access_token: signed(metadata),
+          refresh_token: includeRefresh ? "fixture-refresh" : undefined,
           intended_role,
         }),
     };
   }
-  const admin = { id: "admin-1", role: "ADMIN" };
+  const admin = { id: "10000000-0000-4000-8000-000000000024", role: "ADMIN" };
   const advertiser = { id: "advertiser-1" };
-  const driver = { id: "driver-1", authUserId: "fixture-auth" };
+  const driver = { id: "driver-1", authUserId: subject };
 
   const loginCases = [
     [{ role: "ADVERTISER", entityId: advertiser.id }, { admin }],
@@ -147,7 +170,7 @@ describe("Generic session role containment", () => {
 
   it("preserves an exact existing administrator binding instead of clearing it", async () => {
     const f = fixture({ role: "ADMIN", entityId: admin.id }, { admin });
-    const result = await f.oauth(OAuthPortalRole.ADMIN);
+    const result = await f.oauth(OAuthPortalRole.ADMIN, false);
     expect(result.user.entityId).toBe(admin.id);
     expect(f.updateUserById).not.toHaveBeenCalled();
   });

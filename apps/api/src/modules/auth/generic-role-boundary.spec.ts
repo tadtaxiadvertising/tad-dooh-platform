@@ -86,7 +86,7 @@ describe("Generic session role containment", () => {
   const advertiser = { id: "advertiser-1" };
   const driver = { id: "driver-1", authUserId: "fixture-auth" };
 
-  it.each([
+  const loginCases = [
     [{ role: "ADVERTISER", entityId: advertiser.id }, { admin }],
     [{ role: "DRIVER", entityId: driver.id }, { admin }],
     [{ role: "ADVERTISER", entityId: "other-advertiser" }, { advertiser }],
@@ -94,7 +94,9 @@ describe("Generic session role containment", () => {
     [{ role: "ADMIN", entityId: "other-admin" }, { admin }],
     [{}, { admin, driver }],
     [{}, { advertiser, driver }],
-  ])(
+  ] as const;
+
+  it.each(loginCases)(
     "denies incompatible email role inference: %p",
     async (metadata, records) => {
       const f = fixture(metadata, records);
@@ -104,7 +106,7 @@ describe("Generic session role containment", () => {
     },
   );
 
-  it.each([
+  const oauthCases = [
     [{ role: "ADMIN" }, {}, OAuthPortalRole.ADVERTISER],
     [{ role: "DRIVER", entityId: driver.id }, {}, OAuthPortalRole.ADVERTISER],
     [{}, { driver }, OAuthPortalRole.ADVERTISER],
@@ -121,7 +123,9 @@ describe("Generic session role containment", () => {
     ],
     [{ role: "GUEST" }, { admin }, OAuthPortalRole.ADMIN],
     [{ role: "ADMIN" }, { admin, driver }, OAuthPortalRole.ADMIN],
-  ])(
+  ] as const;
+
+  it.each(oauthCases)(
     "denies incompatible OAuth role inference: %p",
     async (metadata, records, role) => {
       const f = fixture(metadata, records);

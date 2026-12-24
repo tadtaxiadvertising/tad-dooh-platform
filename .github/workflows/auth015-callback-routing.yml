@@ -1,0 +1,23 @@
+name: AUTH-015 callback routing
+on:
+  push:
+    branches: [fix/auth015-callback-routing-20261224]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: pnpm install --frozen-lockfile
+      - name: Callback navigation and replay contracts
+        run: node --test scripts/auth-callback-routing.test.cjs scripts/oauth-callback-continuity.test.cjs scripts/auth-proxy-replay.test.cjs

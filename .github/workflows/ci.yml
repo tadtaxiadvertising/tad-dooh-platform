@@ -137,6 +137,9 @@ jobs:
           set -euo pipefail
           node --test scripts/impact-calculator-build-contract.test.cjs
 
+      - name: Verify retired legacy Auth sync cannot access credentials or services
+        run: node --test apps/api/scripts/sync-auth-users.contract.test.cjs
+
       - name: Private invoice download candidate (offline)
         run: |
           set -euo pipefail

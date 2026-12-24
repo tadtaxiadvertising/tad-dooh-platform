@@ -9,7 +9,12 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 type BusinessRole = "ADMIN" | "ADVERTISER" | "DRIVER";
 type Decision =
-  | { kind: "authorized"; authUserId: string; role: BusinessRole; entityId: string }
+  | {
+      kind: "authorized";
+      authUserId: string;
+      role: BusinessRole;
+      entityId: string;
+    }
   | { kind: "denied" | "unavailable" };
 
 /**

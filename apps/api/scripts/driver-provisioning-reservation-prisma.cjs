@@ -712,6 +712,67 @@ async function verify() {
       assert.deepEqual(await admission(a.subject,a.meta,a.meta,{is_anonymous:true})(),{kind:"denied"});
       assert.deepEqual(await admission(a.subject,a.meta)({$transaction:async()=>{throw new Error("fixture unavailable");}}),{kind:"unavailable"});
     });
+
+    const { checkClassifiedRoleWrite: checkWrite } =
+      require("../src/modules/auth/classified-role-writer.candidate.ts");
+    function writerProof(subject, meta, change={}) {
+      const writes=[];
+      const provider={getClient:()=>({auth:{admin:{
+        getUserById:async id=>{assert.equal(id,subject);
+          return {data:{user:{id:subject,is_anonymous:false,app_metadata:meta,...change}},error:null};},
+        updateUserById:async (...args)=>{writes.push(args);throw new Error("unexpected provider write");}
+      }}})};
+      return {writes,check:(target,db=first)=>checkWrite(provider,db,subject,target)};
+    }
+    await test("AUTH014 registry writer denies unclassified and driver subjects despite missing markers",async()=>{
+      const a=await approvedAdmin();
+      for(const subject of [randomUUID(),(await linked("+18095550161")).id]){
+        const p=writerProof(subject,{});
+        assert.deepEqual(await p.check(a.meta),{kind:"denied"});
+        assert.equal(p.writes.length,0);
+      }
+    });
+    await test("AUTH014 registry writer requires exact administrator binding and live role",async()=>{
+      const a=await approvedAdmin(),p=writerProof(a.subject,{role:"GUEST"});
+      assert.deepEqual(await p.check(a.meta),{kind:"eligible",...a.meta});
+      assert.deepEqual(await p.check({...a.meta,entityId:randomUUID()}),{kind:"denied"});
+      assert.deepEqual(await writerProof(a.subject,{role:"DRIVER"}).check(a.meta),{kind:"denied"});
+      assert.deepEqual(await writerProof(a.subject,{tad_driver_registration:"a".repeat(64)}).check(a.meta),{kind:"denied"});
+      await first.user.update({where:{id:a.admin.id},data:{role:"GUEST"}});
+      assert.deepEqual(await p.check(a.meta,second),{kind:"denied"});
+      await first.user.update({where:{id:a.admin.id},data:{role:"ADMIN"}});
+      await revoke(a.subject);
+      assert.deepEqual(await p.check(a.meta,second),{kind:"denied"});
+      assert.equal(p.writes.length,0);
+    });
+    await test("AUTH014 advertiser writer requires exact committed onboarding receipt",async()=>{
+      const subject=randomUUID(),advertiser=await first.advertiser.create({data:{
+        email:randomUUID()+"@example.invalid",companyName:"Fixture company",contactName:"Fixture contact"}});
+      await first.$executeRaw`INSERT INTO public.auth_subject_registry(auth_subject,origin,state,entity_id)
+        VALUES(CAST(${subject} AS uuid),'ADVERTISER','BOUND',${advertiser.id})`;
+      const target={role:"ADVERTISER",entityId:advertiser.id};
+      const correlation="e".repeat(64);
+      const p=writerProof(subject,{...target,tad_onboarding_reservation:correlation});
+      assert.deepEqual(await p.check(target),{kind:"denied"});
+      const receipt=await first.idempotencyKey.create({data:{
+        key:correlation,driverId:"public-advertiser-onboarding:single-use:v1",
+        path:"/onboarding/advertiser",method:"POST",requestHash:"f".repeat(64),
+        isLocked:false,expiresAt:new Date(Date.now()+60000),
+        response:JSON.stringify({state:"COMMITTED",authUserId:subject,advertiserId:advertiser.id})
+      }});
+      assert.deepEqual(await p.check(target),{kind:"eligible",...target});
+      await first.idempotencyKey.update({where:{key:receipt.key},data:{response:JSON.stringify({
+        state:"COMMITTED",authUserId:randomUUID(),advertiserId:advertiser.id})}});
+      assert.deepEqual(await p.check(target),{kind:"denied"});
+      assert.equal(p.writes.length,0);
+    });
+    await test("AUTH014 provider mismatch or registry outage cannot authorize metadata write",async()=>{
+      const a=await approvedAdmin();
+      assert.deepEqual(await writerProof(a.subject,a.meta,{id:randomUUID()}).check(a.meta),{kind:"denied"});
+      const p=writerProof(a.subject,a.meta);
+      assert.deepEqual(await p.check(a.meta,{$transaction:async()=>{throw new Error("fixture unavailable");}}),{kind:"unavailable"});
+      assert.equal(p.writes.length,0);
+    });
     assert.equal(await first.wallet.count(),0);
     assert.equal(await first.financialTransaction.count(),0);
     assert.equal(await first.payrollPayment.count(),0);
@@ -723,6 +784,7 @@ async function verify() {
     console.log("TAD_AUTH009_CLAIMS_STAGING_PASS");
     console.log("TAD_AUTH012_ATOMIC_CLASSIFICATION_PASS");
     console.log("TAD_AUTH013_CLASSIFIED_ADMISSION_PASS");
+    console.log("TAD_AUTH014_CLASSIFIED_WRITER_PASS");
   } finally {
     const disconnected = await Promise.allSettled(clients.map(client => client.$disconnect()));
     try {

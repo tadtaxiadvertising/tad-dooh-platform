@@ -96,9 +96,7 @@ export async function stageDriverClaims(
       isLocked: true,
     };
     type Proof = NonNullable<Awaited<ReturnType<typeof readProof>>>;
-    type Step =
-      | { kind: "invoke" | "claims-staged"; driverId: string }
-      | { kind: "denied" | "reconciliation-required" };
+    type Step = Decision | { kind: "invoke"; driverId: string };
 
     async function transition(proof: Proof, allowClaim: boolean): Promise<Step> {
       return prisma.$transaction(

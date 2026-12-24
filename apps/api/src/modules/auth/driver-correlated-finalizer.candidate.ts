@@ -149,7 +149,11 @@ export async function finalizeCorrelatedDriverRegistration(
             licensePlate,
             // The declared model is not a taxi plate or a verified KYC claim.
             ...(vehicleModel
-              ? { identidadVehicular: { registrationVehicleModel: vehicleModel } }
+              ? {
+                  identidadVehicular: {
+                    registrationVehicleModel: vehicleModel,
+                  },
+                }
               : {}),
             status: BUSINESS_RULES.STATUS.DRIVER.INITIAL,
             subscriptionPaid: false,

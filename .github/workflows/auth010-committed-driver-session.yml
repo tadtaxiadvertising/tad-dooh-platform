@@ -1,0 +1,49 @@
+name: AUTH-010 committed driver session authorization
+on:
+  push:
+    branches: [validation/auth010-committed-driver-session-20261223]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install pinned dependencies
+        run: |
+          set -euo pipefail
+          test "$(pnpm --version)" = "10.34.9"
+          pnpm install --frozen-lockfile
+          pnpm --filter @tad/impact-calculator run build
+      - name: API TypeScript
+        run: pnpm --filter api exec tsc --noEmit
+      - name: Committed driver authorization and existing authentication regressions
+        run: pnpm --filter api test --runInBand --runTestsByPath src/modules/auth/committed-driver-session.spec.ts src/modules/auth/pending-driver-registration-boundary.spec.ts src/modules/auth/driver-phone-session.candidate.spec.ts src/modules/auth/auth.service.login.spec.ts src/modules/auth/guards/supabase-auth.guard.spec.ts
+      - name: Exact committed-source format
+        run: pnpm dlx prettier@3.9.10 --check apps/api/src/modules/auth/committed-driver-session.ts apps/api/src/modules/auth/committed-driver-session.spec.ts apps/api/src/modules/auth/guards/supabase-auth.guard.ts apps/api/src/modules/auth/strategies/jwt.strategy.ts apps/api/src/modules/auth/auth.service.ts apps/api/src/modules/auth/driver-phone-session.candidate.ts
+      - name: Capture exact format patch on failed source check
+        if: failure()
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=(apps/api/src/modules/auth/committed-driver-session.ts apps/api/src/modules/auth/committed-driver-session.spec.ts apps/api/src/modules/auth/guards/supabase-auth.guard.ts apps/api/src/modules/auth/strategies/jwt.strategy.ts apps/api/src/modules/auth/auth.service.ts apps/api/src/modules/auth/driver-phone-session.candidate.ts)
+          pnpm dlx prettier@3.9.10 --write "${files[@]}"
+          git diff --check
+          git diff --binary -- "${files[@]}" > "$RUNNER_TEMP/auth010-format.patch"
+          node <<'NODE'
+          const fs = require("node:fs");
+          const assert = require("node:assert/strict");
+          const patch = fs.readFileSync(process.env.RUNNER_TEMP + "/auth010-format.patch", "utf8");
+          assert.ok(patch.length < 40000);
+          assert.doesNotMatch(patch, /https?:\/\/[^\s\/]+@|-----BEGIN .*PRIVATE KEY-----|_authToken/i);
+          console.log("TAD_AUTH010_FORMAT_PATCH_JSON " + JSON.stringify(patch));
+          NODE

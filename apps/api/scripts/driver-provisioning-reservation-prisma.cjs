@@ -336,9 +336,9 @@ async function verify() {
     });
     await test("AUTH007 receipt failure rolls back driver and retry commits both",async()=>{
       const f=await ready("+18095550117");
-      await sql(`CREATE FUNCTION public.auth007_fixture_reject() RETURNS trigger LANGUAGE plpgsql AS $
+      await sql(`CREATE FUNCTION public.auth007_fixture_reject() RETURNS trigger LANGUAGE plpgsql AS $auth007$
         BEGIN IF NEW."key" = '${f.correlation}' THEN RAISE EXCEPTION 'AUTH007_FIXTURE_FAILURE'; END IF;
-        RETURN NEW; END; $;
+        RETURN NEW; END; $auth007$;
         CREATE TRIGGER auth007_fixture_reject BEFORE UPDATE ON public.idempotency_keys
         FOR EACH ROW EXECUTE FUNCTION public.auth007_fixture_reject();`);
       try {

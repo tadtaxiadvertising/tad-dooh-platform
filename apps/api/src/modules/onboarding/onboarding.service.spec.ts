@@ -567,6 +567,34 @@ describe("Public advertiser single-use attempt reservation", () => {
     expect(ctx.createUser).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    { id: "not-a-uuid" },
+    { email: "other@example.invalid" },
+    { is_anonymous: true },
+    { app_metadata: { role: "ADMIN" } },
+    { app_metadata: { role: "ADVERTISER", tad_onboarding_reservation: "wrong" } },
+    { email_confirmed_at: "2026-01-01T00:00:00Z" },
+  ])("does not bind incompatible creation evidence: %p", async (change) => {
+    const ctx = fixture();
+    ctx.createUser.mockImplementationOnce(async (input) => ({
+      data: {
+        user: {
+          id: "10000000-0000-4000-8000-000000000061",
+          email: input.email,
+          is_anonymous: false,
+          app_metadata: input.app_metadata,
+          ...change,
+        },
+      },
+      error: null,
+    }));
+    await expect(ctx.service.onboardAdvertiser(request, attempt)).rejects.toMatchObject({ status: 409 });
+    expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
+    expect(ctx.deleteUser).not.toHaveBeenCalled();
+    await expect(ctx.otherService.onboardAdvertiser(request, attempt)).rejects.toMatchObject({ status: 409 });
+    expect(ctx.createUser).toHaveBeenCalledTimes(1);
+  });
+
   it("retains the reservation when Auth creation acknowledgement is lost", async () => {
     const ctx = fixture();
     ctx.createUser.mockRejectedValueOnce(new Error("Auth response lost"));

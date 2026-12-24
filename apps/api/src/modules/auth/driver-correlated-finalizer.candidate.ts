@@ -1,6 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import type { SupabaseService } from "../supabase/supabase.service";
 import * as jwt from "jsonwebtoken";
+import { lockDriverClassification } from "./driver-subject-classification.candidate";
 import { BUSINESS_RULES } from "../../common/constants/business-rules";
 import {
   buildDriverRegistrationBinding,
@@ -111,6 +112,10 @@ export async function finalizeCorrelatedDriverRegistration(
           select: { response: true },
         });
         if (!receipt?.response) return { kind: "denied" };
+        const classification = await lockDriverClassification(tx, user.id, binding.correlation);
+        if (!classification || classification.state === "REVOKED") {
+          return { kind: "conflict" };
+        }
 
         if (receipt.response !== createdReceipt) {
           // Exact replay only. Never attach an existing row to a new attempt.
@@ -121,6 +126,8 @@ export async function finalizeCorrelatedDriverRegistration(
           return previous &&
             previous.phone === phone &&
             previous.authUserId === user.id &&
+            classification.state === "BOUND" &&
+            classification.entity_id === previous.id &&
             (receipt.response === linkedReceipt(previous.id) ||
               receipt.response ===
                 JSON.stringify({
@@ -132,6 +139,9 @@ export async function finalizeCorrelatedDriverRegistration(
             : { kind: "conflict" };
         }
 
+        if (classification.state !== "PENDING" || classification.entity_id !== null) {
+          return { kind: "conflict" };
+        }
         const existing = await tx.driver.findUnique({
           where: { authUserId: user.id },
           select: { id: true },
@@ -178,6 +188,15 @@ export async function finalizeCorrelatedDriverRegistration(
           throw new Error("Driver link integrity mismatch");
         }
 
+        const bound = await tx.$executeRaw`
+          UPDATE public.auth_subject_registry
+          SET state = 'BOUND', entity_id = ${driver.id}
+          WHERE auth_subject = CAST(${user.id} AS uuid)
+            AND origin = 'DRIVER_REGISTRATION'
+            AND registration_correlation = ${binding.correlation}
+            AND state = 'PENDING' AND entity_id IS NULL
+        `;
+        if (bound !== 1) throw new Error("Driver classification claim lost");
         const committed = await tx.idempotencyKey.updateMany({
           where: { ...scope, response: createdReceipt },
           data: { response: linkedReceipt(driver.id) },

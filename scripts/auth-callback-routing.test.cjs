@@ -54,6 +54,10 @@ for(const [label,search,options] of [
   ['query upstream error','?error=access_denied&next=/admin/update-password',{}],
   ['hash upstream error','?next=/admin/update-password',{hash:'#error=access_denied&error_description=fixture-private-detail'}],
   ['conflicting recovery and OAuth','?provider=google&next=/admin/update-password',{}],
+  ['duplicate routing parameters','?provider=pkce&next=/admin/update-password&next=/admin/dashboard',{}],
+  ['duplicate provider','?provider=pkce&provider=google&next=/admin/update-password',{}],
+  ['query error code','?error_code=otp_expired&next=/admin/update-password',{}],
+  ['Google cross-portal navigation','?provider=google&next=/advertiser/dashboard',{}],
 ]){
   test('callback rejects '+label,async()=>{
     const r=await exercise(search,options);
@@ -69,5 +73,12 @@ test('existing recovery callback verifies provider identity before exact recover
   const r=await exercise('?next=/admin/update-password');
   assert.deepEqual(r.redirects,['/admin/update-password']);
   assert.deepEqual(r.calls,['getSession',['getUser','fixture-access']]);
+  assert.deepEqual(r.writes,[]);
+});
+
+test('Google callback retains backend authorization before dashboard navigation',async()=>{
+  const r=await exercise('?provider=google&next=/admin/dashboard');
+  assert.equal(r.calls.filter(x=>x==='exchange').length,1);
+  assert.match(r.redirects[0],/^\/admin\/login\?error=/);
   assert.deepEqual(r.writes,[]);
 });

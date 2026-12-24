@@ -3,10 +3,11 @@ import { AuthService } from "./auth.service";
 describe("AuthService bootstrap confirmation authorization", () => {
   const prisma = { user: { findUnique: jest.fn() } };
   const listUsers = jest.fn();
+  const getUserById = jest.fn();
   const updateUserById = jest.fn();
   const supabase = {
     getClient: jest.fn(() => ({
-      auth: { admin: { listUsers, updateUserById } },
+      auth: { admin: { listUsers, getUserById, updateUserById } },
     })),
   };
   const previousSecret = process.env.BOOTSTRAP_SECRET;
@@ -21,6 +22,10 @@ describe("AuthService bootstrap confirmation authorization", () => {
       error: null,
     });
     updateUserById.mockResolvedValue({ error: null });
+    getUserById.mockResolvedValue({
+      data: { user: { id: "supabase-1", email: "admin@example.com" } },
+      error: null,
+    });
   });
 
   afterAll(() => {
@@ -92,6 +97,34 @@ describe("AuthService bootstrap confirmation authorization", () => {
       data: {
         users: [{ id: "supabase-1", email: "admin@example.com", app_metadata }],
       },
+      error: null,
+    });
+    await expect(
+      service().confirmUserByEmail("admin@example.com", "test-only-secret"),
+    ).rejects.toMatchObject({ status: 403 });
+    expect(updateUserById).not.toHaveBeenCalled();
+  });
+
+  it("denies confirmation if the current identity changed since listing", async () => {
+    prisma.user.findUnique.mockResolvedValue({ id: "prisma-admin-1", role: "ADMIN" });
+    getUserById.mockResolvedValue({
+      data: { user: { id: "supabase-1", email: "other@example.com" } },
+      error: null,
+    });
+    await expect(
+      service().confirmUserByEmail("admin@example.com", "test-only-secret"),
+    ).rejects.toMatchObject({ status: 403 });
+    expect(updateUserById).not.toHaveBeenCalled();
+  });
+
+  it("denies confirmation if the fresh identity has a pending marker", async () => {
+    prisma.user.findUnique.mockResolvedValue({ id: "prisma-admin-1", role: "ADMIN" });
+    getUserById.mockResolvedValue({
+      data: { user: {
+        id: "supabase-1",
+        email: "admin@example.com",
+        app_metadata: { tad_driver_activation: "a".repeat(64) },
+      } },
       error: null,
     });
     await expect(

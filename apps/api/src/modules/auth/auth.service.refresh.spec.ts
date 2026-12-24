@@ -6,16 +6,50 @@ describe("AuthService login token refresh security", () => {
   const entity = "10000000-0000-4000-8000-000000000052";
   const sessionId = "10000000-0000-4000-8000-000000000053";
   function signed(meta: Record<string, unknown>) {
-    return jwt.sign({ sub: subject, session_id: sessionId, role: "authenticated",
-      aud: "authenticated", app_metadata: meta }, "synthetic-password-refresh-only", { expiresIn: "5m" });
+    return jwt.sign(
+      {
+        sub: subject,
+        session_id: sessionId,
+        role: "authenticated",
+        aud: "authenticated",
+        app_metadata: meta,
+      },
+      "synthetic-password-refresh-only",
+      { expiresIn: "5m" },
+    );
   }
   function initial(meta: Record<string, unknown>) {
-    const user = { id: subject, email: "adv@example.com", is_anonymous: false, app_metadata: meta };
-    return { data: { user, session: { user, access_token: signed(meta), refresh_token: "old-refresh" } }, error: null };
+    const user = {
+      id: subject,
+      email: "adv@example.com",
+      is_anonymous: false,
+      app_metadata: meta,
+    };
+    return {
+      data: {
+        user,
+        session: {
+          user,
+          access_token: signed(meta),
+          refresh_token: "old-refresh",
+        },
+      },
+      error: null,
+    };
   }
   function refreshed(meta: Record<string, unknown>) {
     const user = { ...initial(meta).data.user };
-    return { data: { user, session: { user, access_token: signed(meta), refresh_token: "new-refresh" } }, error: null };
+    return {
+      data: {
+        user,
+        session: {
+          user,
+          access_token: signed(meta),
+          refresh_token: "new-refresh",
+        },
+      },
+      error: null,
+    };
   }
   const prisma = {
     user: { findUnique: jest.fn() },
@@ -46,7 +80,9 @@ describe("AuthService login token refresh security", () => {
     prisma.driver.findFirst.mockResolvedValue(null);
     anonClient.auth.signInWithPassword.mockResolvedValue(initial({}));
     anonClient.auth.getUser.mockResolvedValue({
-      data: { user: initial({ role: "ADVERTISER", entityId: entity }).data.user },
+      data: {
+        user: initial({ role: "ADVERTISER", entityId: entity }).data.user,
+      },
       error: null,
     });
     adminUpdate.mockResolvedValue({ error: null });
@@ -93,7 +129,9 @@ describe("AuthService login token refresh security", () => {
   const correlation = "b".repeat(64);
 
   function correlatedLogin() {
-    anonClient.auth.signInWithPassword.mockResolvedValue(initial({ tad_onboarding_reservation: correlation }));
+    anonClient.auth.signInWithPassword.mockResolvedValue(
+      initial({ tad_onboarding_reservation: correlation }),
+    );
   }
 
   const receipt = {
@@ -133,8 +171,15 @@ describe("AuthService login token refresh security", () => {
   it("allows a correlated login only for its committed advertiser", async () => {
     correlatedLogin();
     prisma.idempotencyKey.findUnique.mockResolvedValue(receipt);
-    const response = refreshed({ role: "ADVERTISER", entityId: entity, tad_onboarding_reservation: correlation });
-    anonClient.auth.getUser.mockResolvedValue({ data: { user: response.data.user }, error: null });
+    const response = refreshed({
+      role: "ADVERTISER",
+      entityId: entity,
+      tad_onboarding_reservation: correlation,
+    });
+    anonClient.auth.getUser.mockResolvedValue({
+      data: { user: response.data.user },
+      error: null,
+    });
     anonClient.auth.refreshSession.mockResolvedValue(response);
     const result = await service().login({
       email: "adv@example.com",

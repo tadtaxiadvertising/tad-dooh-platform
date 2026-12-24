@@ -57,7 +57,9 @@ describe("Password login session continuity", () => {
     };
     const signInWithPassword = jest.fn().mockResolvedValue(initial);
     const refreshSession = jest.fn().mockResolvedValue(refreshed);
-    const getUser = jest.fn().mockResolvedValue({ data: { user }, error: null });
+    const getUser = jest
+      .fn()
+      .mockResolvedValue({ data: { user }, error: null });
     const updateUserById = jest.fn().mockResolvedValue({ error: null });
     const createIsolatedAnonClient = jest.fn(() => ({
       auth: { signInWithPassword, getUser, refreshSession },
@@ -74,12 +76,25 @@ describe("Password login session continuity", () => {
         createIsolatedAnonClient,
         getClient: () => ({ auth: { admin: { updateUserById } } }),
       },
-      logger: { log: jest.fn(), warn: jest.fn(), debug: jest.fn(), error: jest.fn() },
+      logger: {
+        log: jest.fn(),
+        warn: jest.fn(),
+        debug: jest.fn(),
+        error: jest.fn(),
+      },
     });
     return {
-      original, next, initial, refreshed, prisma, getUser, refreshSession,
-      updateUserById, createIsolatedAnonClient,
-      run: () => service.login({ email: user.email, password: "synthetic-password" }),
+      original,
+      next,
+      initial,
+      refreshed,
+      prisma,
+      getUser,
+      refreshSession,
+      updateUserById,
+      createIsolatedAnonClient,
+      run: () =>
+        service.login({ email: user.email, password: "synthetic-password" }),
     };
   }
 
@@ -100,11 +115,14 @@ describe("Password login session continuity", () => {
     { app_metadata: { role: "ADMIN", entityId: entity } },
     { app_metadata: { role: "ADVERTISER", entityId: other } },
   ];
-  it.each(changedClaims)("denies mismatched renewed claims: %p", async (change) => {
-    const f = fixture();
-    f.refreshed.data.session.access_token = sign(change);
-    await expect(f.run()).rejects.toMatchObject({ status: 403 });
-  });
+  it.each(changedClaims)(
+    "denies mismatched renewed claims: %p",
+    async (change) => {
+      const f = fixture();
+      f.refreshed.data.session.access_token = sign(change);
+      await expect(f.run()).rejects.toMatchObject({ status: 403 });
+    },
+  );
 
   it("denies a changed subject in the initial session before metadata mutation", async () => {
     const f = fixture();
@@ -117,7 +135,10 @@ describe("Password login session continuity", () => {
   it("denies uncommitted driver before issuing metadata or credentials", async () => {
     const f = fixture();
     f.prisma.advertiser.findUnique.mockResolvedValue(null);
-    f.prisma.driver.findUnique.mockResolvedValue({ id: entity, authUserId: subject });
+    f.prisma.driver.findUnique.mockResolvedValue({
+      id: entity,
+      authUserId: subject,
+    });
     await expect(f.run()).rejects.toMatchObject({ status: 403 });
     expect(f.updateUserById).not.toHaveBeenCalled();
     expect(f.refreshSession).not.toHaveBeenCalled();
@@ -127,7 +148,8 @@ describe("Password login session continuity", () => {
     const f = fixture();
     f.getUser.mockResolvedValueOnce({ data: { user }, error: null });
     f.getUser.mockResolvedValueOnce({
-      data: { user: { ...user, id: other } }, error: null,
+      data: { user: { ...user, id: other } },
+      error: null,
     });
     await expect(f.run()).rejects.toMatchObject({ status: 403 });
   });

@@ -67,7 +67,8 @@ export function matchesInitialPasswordSession(
       (claims.app_metadata?.role ?? null) === (meta?.role ?? null) &&
       (claims.app_metadata?.entityId ?? null) === (meta?.entityId ?? null) &&
       (sessionUser.app_metadata?.role ?? null) === (meta?.role ?? null) &&
-      (sessionUser.app_metadata?.entityId ?? null) === (meta?.entityId ?? null) &&
+      (sessionUser.app_metadata?.entityId ?? null) ===
+        (meta?.entityId ?? null) &&
       typeof refreshToken === "string" &&
       refreshToken.length > 0 &&
       refreshToken.length <= 8192

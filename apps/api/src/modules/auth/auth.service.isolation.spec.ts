@@ -34,16 +34,26 @@ describe("Request-scoped Auth clients", () => {
       email: label + "@example.invalid",
       is_anonymous: false,
       app_metadata: authorized
-        ? { role: "ADVERTISER", entityId: "30000000-0000-4000-8000-00000000000" + n }
+        ? {
+            role: "ADVERTISER",
+            entityId: "30000000-0000-4000-8000-00000000000" + n,
+          }
         : {},
     };
   }
   function passwordToken(label: string, authorized: boolean) {
     const user = passwordUser(label, authorized);
-    return jwt.sign({
-      sub: user.id, session_id: user.id, role: "authenticated",
-      aud: "authenticated", app_metadata: user.app_metadata,
-    }, "synthetic-isolation-only", { expiresIn: "5m" });
+    return jwt.sign(
+      {
+        sub: user.id,
+        session_id: user.id,
+        role: "authenticated",
+        aud: "authenticated",
+        app_metadata: user.app_metadata,
+      },
+      "synthetic-isolation-only",
+      { expiresIn: "5m" },
+    );
   }
   function fixture() {
     const arrivals: Array<() => void> = [];
@@ -119,7 +129,8 @@ describe("Request-scoped Auth clients", () => {
               id:
                 where.email === oauthUser.email
                   ? oauthEntity
-                  : passwordUser(where.email.split("@")[0], true).app_metadata.entityId,
+                  : passwordUser(where.email.split("@")[0], true).app_metadata
+                      .entityId,
               status: "ACTIVE",
             }),
           ),

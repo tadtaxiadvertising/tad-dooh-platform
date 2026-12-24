@@ -190,7 +190,9 @@ export class AuthService {
       // A generic email login cannot produce a committed DRIVER session.
       // The dedicated driver flow owns the activation correlation.
       if (role === "DRIVER") {
-        throw new ForbiddenException("Identity requires individual reconciliation");
+        throw new ForbiddenException(
+          "Identity requires individual reconciliation",
+        );
       }
       if (
         !matchesInitialPasswordSession(
@@ -207,7 +209,8 @@ export class AuthService {
         subject: userId,
         role,
         entityId,
-        advertiserCorrelation: data.user.app_metadata?.tad_onboarding_reservation,
+        advertiserCorrelation:
+          data.user.app_metadata?.tad_onboarding_reservation,
       };
 
       // 3. Inyectar Custom Claims en app_metadata SYNCHRONOUSLY before returning token

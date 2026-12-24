@@ -1,0 +1,54 @@
+name: AUTH-012 atomic subject classification
+on:
+  push:
+    branches: [validation/auth012-atomic-subject-classification-20261224]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install pinned dependencies
+        run: |
+          set -euo pipefail
+          test "$(pnpm --version)" = "10.34.9"
+          pnpm install --frozen-lockfile
+          pnpm --filter @tad/impact-calculator run build
+      - name: API TypeScript and fixture syntax
+        run: |
+          node --check apps/api/scripts/driver-provisioning-reservation-prisma.cjs
+          pnpm --filter api exec tsc --noEmit
+      - name: Atomic classification and existing contracts on disposable PostgreSQL
+        timeout-minutes: 6
+        run: node apps/api/scripts/driver-provisioning-reservation-prisma.cjs --isolated-docker
+      - name: Existing authorization regressions
+        run: pnpm --filter api test --runInBand --runTestsByPath src/modules/auth/committed-driver-session.spec.ts src/modules/auth/pending-driver-registration-boundary.spec.ts src/modules/auth/driver-phone-session.candidate.spec.ts
+      - name: Exact source formatting
+        run: pnpm dlx prettier@3.9.10 --check apps/api/src/modules/auth/driver-subject-classification.candidate.ts apps/api/src/modules/auth/driver-provisioning-reservation.candidate.ts apps/api/src/modules/auth/driver-provisioning-recovery.candidate.ts apps/api/src/modules/auth/driver-correlated-finalizer.candidate.ts
+      - name: Capture exact formatting patch on failed source check
+        if: failure()
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=(apps/api/src/modules/auth/driver-subject-classification.candidate.ts apps/api/src/modules/auth/driver-provisioning-reservation.candidate.ts apps/api/src/modules/auth/driver-provisioning-recovery.candidate.ts apps/api/src/modules/auth/driver-correlated-finalizer.candidate.ts)
+          pnpm dlx prettier@3.9.10 --write "${files[@]}"
+          git diff --check
+          git diff --binary -- "${files[@]}" > "$RUNNER_TEMP/auth012-format.patch"
+          node <<'NODE'
+          const fs = require("node:fs");
+          const assert = require("node:assert/strict");
+          const patch = fs.readFileSync(process.env.RUNNER_TEMP + "/auth012-format.patch", "utf8");
+          assert.ok(patch.length < 32000);
+          assert.doesNotMatch(patch, /https?:\/\/[^\s\/]+@|-----BEGIN .*PRIVATE KEY-----|_authToken/i);
+          console.log("TAD_AUTH012_FORMAT_PATCH_JSON " + JSON.stringify(patch));
+          NODE

@@ -1,5 +1,6 @@
 import { createHash, createHmac } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
+import { recordClassifiedDriverReceipt } from "./driver-subject-classification.candidate";
 
 const namespace = "public-driver-onboarding:single-use:v1";
 const path = "/onboarding/driver";
@@ -96,7 +97,7 @@ export function buildDriverRegistrationBinding(
  * proof, finalization and claims activation are independent release gates.
  */
 export async function beginDriverProvisioning(
-  prisma: Pick<PrismaClient, "idempotencyKey">,
+  prisma: Pick<PrismaClient, "idempotencyKey" | "$transaction">,
   provider: DriverProvisioningPort,
   bindingKey: Buffer,
   input: Input,
@@ -147,26 +148,21 @@ export async function beginDriverProvisioning(
 
     // Internal evidence of creation only, not ownership or confirmation.
     // Keep the lock until a future verified finalization commits the link.
-    const recorded = await prisma.idempotencyKey.updateMany({
-      where: {
+    const recorded = await recordClassifiedDriverReceipt(
+      prisma,
+      {
         key: correlation,
         driverId: namespace,
         path,
         method: "POST",
         requestHash,
         isLocked: true,
-        response: null,
       },
-      data: {
-        response: JSON.stringify({
-          state: "AUTH_CREATED",
-          authUserId: created.authUserId,
-        }),
-      },
-    });
+      created.authUserId,
+    );
     return {
       kind:
-        recorded.count === 1
+        recorded
           ? "awaiting-phone-verification"
           : "reconciliation-required",
     };

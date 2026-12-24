@@ -44,7 +44,9 @@ describe("OAuth issued-session continuity", () => {
       },
       error: null,
     };
-    const getUser = jest.fn().mockResolvedValue({ data: { user }, error: null });
+    const getUser = jest
+      .fn()
+      .mockResolvedValue({ data: { user }, error: null });
     const refreshSession = jest.fn().mockResolvedValue(response);
     const updateUserById = jest.fn().mockResolvedValue({ error: null });
     const createIsolatedAnonClient = jest.fn(() => ({
@@ -60,17 +62,31 @@ describe("OAuth issued-session continuity", () => {
         user: { findUnique: jest.fn().mockResolvedValue(null) },
         driver: { findUnique: jest.fn().mockResolvedValue(null) },
         advertiser: {
-          findUnique: jest.fn().mockResolvedValue({ id: entity, status: "ACTIVE" }),
+          findUnique: jest
+            .fn()
+            .mockResolvedValue({ id: entity, status: "ACTIVE" }),
         },
       },
-      logger: { log: jest.fn(), warn: jest.fn(), debug: jest.fn(), error: jest.fn() },
+      logger: {
+        log: jest.fn(),
+        warn: jest.fn(),
+        debug: jest.fn(),
+        error: jest.fn(),
+      },
     });
     return {
-      original, next, response, refreshSession, getUser, updateUserById,
+      original,
+      next,
+      response,
+      refreshSession,
+      getUser,
+      updateUserById,
       createIsolatedAnonClient,
       run: (access_token = original, refresh_token?: string) =>
         service.exchangeOAuth({
-          access_token, refresh_token, intended_role: OAuthPortalRole.ADVERTISER,
+          access_token,
+          refresh_token,
+          intended_role: OAuthPortalRole.ADVERTISER,
         }),
     };
   }
@@ -90,7 +106,7 @@ describe("OAuth issued-session continuity", () => {
     { aud: "other" },
     { app_metadata: { role: "ADMIN", entityId: entity } },
     { app_metadata: { role: "ADVERTISER", entityId: other } },
-  ])("rejects incompatible unchanged access token: %p", async change => {
+  ])("rejects incompatible unchanged access token: %p", async (change) => {
     const f = fixture();
     await expect(f.run(sign(change))).rejects.toMatchObject({ status: 403 });
     expect(f.refreshSession).not.toHaveBeenCalled();
@@ -112,11 +128,16 @@ describe("OAuth issued-session continuity", () => {
     { sub: other },
     { session_id: other },
     { app_metadata: { role: "ADMIN", entityId: entity } },
-  ])("rejects credentials rotated for a different authorization: %p", async change => {
-    const f = fixture();
-    f.response.data.session.access_token = sign(change);
-    await expect(f.run(f.original, "caller-fixture")).rejects.toMatchObject({ status: 403 });
-    expect(f.refreshSession).toHaveBeenCalledTimes(1);
-    expect(f.updateUserById).not.toHaveBeenCalled();
-  });
+  ])(
+    "rejects credentials rotated for a different authorization: %p",
+    async (change) => {
+      const f = fixture();
+      f.response.data.session.access_token = sign(change);
+      await expect(f.run(f.original, "caller-fixture")).rejects.toMatchObject({
+        status: 403,
+      });
+      expect(f.refreshSession).toHaveBeenCalledTimes(1);
+      expect(f.updateUserById).not.toHaveBeenCalled();
+    },
+  );
 });

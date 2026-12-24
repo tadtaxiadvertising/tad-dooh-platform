@@ -30,22 +30,3 @@ jobs:
         run: pnpm --filter api test --runInBand --runTestsByPath src/modules/auth/auth.service.oauth-continuity.spec.ts src/modules/auth/auth.service.oauth-refresh.spec.ts src/modules/auth/auth.service.oauth-verification.spec.ts src/modules/auth/generic-role-boundary.spec.ts src/modules/auth/auth.service.isolation.spec.ts src/modules/auth/verified-session-renewal.candidate.spec.ts src/modules/auth/pending-driver-registration-boundary.spec.ts src/modules/auth/committed-driver-session.spec.ts src/modules/auth/auth.service.refresh.spec.ts src/modules/auth/auth.service.login.spec.ts
       - name: Exact source formatting
         run: pnpm dlx prettier@3.9.10 --check apps/api/src/modules/auth/auth.service.ts apps/api/src/modules/auth/auth.service.oauth-continuity.spec.ts apps/api/src/modules/auth/auth.service.oauth-refresh.spec.ts apps/api/src/modules/auth/auth.service.isolation.spec.ts apps/api/src/modules/auth/generic-role-boundary.spec.ts apps/api/src/modules/auth/verified-session-renewal.candidate.ts
-      - name: Capture stable exact formatter output
-        if: failure()
-        shell: bash
-        run: |
-          set -euo pipefail
-          files=(apps/api/src/modules/auth/auth.service.ts apps/api/src/modules/auth/auth.service.oauth-continuity.spec.ts apps/api/src/modules/auth/auth.service.oauth-refresh.spec.ts apps/api/src/modules/auth/auth.service.isolation.spec.ts apps/api/src/modules/auth/generic-role-boundary.spec.ts apps/api/src/modules/auth/verified-session-renewal.candidate.ts)
-          pnpm dlx prettier@3.9.10 --write "${files[@]}"
-          pnpm dlx prettier@3.9.10 --check "${files[@]}" || pnpm dlx prettier@3.9.10 --write "${files[@]}"
-          pnpm dlx prettier@3.9.10 --check "${files[@]}"
-          git diff --check
-          git diff --binary -- "${files[@]}" > "$RUNNER_TEMP/oauth-continuity-format.patch"
-          node <<'NODE'
-          const fs = require("node:fs");
-          const assert = require("node:assert/strict");
-          const patch = fs.readFileSync(process.env.RUNNER_TEMP + "/oauth-continuity-format.patch", "utf8");
-          assert.ok(patch.length < 32000);
-          assert.doesNotMatch(patch, /https?:\/\/[^\s\/]+@|-----BEGIN .*PRIVATE KEY-----|_authToken/i);
-          console.log("TAD_OAUTH_CONTINUITY_FORMAT_PATCH_JSON " + JSON.stringify(patch));
-          NODE

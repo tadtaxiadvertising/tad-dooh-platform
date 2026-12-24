@@ -642,9 +642,7 @@ export class AuthService {
       authorization,
     );
     if ((claimsChanged || !accessMatches) && !dto.refresh_token) {
-      throw new ForbiddenException(
-        "Se requiere renovar la sesión autorizada.",
-      );
+      throw new ForbiddenException("Se requiere renovar la sesión autorizada.");
     }
     if (claimsChanged) {
       const { error: updateError } = await this.supabaseService

@@ -7,9 +7,25 @@ describe("Request-scoped Auth clients", () => {
   const oauthEntity = "10000000-0000-4000-8000-000000000032";
   const sessionId = "10000000-0000-4000-8000-000000000033";
   const oauthMeta = { role: "ADVERTISER", entityId: oauthEntity };
-  const oauthUser = { id: oauthSubject, email: "oauth@example.invalid", is_anonymous: false, app_metadata: oauthMeta };
+  const oauthUser = {
+    id: oauthSubject,
+    email: "oauth@example.invalid",
+    is_anonymous: false,
+    app_metadata: oauthMeta,
+  };
   function signed(jti: string) {
-    return jwt.sign({ sub: oauthSubject, session_id: sessionId, role: "authenticated", aud: "authenticated", app_metadata: oauthMeta, jti }, "synthetic-isolation-only", { expiresIn: "5m" });
+    return jwt.sign(
+      {
+        sub: oauthSubject,
+        session_id: sessionId,
+        role: "authenticated",
+        aud: "authenticated",
+        app_metadata: oauthMeta,
+        jti,
+      },
+      "synthetic-isolation-only",
+      { expiresIn: "5m" },
+    );
   }
   function fixture() {
     const arrivals: Array<() => void> = [];
@@ -82,7 +98,10 @@ describe("Request-scoped Auth clients", () => {
         advertiser: {
           findUnique: jest.fn(
             async ({ where }: { where: { email: string } }) => ({
-              id: where.email === oauthUser.email ? oauthEntity : "entity-" + where.email.split("@")[0],
+              id:
+                where.email === oauthUser.email
+                  ? oauthEntity
+                  : "entity-" + where.email.split("@")[0],
               status: "ACTIVE",
             }),
           ),
@@ -135,9 +154,18 @@ describe("Request-scoped Auth clients", () => {
     const next = signed("renewed");
     const isolated = {
       signInWithPassword: jest.fn(),
-      getUser: jest.fn().mockResolvedValue({ data: { user: oauthUser }, error: null }),
+      getUser: jest
+        .fn()
+        .mockResolvedValue({ data: { user: oauthUser }, error: null }),
       refreshSession: jest.fn().mockResolvedValue({
-        data: { user: oauthUser, session: { user: oauthUser, access_token: next, refresh_token: "renewed-oauth" } },
+        data: {
+          user: oauthUser,
+          session: {
+            user: oauthUser,
+            access_token: next,
+            refresh_token: "renewed-oauth",
+          },
+        },
         error: null,
       }),
     };

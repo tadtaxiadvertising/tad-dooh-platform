@@ -7,7 +7,17 @@ describe("Generic session role containment", () => {
   const sessionId = "10000000-0000-4000-8000-000000000022";
   const newEntity = "10000000-0000-4000-8000-000000000023";
   function signed(meta: Record<string, unknown>) {
-    return jwt.sign({ sub: subject, session_id: sessionId, role: "authenticated", aud: "authenticated", app_metadata: meta }, "synthetic-role-boundary-only", { expiresIn: "5m" });
+    return jwt.sign(
+      {
+        sub: subject,
+        session_id: sessionId,
+        role: "authenticated",
+        aud: "authenticated",
+        app_metadata: meta,
+      },
+      "synthetic-role-boundary-only",
+      { expiresIn: "5m" },
+    );
   }
   function fixture(
     metadata: Record<string, unknown>,

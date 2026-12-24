@@ -8,13 +8,25 @@ describe("OAuth exchange claims refresh", () => {
   const adminSubject = "10000000-0000-4000-8000-000000000013";
   const sessionId = "10000000-0000-4000-8000-000000000014";
   function signed(metadata: Record<string, unknown>, sub = subject) {
-    return jwt.sign({
-      sub, session_id: sessionId, role: "authenticated",
-      aud: "authenticated", app_metadata: metadata,
-    }, "synthetic-oauth-refresh-only", { expiresIn: "5m" });
+    return jwt.sign(
+      {
+        sub,
+        session_id: sessionId,
+        role: "authenticated",
+        aud: "authenticated",
+        app_metadata: metadata,
+      },
+      "synthetic-oauth-refresh-only",
+      { expiresIn: "5m" },
+    );
   }
   function authorizedUser(metadata: Record<string, unknown>) {
-    return { id: subject, email: "adv@example.com", is_anonymous: false, app_metadata: metadata };
+    return {
+      id: subject,
+      email: "adv@example.com",
+      is_anonymous: false,
+      app_metadata: metadata,
+    };
   }
   const authorized = authorizedUser({ role: "ADVERTISER", entityId: entity });
   const getUser = jest.fn();
@@ -68,7 +80,10 @@ describe("OAuth exchange claims refresh", () => {
       status: "PENDING_REVIEW",
     });
     updateUserById.mockImplementation(async (_id, { app_metadata }) => {
-      getUser.mockResolvedValue({ data: { user: authorizedUser(app_metadata) }, error: null });
+      getUser.mockResolvedValue({
+        data: { user: authorizedUser(app_metadata) },
+        error: null,
+      });
       return { error: null };
     });
   });
@@ -215,7 +230,11 @@ describe("OAuth exchange claims refresh", () => {
   it("allows the matching committed correlated advertiser", async () => {
     correlatedIdentity();
     prisma.idempotencyKey.findUnique.mockResolvedValue(committed);
-    const access = signed({ role: "ADVERTISER", entityId: entity, tad_onboarding_reservation: correlation });
+    const access = signed({
+      role: "ADVERTISER",
+      entityId: entity,
+      tad_onboarding_reservation: correlation,
+    });
     const result = await service().exchangeOAuth({
       access_token: access,
       intended_role: OAuthPortalRole.ADVERTISER,

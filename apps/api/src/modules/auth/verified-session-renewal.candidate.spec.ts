@@ -45,7 +45,9 @@ describe("Verified business-session renewal prerequisite", () => {
       app_metadata: { ...metadata, role: "GUEST", entityId: null },
     });
     const next = sign();
-    const getUser = jest.fn().mockResolvedValue({ data: { user }, error: null });
+    const getUser = jest
+      .fn()
+      .mockResolvedValue({ data: { user }, error: null });
     const response = {
       data: {
         user,
@@ -74,7 +76,12 @@ describe("Verified business-session renewal prerequisite", () => {
       refreshSession,
       createIsolatedAnonClient,
       run: (access: unknown = original, refresh: unknown = "fixture-refresh") =>
-        renewVerifiedBusinessSession(provider as never, access, refresh, expected),
+        renewVerifiedBusinessSession(
+          provider as never,
+          access,
+          refresh,
+          expected,
+        ),
     };
   }
 
@@ -94,11 +101,19 @@ describe("Verified business-session renewal prerequisite", () => {
 
   it.each([
     { subject, role: "ADMIN", entityId: null } as const,
-    { subject, role: "DRIVER", entityId: entity, driverCorrelation: correlation } as const,
-  ])("preserves supported authorization representations: %p", async expected => {
-    const f = fixture(expected);
-    expect((await f.run()).kind).toBe("verified");
-  });
+    {
+      subject,
+      role: "DRIVER",
+      entityId: entity,
+      driverCorrelation: correlation,
+    } as const,
+  ])(
+    "preserves supported authorization representations: %p",
+    async (expected) => {
+      const f = fixture(expected);
+      expect((await f.run()).kind).toBe("verified");
+    },
+  );
 
   it.each([
     { sub: other },
@@ -106,11 +121,14 @@ describe("Verified business-session renewal prerequisite", () => {
     { role: "service_role" },
     { aud: "other" },
     { purpose: "pairing" },
-  ])("rejects renewed token with changed session claims: %p", async change => {
-    const f = fixture();
-    f.response.data.session.access_token = f.sign(change);
-    expect(await f.run()).toEqual({ kind: "denied" });
-  });
+  ])(
+    "rejects renewed token with changed session claims: %p",
+    async (change) => {
+      const f = fixture();
+      f.response.data.session.access_token = f.sign(change);
+      expect(await f.run()).toEqual({ kind: "denied" });
+    },
+  );
 
   it.each([
     { role: "ADMIN" },
@@ -118,7 +136,7 @@ describe("Verified business-session renewal prerequisite", () => {
     { tad_onboarding_reservation: undefined },
     { tad_driver_registration: correlation },
     { tad_driver_activation: correlation },
-  ])("rejects renewed authorization metadata mismatch: %p", async change => {
+  ])("rejects renewed authorization metadata mismatch: %p", async (change) => {
     const f = fixture();
     f.response.data.session.access_token = f.sign({
       app_metadata: { ...f.metadata, ...change },

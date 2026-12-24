@@ -2,8 +2,7 @@ import * as jwt from "jsonwebtoken";
 import type { User } from "@supabase/supabase-js";
 import type { SupabaseService } from "../supabase/supabase.service";
 
-const uuid =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 type Expected = {
   subject: string;

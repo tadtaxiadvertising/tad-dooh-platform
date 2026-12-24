@@ -30,19 +30,3 @@ jobs:
         run: pnpm --filter api test --runInBand --runTestsByPath src/modules/auth/verified-session-renewal.candidate.spec.ts src/modules/auth/driver-phone-session.candidate.spec.ts src/modules/auth/committed-driver-session.spec.ts
       - name: Exact source formatting
         run: pnpm dlx prettier@3.9.10 --check "apps/api/src/modules/auth/verified-session-renewal.candidate*.ts"
-      - name: Capture exact formatting patch if needed
-        if: failure()
-        shell: bash
-        run: |
-          set -euo pipefail
-          pnpm dlx prettier@3.9.10 --write "apps/api/src/modules/auth/verified-session-renewal.candidate*.ts"
-          git diff --check
-          git diff --binary -- apps/api/src/modules/auth/verified-session-renewal.candidate.ts apps/api/src/modules/auth/verified-session-renewal.candidate.spec.ts > "$RUNNER_TEMP/renewal-format.patch"
-          node <<'NODE'
-          const fs = require("node:fs");
-          const assert = require("node:assert/strict");
-          const patch = fs.readFileSync(process.env.RUNNER_TEMP + "/renewal-format.patch", "utf8");
-          assert.ok(patch.length < 20000);
-          assert.doesNotMatch(patch, /https?:\/\/[^\s\/]+@|-----BEGIN .*PRIVATE KEY-----|_authToken/i);
-          console.log("TAD_RENEWAL_FORMAT_PATCH_JSON " + JSON.stringify(patch));
-          NODE

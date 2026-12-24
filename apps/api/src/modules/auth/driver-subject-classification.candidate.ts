@@ -45,6 +45,17 @@ export async function recordClassifiedDriverReceipt(
   scope: Scope,
   authUserId: string,
 ): Promise<boolean> {
+  if (
+    !/^[a-f0-9]{64}$/.test(scope.key) ||
+    !/^[a-f0-9]{64}$/.test(scope.requestHash) ||
+    scope.driverId !== "public-driver-onboarding:single-use:v1" ||
+    scope.path !== "/onboarding/driver" ||
+    scope.method !== "POST" ||
+    scope.isLocked !== true ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(authUserId)
+  ) {
+    return false;
+  }
   const response = JSON.stringify({ state: "AUTH_CREATED", authUserId });
   return prisma.$transaction(
     async (tx) => {

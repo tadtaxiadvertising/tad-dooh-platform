@@ -77,6 +77,29 @@ describe("AuthService bootstrap confirmation authorization", () => {
     );
   });
 
+  it.each([
+    { tad_driver_registration: "a".repeat(64) },
+    { tad_driver_activation: "a".repeat(64) },
+    { tad_onboarding_reservation: "a".repeat(64) },
+    { role: "DRIVER", entityId: "other-entity" },
+    { role: "ADMIN", entityId: "other-entity" },
+  ])("does not confirm protected or incompatible identity: %p", async (app_metadata) => {
+    prisma.user.findUnique.mockResolvedValue({
+      id: "prisma-admin-1",
+      role: "ADMIN",
+    });
+    listUsers.mockResolvedValue({
+      data: {
+        users: [{ id: "supabase-1", email: "admin@example.com", app_metadata }],
+      },
+      error: null,
+    });
+    await expect(
+      service().confirmUserByEmail("admin@example.com", "test-only-secret"),
+    ).rejects.toMatchObject({ status: 403 });
+    expect(updateUserById).not.toHaveBeenCalled();
+  });
+
   it("rejects invalid bootstrap secret before database access", async () => {
     await expect(
       service().confirmUserByEmail("admin@example.com", "wrong-secret"),

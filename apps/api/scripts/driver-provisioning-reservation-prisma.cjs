@@ -101,6 +101,12 @@ async function verify() {
     { cwd: api, env: { ...process.env, DATABASE_URL: url.href }, timeout: 60000,
       maxBuffer: 4 * 1024 * 1024 });
     await sql(selectFixtureDDL(diff.stdout));
+    await sql("CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;");
+    await sql(fs.readFileSync(path.join(api,"prisma/candidates/auth-subject-registry.sql"),"utf8"));
+    const classification = async subject => (await second.$queryRaw`
+      SELECT origin, registration_correlation, state, entity_id
+      FROM public.auth_subject_registry WHERE auth_subject=CAST(${subject} AS uuid)
+    `)[0] || null;
 
     require("reflect-metadata");
     require("ts-node").register({ transpileOnly: true, project: path.join(api, "tsconfig.json") });
@@ -170,15 +176,23 @@ async function verify() {
       assert.equal(provider.calls.length,0);
     });
     await test("receipt write failure never repeats provider creation", async () => {
-      const data = input(), provider = fixtureProvider();
-      const broken = {idempotencyKey:{
-        createMany:args=>first.idempotencyKey.createMany(args),
-        updateMany:async()=>{throw new Error("fixture receipt failure");}
-      }};
+      const data = input(), id = randomUUID();
+      const provider = fixtureProvider(async args=>({kind:"created",authUserId:id,correlation:args.correlation}));
+      const broken = {
+        idempotencyKey: {createMany:args=>first.idempotencyKey.createMany(args)},
+        $transaction: (fn,options)=>first.$transaction(tx=>fn(new Proxy(tx,{
+          get(target,key){
+            if(key==="idempotencyKey") return {findFirst:args=>tx.idempotencyKey.findFirst(args),
+              updateMany:async()=>{throw new Error("fixture receipt failure");}};
+            const value=Reflect.get(target,key); return typeof value==="function"?value.bind(target):value;
+          }
+        })),options)
+      };
       assert.deepEqual(await run(broken,provider,data),{kind:"reconciliation-required"});
       assert.deepEqual(await run(second,provider,data),{kind:"reconciliation-required"});
       assert.equal(provider.calls.length,1);
       assert.equal((await second.idempotencyKey.findUniqueOrThrow({where:{key:provider.calls[0].correlation}})).response,null);
+      assert.equal(await classification(id),null);
     });
     await test("mismatched provider correlation fails closed", async () => {
       const data = input(), provider = fixtureProvider(async()=>({kind:"created",authUserId:randomUUID(),correlation:"wrong"}));
@@ -255,10 +269,10 @@ async function verify() {
     });
     await test("AUTH005 lost receipt commit acknowledgement is recoverable",async()=>{
       const f=await uncertain();
-      const lost={idempotencyKey:{updateMany:async args=>{
-        await first.idempotencyKey.updateMany(args);
+      const lost={$transaction:async (...args)=>{
+        await first.$transaction(...args);
         throw new Error("fixture receipt commit acknowledgement lost");
-      }}};
+      }};
       assert.deepEqual(await f.call(lost),{kind:"reconciliation-required"});
       assert.deepEqual(await f.call(second),{kind:"receipt-recovered"});
       assert.equal(f.provider.calls.length,1);
@@ -345,6 +359,7 @@ async function verify() {
         assert.deepEqual(await f.finish(first),{kind:"retry-required"});
         assert.equal(await second.driver.count({where:{authUserId:f.id}}),0);
         assert.equal(JSON.parse((await f.receipt()).response).state,"AUTH_CREATED");
+        assert.deepEqual(await classification(f.id),{origin:"DRIVER_REGISTRATION",registration_correlation:f.correlation,state:"PENDING",entity_id:null});
       } finally {
         await sql("DROP TRIGGER auth007_fixture_reject ON public.idempotency_keys; DROP FUNCTION public.auth007_fixture_reject();");
       }
@@ -547,6 +562,60 @@ async function verify() {
       assert.equal(f.calls.length,0);
       assert.equal(JSON.parse((await f.receipt()).response).state,"CLAIMS_UPDATE_UNKNOWN");
     });
+    await test("AUTH012 provider creation records subject and receipt together",async()=>{
+      const data=input(),id=randomUUID();
+      const provider=fixtureProvider(async args=>({kind:"created",authUserId:id,correlation:args.correlation}));
+      assert.deepEqual(await run(first,provider,data),{kind:"awaiting-phone-verification"});
+      const key=provider.calls[0].correlation;
+      assert.deepEqual(await classification(id),{origin:"DRIVER_REGISTRATION",registration_correlation:key,state:"PENDING",entity_id:null});
+      assert.deepEqual(JSON.parse((await second.idempotencyKey.findUniqueOrThrow({where:{key}})).response),{state:"AUTH_CREATED",authUserId:id});
+    });
+    await test("AUTH012 recovery rejects an existing administrative classification",async()=>{
+      const f=await uncertain();
+      await first.$executeRaw`INSERT INTO public.auth_subject_registry(auth_subject,origin)
+        VALUES(CAST(${f.id} AS uuid),'ADMIN')`;
+      const before=await classification(f.id);
+      assert.deepEqual(await f.call(second),{kind:"denied"});
+      assert.equal((await f.receipt()).response,null);
+      assert.deepEqual(await classification(f.id),before);
+    });
+    await test("AUTH012 recovery rejects correlation reserved by another subject",async()=>{
+      const f=await uncertain(),other=randomUUID();
+      await first.$executeRaw`INSERT INTO public.auth_subject_registry(auth_subject,origin,registration_correlation)
+        VALUES(CAST(${other} AS uuid),'DRIVER_REGISTRATION',${f.correlation})`;
+      assert.deepEqual(await f.call(second),{kind:"denied"});
+      assert.equal((await f.receipt()).response,null);
+      assert.equal(await classification(f.id),null);
+    });
+    await test("AUTH012 concurrent distinct attempts for same subject cannot both classify",async()=>{
+      const id=randomUUID(),a=input(),b=input();
+      const provider=fixtureProvider(async args=>({kind:"created",authUserId:id,correlation:args.correlation}));
+      const result=await Promise.all([run(first,provider,a),run(second,provider,b)]);
+      assert.deepEqual(result.map(x=>x.kind).sort(),["awaiting-phone-verification","reconciliation-required"]);
+      const row=await classification(id);
+      for(const call of provider.calls){
+        const receipt=await second.idempotencyKey.findUniqueOrThrow({where:{key:call.correlation}});
+        assert.equal(receipt.response!==null,call.correlation===row.registration_correlation);
+      }
+    });
+    await test("AUTH012 driver link binds classification in same transaction",async()=>{
+      const f=await ready("+18095550141");
+      const before=await classification(f.id);
+      assert.equal(before.state,"PENDING");
+      const linked=await f.finish(first);
+      assert.equal(linked.kind,"linked");
+      assert.deepEqual(await classification(f.id),{...before,state:"BOUND",entity_id:linked.driverId});
+      assert.deepEqual(await f.finish(second),linked);
+    });
+    await test("AUTH012 revoked classification rejects finalization and recovery",async()=>{
+      const f=await ready("+18095550142");
+      await first.$executeRaw`UPDATE public.auth_subject_registry SET state='REVOKED'
+        WHERE auth_subject=CAST(${f.id} AS uuid)`;
+      assert.deepEqual(await f.call(second),{kind:"denied"});
+      assert.deepEqual(await f.finish(second),{kind:"conflict"});
+      assert.equal(await first.driver.count({where:{authUserId:f.id}}),0);
+      assert.equal((await classification(f.id)).state,"REVOKED");
+    });
     assert.equal(await first.wallet.count(),0);
     assert.equal(await first.financialTransaction.count(),0);
     assert.equal(await first.payrollPayment.count(),0);
@@ -556,6 +625,7 @@ async function verify() {
     console.log("TAD_AUTH007_ATOMIC_LINK_PASS");
     console.log("TAD_AUTH008_CLAIMS_PREPARATION_PASS");
     console.log("TAD_AUTH009_CLAIMS_STAGING_PASS");
+    console.log("TAD_AUTH012_ATOMIC_CLASSIFICATION_PASS");
   } finally {
     const disconnected = await Promise.allSettled(clients.map(client => client.$disconnect()));
     try {

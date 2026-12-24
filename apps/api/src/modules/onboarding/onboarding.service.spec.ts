@@ -45,7 +45,9 @@ describe("OnboardingService password safety", () => {
   const getUserById = jest.fn();
   const deleteUser = jest.fn();
   const supabase = {
-    getClient: jest.fn(() => ({ auth: { admin: { createUser, getUserById, deleteUser } } })),
+    getClient: jest.fn(() => ({
+      auth: { admin: { createUser, getUserById, deleteUser } },
+    })),
   };
   const service = new OnboardingService(prisma as never, supabase as never);
 
@@ -214,7 +216,9 @@ describe("OnboardingService password safety", () => {
     await expect(
       service.onboardAdvertiser(validRequest, attemptKey),
     ).rejects.toMatchObject({ status: 500 });
-    expect(deleteUser).toHaveBeenCalledWith("10000000-0000-4000-8000-000000000071");
+    expect(deleteUser).toHaveBeenCalledWith(
+      "10000000-0000-4000-8000-000000000071",
+    );
   });
 
   it("preserves Auth when transaction setup fails without a callback outcome", async () => {
@@ -286,7 +290,9 @@ describe("OnboardingService password safety", () => {
     await expect(
       service.onboardAdvertiser(validRequest, attemptKey),
     ).rejects.toMatchObject({ status: 500 });
-    expect(deleteUser).toHaveBeenCalledWith("10000000-0000-4000-8000-000000000071");
+    expect(deleteUser).toHaveBeenCalledWith(
+      "10000000-0000-4000-8000-000000000071",
+    );
   });
 });
 
@@ -301,7 +307,9 @@ describe("OnboardingService verified driver referral pricing", () => {
   const getUserById = jest.fn();
   const deleteUser = jest.fn();
   const supabase = {
-    getClient: jest.fn(() => ({ auth: { admin: { createUser, getUserById, deleteUser } } })),
+    getClient: jest.fn(() => ({
+      auth: { admin: { createUser, getUserById, deleteUser } },
+    })),
   };
   const service = new OnboardingService(prisma as never, supabase as never);
   const base = {
@@ -523,7 +531,9 @@ describe("Public advertiser single-use attempt reservation", () => {
       ),
     };
     const supabase = {
-      getClient: () => ({ auth: { admin: { createUser, getUserById, deleteUser } } }),
+      getClient: () => ({
+        auth: { admin: { createUser, getUserById, deleteUser } },
+      }),
     };
     return {
       service: new OnboardingService(prisma as never, supabase as never),
@@ -595,7 +605,9 @@ describe("Public advertiser single-use attempt reservation", () => {
     { email: "other@example.invalid" },
     { is_anonymous: true },
     { app_metadata: { role: "ADMIN" } },
-    { app_metadata: { role: "ADVERTISER", tad_onboarding_reservation: "wrong" } },
+    {
+      app_metadata: { role: "ADVERTISER", tad_onboarding_reservation: "wrong" },
+    },
     { email_confirmed_at: "2026-01-01T00:00:00Z" },
   ])("does not bind incompatible creation evidence: %p", async (change) => {
     const ctx = fixture();
@@ -611,10 +623,14 @@ describe("Public advertiser single-use attempt reservation", () => {
       },
       error: null,
     }));
-    await expect(ctx.service.onboardAdvertiser(request, attempt)).rejects.toMatchObject({ status: 409 });
+    await expect(
+      ctx.service.onboardAdvertiser(request, attempt),
+    ).rejects.toMatchObject({ status: 409 });
     expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
     expect(ctx.deleteUser).not.toHaveBeenCalled();
-    await expect(ctx.otherService.onboardAdvertiser(request, attempt)).rejects.toMatchObject({ status: 409 });
+    await expect(
+      ctx.otherService.onboardAdvertiser(request, attempt),
+    ).rejects.toMatchObject({ status: 409 });
     expect(ctx.createUser).toHaveBeenCalledTimes(1);
   });
 
@@ -630,22 +646,32 @@ describe("Public advertiser single-use attempt reservation", () => {
       } else {
         ctx.getUserById.mockRejectedValueOnce(new Error("fixture unavailable"));
       }
-      await expect(ctx.service.onboardAdvertiser(request, attempt)).rejects.toMatchObject({ status: 409 });
-      expect(ctx.getUserById).toHaveBeenCalledWith("10000000-0000-4000-8000-000000000074");
+      await expect(
+        ctx.service.onboardAdvertiser(request, attempt),
+      ).rejects.toMatchObject({ status: 409 });
+      expect(ctx.getUserById).toHaveBeenCalledWith(
+        "10000000-0000-4000-8000-000000000074",
+      );
       expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
       expect(ctx.deleteUser).not.toHaveBeenCalled();
-      await expect(ctx.otherService.onboardAdvertiser(request, attempt)).rejects.toMatchObject({ status: 409 });
+      await expect(
+        ctx.otherService.onboardAdvertiser(request, attempt),
+      ).rejects.toMatchObject({ status: 409 });
       expect(ctx.createUser).toHaveBeenCalledTimes(1);
     },
   );
 
   it("preserves the identity if compensation evidence changes after a rejected transaction", async () => {
     const ctx = fixture();
-    ctx.tx.advertiser.create.mockRejectedValueOnce(new Error("fixture write rejected"));
+    ctx.tx.advertiser.create.mockRejectedValueOnce(
+      new Error("fixture write rejected"),
+    );
     ctx.getUserById
       .mockImplementationOnce(freshIdentityLookup(ctx.createUser))
       .mockRejectedValueOnce(new Error("fixture lookup unavailable"));
-    await expect(ctx.service.onboardAdvertiser(request, attempt)).rejects.toMatchObject({ status: 500 });
+    await expect(
+      ctx.service.onboardAdvertiser(request, attempt),
+    ).rejects.toMatchObject({ status: 500 });
     expect(ctx.getUserById).toHaveBeenCalledTimes(2);
     expect(ctx.deleteUser).not.toHaveBeenCalled();
   });

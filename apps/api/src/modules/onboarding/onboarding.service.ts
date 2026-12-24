@@ -34,7 +34,9 @@ function matchesNewAdvertiserIdentity(
   return (
     !!user &&
     typeof user.id === "string" &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(user.id) &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
+      user.id,
+    ) &&
     (subject === undefined || user.id === subject) &&
     user.email === email &&
     user.is_anonymous === false &&
@@ -214,8 +216,8 @@ export class OnboardingService {
     // Create a unique Supabase Auth identity before the Prisma transaction.
     // Never reuse or overwrite an existing identity: this is a public endpoint.
     const admin = this.supabaseService.getClient().auth.admin;
-    const { data: provisioned, error: provisionError } =
-      await admin.createUser({
+    const { data: provisioned, error: provisionError } = await admin.createUser(
+      {
         email,
         password,
         email_confirm: false,
@@ -225,7 +227,8 @@ export class OnboardingService {
           role: "ADVERTISER",
           tad_onboarding_reservation: reservationKey,
         },
-      });
+      },
+    );
     if (
       provisionError ||
       !matchesNewAdvertiserIdentity(provisioned?.user, email, reservationKey)
@@ -378,11 +381,12 @@ export class OnboardingService {
             "[ADVERTISER_ONBOARDING_RECONCILIATION_REQUIRED] reason=auth_cleanup_identity_unverified",
           );
         } else {
-          const { error: cleanupError } = await admin.deleteUser(createdAuthUserId);
+          const { error: cleanupError } =
+            await admin.deleteUser(createdAuthUserId);
           if (cleanupError) {
-          this.logger.error(
-            `[ADVERTISER_ONBOARDING_RECONCILIATION_REQUIRED] authUserId=${createdAuthUserId} reason=auth_cleanup_failed`,
-          );
+            this.logger.error(
+              `[ADVERTISER_ONBOARDING_RECONCILIATION_REQUIRED] authUserId=${createdAuthUserId} reason=auth_cleanup_failed`,
+            );
           }
         }
       } catch {

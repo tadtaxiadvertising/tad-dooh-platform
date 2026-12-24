@@ -1,7 +1,9 @@
 import type { PrismaClient } from "@prisma/client";
+import { UnauthorizedException } from "@nestjs/common";
 import type { SupabaseService } from "../supabase/supabase.service";
 import * as jwt from "jsonwebtoken";
 import { BUSINESS_RULES } from "../../common/constants/business-rules";
+import { assertCommittedDriverSession } from "./committed-driver-session";
 
 type Decision =
   | {
@@ -33,7 +35,7 @@ export function canonicalDriverPhone(value: unknown): string | null {
  */
 export async function verifyDriverPhoneSession(
   provider: Pick<SupabaseService, "createIsolatedAnonClient">,
-  prisma: Pick<PrismaClient, "driver">,
+  prisma: Pick<PrismaClient, "driver" | "idempotencyKey">,
   phone: unknown,
   password: unknown,
 ): Promise<Decision> {
@@ -100,9 +102,14 @@ export async function verifyDriverPhoneSession(
       typeof meta.entityId !== "string" ||
       !meta.entityId ||
       meta.tad_onboarding_reservation !== undefined ||
+      meta.tad_driver_registration !== undefined ||
+      typeof meta.tad_driver_activation !== "string" ||
+      !/^[a-f0-9]{64}$/.test(meta.tad_driver_activation) ||
       claims.app_metadata?.role !== "DRIVER" ||
       claims.app_metadata?.entityId !== meta.entityId ||
-      claims.app_metadata?.tad_onboarding_reservation !== undefined
+      claims.app_metadata?.tad_onboarding_reservation !== undefined ||
+      claims.app_metadata?.tad_driver_registration !== undefined ||
+      claims.app_metadata?.tad_driver_activation !== meta.tad_driver_activation
     ) {
       return { kind: "denied" };
     }
@@ -122,6 +129,14 @@ export async function verifyDriverPhoneSession(
       return { kind: "denied" };
     }
 
+    await assertCommittedDriverSession(
+      prisma,
+      meta.tad_driver_activation,
+      user.id,
+      "DRIVER",
+      driver.id,
+    );
+
     return {
       kind: "verified-session",
       authUserId: user.id,
@@ -129,7 +144,8 @@ export async function verifyDriverPhoneSession(
       accessToken,
       refreshToken,
     };
-  } catch {
+  } catch (error: unknown) {
+    if (error instanceof UnauthorizedException) return { kind: "denied" };
     // Do not log provider responses, credentials or bearer tokens.
     return { kind: "unavailable" };
   }

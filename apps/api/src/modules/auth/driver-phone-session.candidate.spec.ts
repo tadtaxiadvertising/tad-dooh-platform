@@ -10,7 +10,11 @@ describe("AUTH-002 verified linked-driver phone session candidate", () => {
   const phone = "+18095550100";
 
   function fixture() {
-    const metadata = { role: "DRIVER", entityId: driverId };
+    const metadata = {
+      role: "DRIVER",
+      entityId: driverId,
+      tad_driver_activation: "b".repeat(64),
+    };
     const user = {
       id: authId,
       phone: "18095550100",
@@ -55,7 +59,22 @@ describe("AUTH-002 verified linked-driver phone session candidate", () => {
       status: "PENDIENTE_PAGO",
     };
     const findUnique = jest.fn().mockResolvedValue(driver);
-    const prisma = { driver: { findUnique } };
+    const receipt = {
+      driverId: "public-driver-onboarding:single-use:v1",
+      path: "/onboarding/driver",
+      method: "POST",
+      isLocked: false,
+      response: JSON.stringify({
+        state: "SESSION_READY",
+        authUserId: authId,
+        driverId,
+      }),
+    };
+    const findReceipt = jest.fn().mockResolvedValue(receipt);
+    const prisma = {
+      driver: { findUnique },
+      idempotencyKey: { findUnique: findReceipt },
+    };
     const run = (
       input: unknown = phone,
       password: unknown = "fixture-password",
@@ -75,6 +94,7 @@ describe("AUTH-002 verified linked-driver phone session candidate", () => {
       getUser,
       provider,
       findUnique,
+      findReceipt,
       run,
     };
   }
@@ -184,6 +204,87 @@ describe("AUTH-002 verified linked-driver phone session candidate", () => {
       new Error("fixture database unavailable"),
     );
     expect(await f.run()).toEqual({ kind: "unavailable" });
+  });
+
+  it("denies staged DRIVER claims while provider registration marker remains", async () => {
+    const f = fixture();
+    f.getUser.mockResolvedValue({
+      data: {
+        user: {
+          ...f.user,
+          app_metadata: {
+            ...f.user.app_metadata,
+            tad_driver_registration: "a".repeat(64),
+          },
+        },
+      },
+      error: null,
+    });
+    expect(await f.run()).toEqual({ kind: "denied" });
+    expect(f.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("denies stale pending marker in token even after provider removes it", async () => {
+    const f = fixture();
+    const access_token = jwt.sign(
+      {
+        sub: authId,
+        role: "authenticated",
+        aud: "authenticated",
+        session_id: "10000000-0000-4000-8000-000000000003",
+        app_metadata: {
+          role: "DRIVER",
+          entityId: driverId,
+          tad_driver_registration: "a".repeat(64),
+        },
+      },
+      "fixture-signing-key-not-production",
+      { expiresIn: "5m" },
+    );
+    f.signInWithPassword.mockResolvedValue({
+      data: {
+        user: f.user,
+        session: { access_token, refresh_token: "synthetic-refresh-token" },
+      },
+      error: null,
+    });
+    expect(await f.run()).toEqual({ kind: "denied" });
+    expect(f.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("denies phone login if neither pending nor activation marker exists", async () => {
+    const f = fixture();
+    const app_metadata = { role: "DRIVER", entityId: driverId };
+    const user = { ...f.user, app_metadata };
+    const access_token = jwt.sign(
+      {
+        sub: authId,
+        role: "authenticated",
+        aud: "authenticated",
+        session_id: "10000000-0000-4000-8000-000000000003",
+        app_metadata,
+      },
+      "fixture-signing-key-not-production",
+      { expiresIn: "5m" },
+    );
+    f.signInWithPassword.mockResolvedValue({
+      data: {
+        user,
+        session: { access_token, refresh_token: "synthetic-refresh-token" },
+      },
+      error: null,
+    });
+    f.getUser.mockResolvedValue({ data: { user }, error: null });
+    expect(await f.run()).toEqual({ kind: "denied" });
+    expect(f.findUnique).not.toHaveBeenCalled();
+    expect(f.findReceipt).not.toHaveBeenCalled();
+  });
+
+  it("does not issue a phone session without a committed activation receipt", async () => {
+    const f = fixture();
+    f.findReceipt.mockResolvedValue(null);
+    expect(await f.run()).toEqual({ kind: "denied" });
+    expect(f.findReceipt).toHaveBeenCalledTimes(1);
   });
 
   it("rejects a token that is not a Supabase user-session shape", async () => {

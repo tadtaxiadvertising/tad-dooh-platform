@@ -5,6 +5,7 @@ import { Test } from "@nestjs/testing";
 import { randomBytes } from "node:crypto";
 import { AddressInfo } from "node:net";
 import * as jwt from "jsonwebtoken";
+import { committedDriverHttpFixture } from "../auth/committed-driver-http.fixture";
 import { AdvertisersService } from "../advertisers/advertisers.service";
 import { ReferralService } from "../referral/referral.service";
 import { PayrollAuditService } from "./payroll-audit.service";
@@ -24,6 +25,7 @@ describe("Global driver purge HTTP containment (#1000)", () => {
   let app: INestApplication;
   let base: string;
   const secret = randomBytes(32).toString("hex");
+  const committed = committedDriverHttpFixture(secret, "synthetic-user");
   const access = jest.fn(() => {
     throw new Error("Unexpected database access");
   });
@@ -43,6 +45,11 @@ describe("Global driver purge HTTP containment (#1000)", () => {
       "device",
     ].map((model) => [model, { deleteMany: access, updateMany: access }]),
   );
+  const authPrisma = {
+    ...prisma,
+    driver: { ...prisma.driver, ...committed.driver },
+    idempotencyKey: committed.receipt,
+  };
   const adminSecret = randomBytes(32).toString("hex");
   const originalSecret = process.env.ADMIN_SECRET;
   const token = (role: string, expiresIn = 60) =>
@@ -51,7 +58,7 @@ describe("Global driver purge HTTP containment (#1000)", () => {
         sub: "synthetic-user",
         session_id: "synthetic-session",
         role: "authenticated",
-        app_metadata: { role },
+        app_metadata: role === "DRIVER" ? committed.metadata : { role },
       },
       secret,
       { audience: "authenticated", expiresIn },
@@ -63,7 +70,7 @@ describe("Global driver purge HTTP containment (#1000)", () => {
       controllers: [DriversController],
       providers: [
         DriversService,
-        { provide: PrismaService, useFactory: () => prisma },
+        { provide: PrismaService, useFactory: () => authPrisma },
         { provide: ReferralService, useValue: {} },
         { provide: AdvertisersService, useValue: {} },
         { provide: PayrollAuditService, useValue: {} },
@@ -73,10 +80,7 @@ describe("Global driver purge HTTP containment (#1000)", () => {
           useValue: {
             getAnonClient: () => ({
               auth: {
-                getUser: async () => ({
-                  data: { user: null },
-                  error: { message: "Synthetic invalid session" },
-                }),
+                getUser: committed.getUser,
               },
             }),
           },

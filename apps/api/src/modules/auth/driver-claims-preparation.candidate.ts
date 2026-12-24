@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import * as jwt from "jsonwebtoken";
+import { lockDriverClassification } from "./driver-subject-classification.candidate";
 import type { SupabaseService } from "../supabase/supabase.service";
 import { BUSINESS_RULES } from "../../common/constants/business-rules";
 import {
@@ -100,6 +101,14 @@ export async function prepareDriverClaimsActivation(
           select: { response: true },
         });
         if (!receipt?.response) return { kind: "denied" };
+        const classification = await lockDriverClassification(
+          tx,
+          user.id,
+          binding.correlation,
+        );
+        if (!classification || classification.state !== "BOUND") {
+          return { kind: "denied" };
+        }
 
         // Lock the matching business row until the receipt transition commits.
         // Never infer ownership from a phone number or an untrusted driver ID.
@@ -116,6 +125,7 @@ export async function prepareDriverClaimsActivation(
         if (
           !driver ||
           driver.id !== locked[0].id ||
+          driver.id !== classification.entity_id ||
           driver.authUserId !== user.id ||
           driver.phone !== phone ||
           driver.status !== BUSINESS_RULES.STATUS.DRIVER.INITIAL

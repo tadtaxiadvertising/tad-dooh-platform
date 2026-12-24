@@ -68,6 +68,26 @@ describe("AuthService bootstrap sync", () => {
     });
   });
 
+  it.each([
+    { tad_driver_registration: "a".repeat(64) },
+    { tad_driver_activation: "a".repeat(64) },
+    { tad_onboarding_reservation: "a".repeat(64) },
+    { role: "ADMIN", entityId: "other-entity" },
+    { role: "ADVERTISER", entityId: "other-entity" },
+  ])("does not overwrite protected or incompatible metadata: %p", async (app_metadata) => {
+    listUsers.mockResolvedValue({
+      data: {
+        users: [{ id: "auth-1", email: "advertiser@example.com", app_metadata }],
+      },
+      error: null,
+    });
+    const result = await service().syncUsersToSupabaseAuth("test-secret");
+    expect(result.synced).toBe(0);
+    expect(result.errors).toHaveLength(1);
+    expect(updateUserById).not.toHaveBeenCalled();
+    expect(createUser).not.toHaveBeenCalled();
+  });
+
   it("rejects an invalid secret before listing identities", async () => {
     await expect(
       service().syncUsersToSupabaseAuth("invalid"),

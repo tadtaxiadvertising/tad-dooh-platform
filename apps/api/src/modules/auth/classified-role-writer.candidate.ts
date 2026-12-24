@@ -50,7 +50,9 @@ export async function checkClassifiedRoleWrite(
       !meta ||
       meta.tad_driver_registration !== undefined ||
       meta.tad_driver_activation !== undefined ||
-      (meta.role !== undefined && meta.role !== "GUEST" && meta.role !== role) ||
+      (meta.role !== undefined &&
+        meta.role !== "GUEST" &&
+        meta.role !== role) ||
       (meta.entityId != null &&
         (meta.entityId !== entityId || meta.role !== role))
     ) {

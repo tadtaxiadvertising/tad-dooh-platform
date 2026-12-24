@@ -560,6 +560,17 @@ describe("Public advertiser single-use attempt reservation", () => {
     expect(ctx.createUser).not.toHaveBeenCalled();
   });
 
+  it("rejects missing attempt before database or Auth access", async () => {
+    const ctx = fixture();
+    await expect(
+      ctx.service.onboardAdvertiser(request),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(ctx.prisma.advertiser.findUnique).not.toHaveBeenCalled();
+    expect(ctx.create).not.toHaveBeenCalled();
+    expect(ctx.createUser).not.toHaveBeenCalled();
+    expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
+  });
+
   it.each([null, "", "weak-key", [attempt]])(
     "rejects malformed attempt identifiers before provisioning (%p)",
     async (key) => {

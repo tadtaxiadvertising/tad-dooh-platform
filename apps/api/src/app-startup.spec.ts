@@ -71,6 +71,7 @@ describe("API module startup and global authentication", () => {
       .overrideProvider(SupabaseService)
       .useValue({
         getClient: () => authClient,
+        getAnonClient: () => authClient,
         getAuthClient: () => authClient,
       })
       // Never contact optional providers from the module integration test.

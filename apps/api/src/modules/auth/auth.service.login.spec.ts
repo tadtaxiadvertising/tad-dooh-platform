@@ -12,7 +12,7 @@ describe("AuthService login fails closed on database outage", () => {
     },
   };
   const supabase = {
-    getAnonClient: jest.fn(() => anonClient),
+    createIsolatedAnonClient: jest.fn(() => anonClient),
     getClient: jest.fn(),
   };
 
@@ -138,7 +138,7 @@ describe("AuthService login fails closed on database outage", () => {
         },
       };
       const supabase = {
-        getAnonClient: jest.fn(() => anonClient),
+        createIsolatedAnonClient: jest.fn(() => anonClient),
         getClient: jest.fn(() => ({
           auth: {
             admin: {
@@ -196,7 +196,7 @@ describe("AuthService login fails closed on database outage", () => {
         },
       };
       const supabase = {
-        getAnonClient: jest.fn(() => anonClient),
+        createIsolatedAnonClient: jest.fn(() => anonClient),
         getClient: jest.fn(() => ({
           auth: {
             admin: {

@@ -80,7 +80,7 @@ export class AuthService {
     this.logger.log(`🔐 Intentando login para: ${dto.email}`);
 
     try {
-      const anonClient = this.supabaseService.getAnonClient();
+      const anonClient = this.supabaseService.createIsolatedAnonClient();
 
       if (!anonClient) {
         this.logger.error(
@@ -460,7 +460,7 @@ export class AuthService {
 
     // Verify every OAuth token against the configured Supabase Auth project.
     // A generic application JWT_SECRET must never authorize a Supabase identity.
-    const anonClient = this.supabaseService.getAnonClient();
+    const anonClient = this.supabaseService.createIsolatedAnonClient();
     if (!anonClient) {
       throw new UnauthorizedException(
         "Autenticación de Supabase no disponible.",
@@ -645,12 +645,6 @@ export class AuthService {
       if (!dto.refresh_token) {
         throw new ForbiddenException(
           "Se requiere renovar la sesión autorizada.",
-        );
-      }
-      const anonClient = this.supabaseService.getAnonClient();
-      if (!anonClient) {
-        throw new ForbiddenException(
-          "No se pudo renovar la sesión autorizada.",
         );
       }
       try {

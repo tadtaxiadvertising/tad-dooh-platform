@@ -7,7 +7,7 @@ describe("OAuth exchange claims refresh", () => {
   const updateUserById = jest.fn();
   const anonClient = { auth: { getUser, refreshSession } };
   const supabase = {
-    getAnonClient: jest.fn(() => anonClient),
+    createIsolatedAnonClient: jest.fn(() => anonClient),
     getClient: jest.fn(() => ({ auth: { admin: { updateUserById } } })),
   };
   const prisma = {

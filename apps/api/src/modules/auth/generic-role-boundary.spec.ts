@@ -58,7 +58,7 @@ describe("Generic session role containment", () => {
     const service = Object.create(AuthService.prototype) as AuthService;
     Object.assign(service, {
       prisma,
-      supabaseService: { getAnonClient: () => client, getClient: () => client },
+      supabaseService: { createIsolatedAnonClient: () => client, getClient: () => client },
       logger: {
         log: jest.fn(),
         warn: jest.fn(),

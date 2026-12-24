@@ -1,7 +1,16 @@
+import * as jwt from "jsonwebtoken";
 import { AuthService } from "./auth.service";
 import { OAuthPortalRole } from "./dto/oauth-exchange.dto";
 
 describe("Request-scoped Auth clients", () => {
+  const oauthSubject = "10000000-0000-4000-8000-000000000031";
+  const oauthEntity = "10000000-0000-4000-8000-000000000032";
+  const sessionId = "10000000-0000-4000-8000-000000000033";
+  const oauthMeta = { role: "ADVERTISER", entityId: oauthEntity };
+  const oauthUser = { id: oauthSubject, email: "oauth@example.invalid", is_anonymous: false, app_metadata: oauthMeta };
+  function signed(jti: string) {
+    return jwt.sign({ sub: oauthSubject, session_id: sessionId, role: "authenticated", aud: "authenticated", app_metadata: oauthMeta, jti }, "synthetic-isolation-only", { expiresIn: "5m" });
+  }
   function fixture() {
     const arrivals: Array<() => void> = [];
     const clients: Array<{
@@ -73,7 +82,7 @@ describe("Request-scoped Auth clients", () => {
         advertiser: {
           findUnique: jest.fn(
             async ({ where }: { where: { email: string } }) => ({
-              id: "entity-" + where.email.split("@")[0],
+              id: where.email === oauthUser.email ? oauthEntity : "entity-" + where.email.split("@")[0],
               status: "ACTIVE",
             }),
           ),
@@ -122,16 +131,28 @@ describe("Request-scoped Auth clients", () => {
 
   it("uses one isolated client for the entire OAuth exchange", async () => {
     const f = fixture();
+    const original = signed("original");
+    const next = signed("renewed");
+    const isolated = {
+      signInWithPassword: jest.fn(),
+      getUser: jest.fn().mockResolvedValue({ data: { user: oauthUser }, error: null }),
+      refreshSession: jest.fn().mockResolvedValue({
+        data: { user: oauthUser, session: { user: oauthUser, access_token: next, refresh_token: "renewed-oauth" } },
+        error: null,
+      }),
+    };
+    f.createIsolatedAnonClient.mockReturnValueOnce({ auth: isolated });
     const result = await f.service.exchangeOAuth({
-      access_token: "old-oauth",
+      access_token: original,
       refresh_token: "refresh-oauth",
       intended_role: OAuthPortalRole.ADVERTISER,
     });
-    expect(result.access_token).toBe("new-oauth");
+    expect(result.access_token).toBe(next);
     expect(f.createIsolatedAnonClient).toHaveBeenCalledTimes(1);
     expect(f.getAnonClient).not.toHaveBeenCalled();
-    expect(f.clients[1].getUser).toHaveBeenCalledWith("old-oauth");
-    expect(f.clients[1].refreshSession).toHaveBeenCalledWith({
+    expect(isolated.getUser).toHaveBeenCalledWith(original);
+    expect(isolated.getUser).toHaveBeenLastCalledWith(next);
+    expect(isolated.refreshSession).toHaveBeenCalledWith({
       refresh_token: "refresh-oauth",
     });
   });

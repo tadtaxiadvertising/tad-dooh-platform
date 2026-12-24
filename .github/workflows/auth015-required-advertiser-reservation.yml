@@ -32,3 +32,21 @@ jobs:
         run: node apps/api/scripts/advertiser-onboarding-prisma.cjs --isolated-docker
       - name: Exact source formatting
         run: pnpm dlx prettier@3.9.10 --check apps/api/src/modules/onboarding/onboarding.service.ts apps/api/src/modules/onboarding/onboarding.service.spec.ts
+      - name: Capture exact formatter output on failure
+        if: failure()
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=(apps/api/src/modules/onboarding/onboarding.service.ts apps/api/src/modules/onboarding/onboarding.service.spec.ts)
+          pnpm dlx prettier@3.9.10 --write "${files[@]}"
+          pnpm dlx prettier@3.9.10 --check "${files[@]}"
+          git diff --check
+          git diff --binary -- "${files[@]}" > "$RUNNER_TEMP/onboarding-format.patch"
+          node <<'NODE'
+          const fs = require("node:fs");
+          const assert = require("node:assert/strict");
+          const patch = fs.readFileSync(process.env.RUNNER_TEMP + "/onboarding-format.patch", "utf8");
+          assert.ok(patch.length < 16000);
+          assert.doesNotMatch(patch, /https?:\/\/[^\s\/]+@|-----BEGIN .*PRIVATE KEY-----|_authToken/i);
+          console.log("TAD_ONBOARDING_FORMAT_PATCH_JSON " + JSON.stringify(patch));
+          NODE

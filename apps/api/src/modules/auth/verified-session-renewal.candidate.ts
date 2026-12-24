@@ -63,10 +63,32 @@ function matchesUser(user: User | null | undefined, expected: Expected) {
 }
 
 /**
- * Candidate: caller must have independently authorized the expected business
+ * The user must be the result of a fresh provider getUser for this exact
+ * access token. Decoding only correlates that evidence; it never authenticates.
+ */
+export function matchesVerifiedBusinessAccess(
+  accessToken: unknown,
+  user: User,
+  authorization: Expected,
+): boolean {
+  try {
+    const claims = sessionClaims(accessToken);
+    return (
+      !!claims &&
+      claims.sub === authorization.subject &&
+      matchesMetadata(claims.app_metadata, authorization) &&
+      matchesUser(user, authorization)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Caller must have independently authorized the expected business
  * role, entity and receipt. This function does not grant or mutate metadata.
  * Decoded JWTs only correlate provider-verified sessions, never authenticate.
- * No existing runtime path calls this function until integration is reviewed.
+ * The caller must supply an isolated client, not a shared session client.
  */
 export async function renewVerifiedBusinessSession(
   provider: Pick<SupabaseService, "createIsolatedAnonClient">,

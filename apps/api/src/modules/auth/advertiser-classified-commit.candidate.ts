@@ -21,7 +21,8 @@ export async function commitClassifiedAdvertiserRegistration(
 ): Promise<void> {
   const { correlation, advertiserId, campaignId } = input;
   const subject = proof.id;
-  const meta = proof.app_metadata;
+  const email = proof.email;
+  const meta = { ...proof.app_metadata };
   const conflict = () =>
     new ConflictException("Advertiser registration requires reconciliation");
   if (
@@ -30,7 +31,7 @@ export async function commitClassifiedAdvertiserRegistration(
     !uuid.test(campaignId) ||
     !/^[a-f0-9]{64}$/.test(correlation) ||
     proof.is_anonymous !== false ||
-    !proof.email ||
+    !email ||
     meta?.role !== "ADVERTISER" ||
     meta.tad_onboarding_reservation !== correlation ||
     meta.tad_driver_registration !== undefined ||
@@ -83,7 +84,7 @@ export async function commitClassifiedAdvertiserRegistration(
   });
   if (
     !advertiser ||
-    advertiser.email !== proof.email ||
+    advertiser.email !== email ||
     !campaign ||
     campaign.advertiserId !== advertiserId
   ) {

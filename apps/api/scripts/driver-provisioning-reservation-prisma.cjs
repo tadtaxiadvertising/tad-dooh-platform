@@ -196,8 +196,7 @@ async function verify() {
     const { recoverDriverProvisioningReceipt: recover } =
       require("../src/modules/auth/driver-provisioning-recovery.candidate.ts");
     const jwt = require("jsonwebtoken");
-    async function uncertain() {
-      const data = input();
+    async function uncertain(data = input()) {
       const provider = fixtureProvider(async () => { throw new Error("fixture acknowledgement lost"); });
       assert.deepEqual(await run(first,provider,data),{kind:"reconciliation-required"});
       const correlation = provider.calls[0].correlation;
@@ -211,7 +210,7 @@ async function verify() {
       })});
       const call = (client,form=data,change={})=>recover(proof(change),client,bindingKey,form,token);
       const receipt = ()=>second.idempotencyKey.findUniqueOrThrow({where:{key:correlation}});
-      return {data,provider,correlation,id,user,token,call,receipt};
+      return {data,provider,correlation,id,user,token,call,receipt,proof};
     }
     await test("AUTH005 confirmed subject recovers lost receipt without unlocking",async()=>{
       const f=await uncertain();
@@ -266,12 +265,122 @@ async function verify() {
       assert.equal((await f.receipt()).isLocked,true);
     });
     assert.equal(await first.driver.count(),0);
+    const { finalizeCorrelatedDriverRegistration: finalize } =
+      require("../src/modules/auth/driver-correlated-finalizer.candidate.ts");
+    async function ready(phone, extra = {}) {
+      const f = await uncertain({...input(),phone,...extra});
+      assert.deepEqual(await f.call(first),{kind:"receipt-recovered"});
+      const finish=(client,form=f.data,change={})=>finalize(f.proof(change),client,bindingKey,form,f.token);
+      return {...f,finish};
+    }
+    await test("AUTH007 committed link preserves declared fields and exact replay",async()=>{
+      const f=await ready("+18095550111");
+      const result=await f.finish(first);
+      assert.equal(result.kind,"linked");
+      const driver=await second.driver.findUniqueOrThrow({where:{authUserId:f.id}});
+      assert.equal(driver.id,result.driverId);
+      assert.equal(driver.fullName,f.data.fullName);
+      assert.equal(driver.licensePlate,f.data.licensePlate);
+      assert.equal(driver.taxiPlate,null);
+      assert.deepEqual(driver.identidadVehicular,{registrationVehicleModel:f.data.vehicleModel});
+      assert.equal(driver.password,null);
+      assert.equal(driver.contractAccepted,false);
+      assert.equal(driver.subscriptionPaid,false);
+      const receipt=await f.receipt();
+      assert.equal(receipt.isLocked,true);
+      assert.deepEqual(JSON.parse(receipt.response),{state:"DRIVER_LINKED",authUserId:f.id,driverId:driver.id});
+      assert.deepEqual(await f.finish(second),result);
+      assert.deepEqual(await first.driver.findUniqueOrThrow({where:{id:driver.id}}),driver);
+      assert.deepEqual(await f.receipt(),receipt);
+    });
+    await test("AUTH007 concurrent finalization converges on exact same link",async()=>{
+      const f=await ready("+18095550112");
+      const [a,b]=await Promise.all([f.finish(first),f.finish(second)]);
+      assert.equal(a.kind,"linked");
+      assert.deepEqual(a,b);
+      assert.equal(await first.driver.count({where:{authUserId:f.id}}),1);
+      assert.equal(JSON.parse((await f.receipt()).response).driverId,a.driverId);
+    });
+    await test("AUTH007 denies missing receipt changed form and invalid proof",async()=>{
+      const f=await uncertain({...input(),phone:"+18095550113"});
+      const finish=(form=f.data,change={})=>finalize(f.proof(change),first,bindingKey,form,f.token);
+      assert.deepEqual(await finish(),{kind:"denied"});
+      assert.deepEqual(await f.call(first),{kind:"receipt-recovered"});
+      for(const change of [{fullName:"Changed"},{vehicleModel:"Changed"},{licensePlate:"Changed"},{attemptId:randomUUID()}]){
+        assert.deepEqual(await finish({...f.data,...change}),{kind:"denied"});
+      }
+      for(const change of [{phone_confirmed_at:null},{id:randomUUID()},{app_metadata:{role:"DRIVER",tad_driver_registration:f.correlation}}]){
+        assert.deepEqual(await finish(f.data,change),{kind:"denied"});
+      }
+      assert.equal(await first.driver.count({where:{authUserId:f.id}}),0);
+      assert.equal(JSON.parse((await f.receipt()).response).state,"AUTH_CREATED");
+    });
+    await test("AUTH007 denies existing receipt for different identity",async()=>{
+      const f=await ready("+18095550114");
+      const response=JSON.stringify({state:"AUTH_CREATED",authUserId:randomUUID()});
+      await first.idempotencyKey.update({where:{key:f.correlation},data:{response}});
+      assert.deepEqual(await f.finish(second),{kind:"conflict"});
+      assert.equal((await f.receipt()).response,response);
+      assert.equal(await first.driver.count({where:{authUserId:f.id}}),0);
+    });
+    await test("AUTH007 preserves legacy collision and preexisting subject",async()=>{
+      const f=await ready("+18095550115");
+      const legacy=await first.driver.create({data:{fullName:"Legacy fixture",phone:"(809) 555-0115"}});
+      assert.deepEqual(await f.finish(second),{kind:"conflict"});
+      assert.deepEqual(await first.driver.findUniqueOrThrow({where:{id:legacy.id}}),legacy);
+      const g=await ready("+18095550116");
+      const prior=await first.driver.create({data:{fullName:"Prior fixture",phone:g.data.phone,authUserId:g.id}});
+      assert.deepEqual(await g.finish(second),{kind:"conflict"});
+      assert.deepEqual(await first.driver.findUniqueOrThrow({where:{id:prior.id}}),prior);
+      assert.equal(JSON.parse((await g.receipt()).response).state,"AUTH_CREATED");
+    });
+    await test("AUTH007 receipt failure rolls back driver and retry commits both",async()=>{
+      const f=await ready("+18095550117");
+      await sql(`CREATE FUNCTION public.auth007_fixture_reject() RETURNS trigger LANGUAGE plpgsql AS $
+        BEGIN IF NEW."key" = '${f.correlation}' THEN RAISE EXCEPTION 'AUTH007_FIXTURE_FAILURE'; END IF;
+        RETURN NEW; END; $;
+        CREATE TRIGGER auth007_fixture_reject BEFORE UPDATE ON public.idempotency_keys
+        FOR EACH ROW EXECUTE FUNCTION public.auth007_fixture_reject();`);
+      try {
+        assert.deepEqual(await f.finish(first),{kind:"retry-required"});
+        assert.equal(await second.driver.count({where:{authUserId:f.id}}),0);
+        assert.equal(JSON.parse((await f.receipt()).response).state,"AUTH_CREATED");
+      } finally {
+        await sql("DROP TRIGGER auth007_fixture_reject ON public.idempotency_keys; DROP FUNCTION public.auth007_fixture_reject();");
+      }
+      assert.equal((await f.finish(second)).kind,"linked");
+      assert.equal(JSON.parse((await f.receipt()).response).state,"DRIVER_LINKED");
+    });
+    await test("AUTH007 lost transaction acknowledgement recovers committed link",async()=>{
+      const f=await ready("+18095550118");
+      const lost={$transaction:async (...args)=>{
+        await first.$transaction(...args);throw new Error("fixture acknowledgement lost");
+      }};
+      assert.deepEqual(await f.finish(lost),{kind:"retry-required"});
+      const row=await second.driver.findUniqueOrThrow({where:{authUserId:f.id}});
+      assert.deepEqual(await f.finish(second),{kind:"linked",driverId:row.id});
+      assert.equal(await first.driver.count({where:{authUserId:f.id}}),1);
+    });
+    await test("AUTH007 same model is not a unique taxi plate",async()=>{
+      const a=await ready("+18095550119",{vehicleModel:"Shared model",licensePlate:"FIXTURE-A"});
+      const b=await ready("+18095550120",{vehicleModel:"Shared model",licensePlate:"FIXTURE-B"});
+      const results=await Promise.all([a.finish(first),b.finish(second)]);
+      assert.deepEqual(results.map(r=>r.kind),["linked","linked"]);
+      const rows=await first.driver.findMany({where:{authUserId:{in:[a.id,b.id]}}});
+      assert.equal(rows.length,2);
+      for(const row of rows){
+        assert.equal(row.taxiPlate,null);
+        assert.deepEqual(row.identidadVehicular,{registrationVehicleModel:"Shared model"});
+      }
+    });
+
     assert.equal(await first.wallet.count(),0);
     assert.equal(await first.financialTransaction.count(),0);
     assert.equal(await first.payrollPayment.count(),0);
     if (failures.length) throw new Error("AUTH003 contracts failed: " + failures.join(", "));
     console.log("TAD_AUTH003_RESERVATION_PASS");
     console.log("TAD_AUTH005_CORRELATED_RECOVERY_PASS");
+    console.log("TAD_AUTH007_ATOMIC_LINK_PASS");
   } finally {
     const disconnected = await Promise.allSettled(clients.map(client => client.$disconnect()));
     try {

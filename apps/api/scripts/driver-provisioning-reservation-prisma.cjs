@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { randomUUID } = require("node:crypto");
+const { randomUUID, createHash } = require("node:crypto");
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const { setTimeout: delay } = require("node:timers/promises");
@@ -42,7 +42,7 @@ function selectFixtureDDL(full) {
   const statements = full.split(";").map(part =>
     part.split("\n").filter(line => !line.trim().startsWith("--")).join("\n").trim()
   ).filter(Boolean);
-  const tables = ["drivers", "payroll_payments", "financial_transactions", "wallets", "idempotency_keys", "users", "advertisers"];
+  const tables = ["drivers", "payroll_payments", "financial_transactions", "wallets", "idempotency_keys", "users", "advertisers", "campaigns"];
   const selected = [];
   for (const type of ['CREATE TYPE "SystemStatus" AS ENUM', 'CREATE TYPE "Currency" AS ENUM']) {
     const matches = statements.filter(statement => statement.startsWith(type));
@@ -802,6 +802,118 @@ async function verify() {
       await revoke(subject);
       assert.deepEqual(await admission(subject,meta)(second),{kind:"denied"});
       assert.deepEqual(await writerProof(subject,meta).check(target,second),{kind:"denied"});
+    });
+
+    const {commitClassifiedAdvertiserRegistration:commitAdvertiser} =
+      require("../src/modules/auth/advertiser-classified-commit.candidate.ts");
+    const advertiserNamespace="public-advertiser-onboarding:single-use:v1";
+    const advertiserHash=createHash("sha256").update(advertiserNamespace).digest("hex");
+    async function enrollment(correlation=createHash("sha256").update(randomUUID()).digest("hex"), reserve=true) {
+      const subject=randomUUID(),email=randomUUID()+"@example.invalid";
+      const proof={id:subject,email,is_anonymous:false,app_metadata:{role:"ADVERTISER",tad_onboarding_reservation:correlation}};
+      const input={correlation,advertiserId:randomUUID(),campaignId:randomUUID()};
+      if(reserve) await first.idempotencyKey.create({data:{key:correlation,driverId:advertiserNamespace,
+        path:"/onboarding/advertiser",method:"POST",requestHash:advertiserHash,isLocked:true,
+        expiresAt:new Date(Date.now()+60000)}});
+      const receipt=()=>second.idempotencyKey.findUniqueOrThrow({where:{key:correlation}});
+      const rows=async()=>({
+        advertiser:await second.advertiser.count({where:{id:input.advertiserId}}),
+        campaign:await second.campaign.count({where:{id:input.campaignId}}),
+        classification:await classification(subject)
+      });
+      const create=(db=first,p=proof)=>db.$transaction(async tx=>{
+        await tx.advertiser.create({data:{id:input.advertiserId,email,companyName:"Fixture enrollment",
+          contactName:"Fixture contact",status:"PENDING_REVIEW"}});
+        await tx.campaign.create({data:{id:input.campaignId,advertiserId:input.advertiserId,
+          name:"Fixture campaign",advertiser:"Fixture enrollment",startDate:new Date(),
+          endDate:new Date(Date.now()+60000),status:"PENDING_PAYMENT",active:false}});
+        await commitAdvertiser(tx,p,input);
+      });
+      const replay=(db=second,p=proof)=>db.$transaction(tx=>commitAdvertiser(tx,p,input));
+      return {subject,email,proof,input,receipt,rows,create,replay};
+    }
+    await test("AUTH015 atomic advertiser commit and exact internal replay",async()=>{
+      const f=await enrollment();
+      await f.create();
+      assert.deepEqual(await f.rows(),{advertiser:1,campaign:1,classification:{
+        origin:"ADVERTISER",registration_correlation:f.input.correlation,state:"BOUND",entity_id:f.input.advertiserId}});
+      const receipt=await f.receipt();
+      assert.equal(receipt.isLocked,false);
+      assert.deepEqual(JSON.parse(receipt.response),{state:"COMMITTED",authUserId:f.subject,
+        advertiserId:f.input.advertiserId,campaignId:f.input.campaignId});
+      await f.replay();
+      assert.deepEqual(await f.receipt(),receipt);
+      await revoke(f.subject);
+      await assert.rejects(f.replay());
+      assert.equal((await f.rows()).classification.state,"REVOKED");
+    });
+    await test("AUTH015 atomic advertiser rejects incompatible provider evidence and rolls back business rows",async()=>{
+      const f=await enrollment();
+      for(const change of [{id:"invalid"},{email:"different@example.invalid"},{is_anonymous:true},
+        {app_metadata:{...f.proof.app_metadata,tad_onboarding_reservation:"a".repeat(64)}},
+        {app_metadata:{...f.proof.app_metadata,entityId:f.input.advertiserId}},
+        {app_metadata:{...f.proof.app_metadata,tad_driver_activation:"b".repeat(64)}}]){
+        await assert.rejects(f.create(first,{...f.proof,...change}));
+        assert.deepEqual(await f.rows(),{advertiser:0,campaign:0,classification:null});
+        assert.equal((await f.receipt()).response,null);
+        assert.equal((await f.receipt()).isLocked,true);
+      }
+    });
+    await test("AUTH015 atomic advertiser requires exact reservation scope",async()=>{
+      const f=await enrollment();
+      await first.idempotencyKey.update({where:{key:f.input.correlation},data:{requestHash:"a".repeat(64)}});
+      await assert.rejects(f.create());
+      assert.deepEqual(await f.rows(),{advertiser:0,campaign:0,classification:null});
+      assert.equal((await f.receipt()).isLocked,true);
+    });
+    await test("AUTH015 atomic advertiser cannot adopt legacy or foreign classification",async()=>{
+      const f=await enrollment();
+      await first.$executeRaw`INSERT INTO public.auth_subject_registry(auth_subject,origin,state,entity_id)
+        VALUES(CAST(${f.subject} AS uuid),'ADVERTISER','BOUND',${f.input.advertiserId})`;
+      const before=await classification(f.subject);
+      await assert.rejects(f.create());
+      assert.deepEqual(await f.rows(),{advertiser:0,campaign:0,classification:before});
+      assert.equal((await f.receipt()).response,null);
+      const g=await enrollment();
+      await first.$executeRaw`INSERT INTO public.auth_subject_registry(auth_subject,origin,registration_correlation)
+        VALUES(CAST(${randomUUID()} AS uuid),'DRIVER_REGISTRATION',${g.input.correlation})`;
+      await assert.rejects(g.create());
+      assert.deepEqual(await g.rows(),{advertiser:0,campaign:0,classification:null});
+      assert.equal((await g.receipt()).isLocked,true);
+    });
+    await test("AUTH015 atomic advertiser rolls back registry and business rows when receipt write fails",async()=>{
+      const f=await enrollment();
+      await sql("CREATE FUNCTION public.fixture_reject_advertiser_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.\"key\" = '"+f.input.correlation+"' AND NOT NEW.\"isLocked\" THEN RAISE EXCEPTION 'fixture receipt fault'; END IF; RETURN NEW; END $$; CREATE TRIGGER fixture_reject_advertiser_commit BEFORE UPDATE ON public.idempotency_keys FOR EACH ROW EXECUTE FUNCTION public.fixture_reject_advertiser_commit();");
+      try {
+        await assert.rejects(f.create());
+        assert.deepEqual(await f.rows(),{advertiser:0,campaign:0,classification:null});
+        assert.equal((await f.receipt()).response,null);
+        assert.equal((await f.receipt()).isLocked,true);
+      } finally {
+        await sql("DROP TRIGGER fixture_reject_advertiser_commit ON public.idempotency_keys; DROP FUNCTION public.fixture_reject_advertiser_commit()");
+      }
+      await f.create(second);
+      assert.equal((await f.rows()).classification.state,"BOUND");
+    });
+    await test("AUTH015 atomic advertiser concurrent contenders commit one complete enrollment",async()=>{
+      const f=await enrollment(),g=await enrollment(f.input.correlation,false);
+      const result=await Promise.allSettled([f.create(first),g.create(second)]);
+      assert.equal(result.filter(x=>x.status==="fulfilled").length,1);
+      const winner=result[0].status==="fulfilled"?f:g,loser=winner===f?g:f;
+      assert.equal((await winner.rows()).classification.state,"BOUND");
+      assert.deepEqual(await loser.rows(),{advertiser:0,campaign:0,classification:null});
+      assert.equal(JSON.parse((await winner.receipt()).response).authUserId,winner.subject);
+      await winner.replay();
+      await assert.rejects(loser.replay());
+    });
+    await test("AUTH015 atomic advertiser lost commit acknowledgement permits exact internal replay only",async()=>{
+      const f=await enrollment();
+      const lost={$transaction:async fn=>{await first.$transaction(fn);throw new Error("fixture lost commit acknowledgement");}};
+      await assert.rejects(f.create(lost),/fixture lost commit acknowledgement/);
+      assert.equal((await f.rows()).classification.state,"BOUND");
+      await f.replay(second);
+      await assert.rejects(f.replay(second,{...f.proof,id:randomUUID()}));
+      assert.equal(JSON.parse((await f.receipt()).response).authUserId,f.subject);
     });
     assert.equal(await first.wallet.count(),0);
     assert.equal(await first.financialTransaction.count(),0);

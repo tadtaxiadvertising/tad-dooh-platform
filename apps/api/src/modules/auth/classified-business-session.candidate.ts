@@ -56,6 +56,7 @@ export async function verifyClassifiedBusinessSession(
     if (
       verified.error ||
       !user ||
+      !meta ||
       user.id !== claims.sub ||
       user.is_anonymous !== false ||
       (role !== "ADMIN" && role !== "ADVERTISER" && role !== "DRIVER") ||

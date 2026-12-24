@@ -16,8 +16,9 @@ type CallbackStatus = 'pending' | 'exchanging' | 'success' | 'error';
  * AuthCallback — Handles post-authentication redirects.
  *
  * Three flows converge here:
- *   1. PKCE / magic link / password recovery — Supabase has already exchanged
- *      the hash into a session; just redirect.
+ *   1. Existing password recovery callback — verify the session and navigate
+ *      only to the exact configured password-update route. Other PKCE or
+ *      magic-link routes require a separately authorized integration.
  *   2. Google OAuth — exchange the Supabase access_token with our backend
  *      (POST /auth/oauth/exchange) so role claims get injected into
  *      app_metadata before redirecting. This is the only safe way to handle
@@ -36,31 +37,33 @@ export function AuthCallback({ config: externalConfig }: AuthCallbackProps) {
     const config = externalConfig || getPortalConfig(window.location.pathname);
     const { hash, search } = window.location;
     const urlParams = new URLSearchParams(search);
-    const nextPath = safeInternalRedirect(urlParams.get('next'), config.dashboardPath);
+    const nextPath = urlParams.get('next');
     const provider = urlParams.get('provider') || 'pkce';
-
-    // Surface upstream errors (invalid/expired link, denied OAuth consent, etc.)
     const hashParams = new URLSearchParams(hash.substring(1));
-    const upstreamError = hashParams.get('error');
-    if (upstreamError) {
-      const description =
-        hashParams.get('error_description') ||
-        (provider === 'google'
-          ? 'No pudimos completar el inicio de sesión con Google. Intenta nuevamente.'
-          : 'El enlace es inválido o ha expirado.');
-      console.error('[AuthCallback] upstream error:', description);
-      router.replace(`${config.loginPath}?error=${encodeURIComponent(description)}`);
+
+    // URL parameters select a supported route, never establish authorization.
+    if (urlParams.has('error') || hashParams.has('error') ||
+        urlParams.has('error_code') || hashParams.has('error_code') ||
+        urlParams.getAll('provider').length > 1 || urlParams.getAll('next').length > 1) {
+      void rejectCallback(config, router);
       return;
     }
 
-    if (provider === 'google') {
-      exchangeWithBackend(config, nextPath, router);
+    if (provider === 'google' && (nextPath === null || nextPath === config.dashboardPath)) {
+      void exchangeWithBackend(config, config.dashboardPath, router);
       return;
     }
 
-    // PKCE / magic link / recovery — Supabase has already exchanged the hash
-    const timer = setTimeout(() => router.replace(nextPath), 1500);
-    return () => clearTimeout(timer);
+    // The existing recovery email points to this exact portal route. A
+    // verified session allows navigation only, not proof of recovery or
+    // permission to change credentials. The password issuer owns that check.
+    if (provider === 'pkce' && nextPath === config.updatePasswordPath) {
+      void continueToPasswordUpdate(config, router);
+      return;
+    }
+
+    // No supported magic-link/dashboard exchange is configured here.
+    void rejectCallback(config, router);
   }, [router, externalConfig]);
 
   const config = externalConfig || getPortalConfig(
@@ -121,21 +124,32 @@ export function AuthCallback({ config: externalConfig }: AuthCallbackProps) {
   );
 }
 
-/**
- * Accept only same-origin relative paths for post-authentication redirects.
- * This prevents an OAuth callback URL from becoming an open redirect.
- */
-function safeInternalRedirect(candidate: string | null, fallback: string): string {
-  if (!candidate || !candidate.startsWith('/') || candidate.startsWith('//') || candidate.includes('\\')) {
-    return fallback;
-  }
-
+async function continueToPasswordUpdate(
+  config: PortalConfig,
+  router: ReturnType<typeof useRouter>,
+) {
   try {
-    const parsed = new URL(candidate, window.location.origin);
-    if (parsed.origin !== window.location.origin) return fallback;
-    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    const { data, error } = await supabase.auth.getSession();
+    const session = data?.session;
+    if (error || !session?.access_token || !session.user) {
+      throw new Error('Missing recovery session');
+    }
+    const { data: verified, error: verifyError } = await supabase.auth.getUser(session.access_token);
+    const user = verified?.user;
+    if (
+      verifyError || !user || user.id !== session.user.id ||
+      user.is_anonymous !== false ||
+      user.app_metadata?.role !== config.role ||
+      session.user.app_metadata?.role !== config.role ||
+      (user.app_metadata?.entityId ?? null) !== (session.user.app_metadata?.entityId ?? null) ||
+      user.app_metadata?.tad_driver_registration !== undefined ||
+      session.user.app_metadata?.tad_driver_registration !== undefined
+    ) {
+      throw new Error('Incompatible recovery identity');
+    }
+    router.replace(config.updatePasswordPath);
   } catch {
-    return fallback;
+    await rejectCallback(config, router);
   }
 }
 
@@ -231,24 +245,28 @@ async function exchangeWithBackend(
       ? '/advertiser/oauth/complete-profile'
       : needsOnboarding ? config.onboardingPath : nextPath;
     router.replace(redirectPath);
-  } catch (err: unknown) {
-    const message = 'No se pudo completar el inicio de sesión. Inicia sesión nuevamente.';
-    console.error('[AuthCallback] OAuth exchange failed');
-    // Clean any partial Supabase session IMMEDIATELY before redirect
-    try { 
-      await supabase.auth.signOut({ scope: 'local' }); 
-    } catch { /* noop */ }
-    // Clear all portal localStorage
-    [config.tokenKey, config.userKey, `${config.tokenKey}_refresh`,
-      'tad_admin_token', 'tad_admin_user', 'tad_admin_token_refresh',
-      'tad_advertiser_token', 'tad_advertiser_user', 'tad_advertiser_token_refresh',
-      'tad_driver_token', 'tad_driver_user', 'tad_driver_token_refresh'].forEach(key => {
-      try { localStorage.removeItem(key); } catch {}
-    });
-    // Clear sb-access-token and canonical SSR cookies
-    try { clearAuthCookies(); } catch {}
-    router.replace(`${config.loginPath}?error=${encodeURIComponent(message)}`);
+  } catch {
+    await rejectCallback(config, router);
   }
+}
+
+async function rejectCallback(
+  config: PortalConfig,
+  router: ReturnType<typeof useRouter>,
+) {
+  const message = 'No se pudo completar el inicio de sesión. Inicia sesión nuevamente.';
+  console.error('[AuthCallback] callback rejected');
+  try {
+    await supabase.auth.signOut({ scope: 'local' });
+  } catch { /* best effort */ }
+  [config.tokenKey, config.userKey, `${config.tokenKey}_refresh`,
+    'tad_admin_token', 'tad_admin_user', 'tad_admin_token_refresh',
+    'tad_advertiser_token', 'tad_advertiser_user', 'tad_advertiser_token_refresh',
+    'tad_driver_token', 'tad_driver_user', 'tad_driver_token_refresh'].forEach(key => {
+    try { localStorage.removeItem(key); } catch {}
+  });
+  try { clearAuthCookies(); } catch {}
+  router.replace(`${config.loginPath}?error=${encodeURIComponent(message)}`);
 }
 
 // Silence unused-status hint while keeping the import surface narrow.

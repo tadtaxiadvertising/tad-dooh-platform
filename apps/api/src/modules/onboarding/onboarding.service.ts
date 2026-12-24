@@ -13,6 +13,7 @@ import { SupabaseService } from "../supabase/supabase.service";
 import * as bcrypt from "bcrypt";
 import { isEmail } from "class-validator";
 import { createHash } from "node:crypto";
+import type { User } from "@supabase/supabase-js";
 import {
   BCRYPT_ROUNDS,
   BUSINESS_RULES,
@@ -22,6 +23,31 @@ import { OnboardAdvertiserDto } from "./dto/onboard-advertiser.dto";
 import { OnboardAdvertiserQuoteDto } from "./dto/onboard-advertiser-quote.dto";
 import { CompleteOAuthAdvertiserProfileDto } from "./dto/complete-oauth-advertiser-profile.dto";
 import { calculateAdvertiserOffer } from "@tad/impact-calculator";
+
+// Correlate trusted server-side provider evidence, never caller metadata.
+function matchesNewAdvertiserIdentity(
+  user: User | null | undefined,
+  email: string,
+  correlation: string,
+  subject?: string,
+): user is User {
+  return (
+    !!user &&
+    typeof user.id === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(user.id) &&
+    (subject === undefined || user.id === subject) &&
+    user.email === email &&
+    user.is_anonymous === false &&
+    user.email_confirmed_at == null &&
+    !user.phone &&
+    user.phone_confirmed_at == null &&
+    user.app_metadata?.role === "ADVERTISER" &&
+    user.app_metadata?.tad_onboarding_reservation === correlation &&
+    user.app_metadata?.entityId == null &&
+    user.app_metadata?.tad_driver_registration === undefined &&
+    user.app_metadata?.tad_driver_activation === undefined
+  );
+}
 
 @Injectable()
 // TAD DOOH v12.1 - Atomic Onboarding (30s Frequency Policy)
@@ -187,8 +213,9 @@ export class OnboardingService {
 
     // Create a unique Supabase Auth identity before the Prisma transaction.
     // Never reuse or overwrite an existing identity: this is a public endpoint.
+    const admin = this.supabaseService.getClient().auth.admin;
     const { data: provisioned, error: provisionError } =
-      await this.supabaseService.getClient().auth.admin.createUser({
+      await admin.createUser({
         email,
         password,
         email_confirm: false,
@@ -199,13 +226,41 @@ export class OnboardingService {
           tad_onboarding_reservation: reservationKey,
         },
       });
-    if (provisionError || !provisioned?.user?.id) {
+    if (
+      provisionError ||
+      !matchesNewAdvertiserIdentity(provisioned?.user, email, reservationKey)
+    ) {
       this.logger.warn("Advertiser Auth provisioning failed");
       throw new ConflictException(
         "No se pudo crear la identidad. Verifica si el correo ya está registrado.",
       );
     }
     const createdAuthUserId = provisioned.user.id;
+    // A successful create response alone is not sufficient evidence of the
+    // current subject. Keep the reservation locked on an uncertain lookup.
+    const verifyCreatedIdentity = async (): Promise<boolean> => {
+      try {
+        const { data: current, error } =
+          await admin.getUserById(createdAuthUserId);
+        return (
+          !error &&
+          matchesNewAdvertiserIdentity(
+            current?.user,
+            email,
+            reservationKey,
+            createdAuthUserId,
+          )
+        );
+      } catch {
+        return false;
+      }
+    };
+    if (!(await verifyCreatedIdentity())) {
+      this.logger.warn("Advertiser Auth identity requires reconciliation");
+      throw new ConflictException(
+        "No pudimos confirmar la identidad. Verifica el estado de tu solicitud.",
+      );
+    }
     this.logger.log(
       `[ADVERTISER_ONBOARDING_AUTH_PROVISIONED] reservation=${reservationKey} authUserId=${createdAuthUserId}`,
     );
@@ -316,13 +371,19 @@ export class OnboardingService {
       }
 
       try {
-        const { error: cleanupError } = await this.supabaseService
-          .getClient()
-          .auth.admin.deleteUser(createdAuthUserId);
-        if (cleanupError) {
+        // Do not compensate a subject whose evidence has changed since creation.
+        // This fresh check is not a provider-side compare-and-delete.
+        if (!(await verifyCreatedIdentity())) {
+          this.logger.error(
+            "[ADVERTISER_ONBOARDING_RECONCILIATION_REQUIRED] reason=auth_cleanup_identity_unverified",
+          );
+        } else {
+          const { error: cleanupError } = await admin.deleteUser(createdAuthUserId);
+          if (cleanupError) {
           this.logger.error(
             `[ADVERTISER_ONBOARDING_RECONCILIATION_REQUIRED] authUserId=${createdAuthUserId} reason=auth_cleanup_failed`,
           );
+          }
         }
       } catch {
         this.logger.error(

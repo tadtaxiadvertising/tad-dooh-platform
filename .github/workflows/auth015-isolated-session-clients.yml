@@ -1,0 +1,51 @@
+name: AUTH-015 isolated session clients
+on:
+  push:
+    branches: [fix/auth015-isolated-session-clients-20261224]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install pinned dependencies
+        run: |
+          set -euo pipefail
+          test "$(pnpm --version)" = "10.34.9"
+          pnpm install --frozen-lockfile
+          pnpm --filter @tad/impact-calculator run build
+      - name: API TypeScript
+        run: pnpm --filter api exec tsc --noEmit
+      - name: Login and OAuth isolation regressions
+        run: pnpm --filter api test --runInBand --runTestsByPath src/modules/auth/auth.service.isolation.spec.ts src/modules/auth/auth.service.login.spec.ts src/modules/auth/auth.service.refresh.spec.ts src/modules/auth/auth.service.oauth-refresh.spec.ts src/modules/auth/auth.service.oauth-verification.spec.ts src/modules/auth/generic-role-boundary.spec.ts src/modules/auth/pending-driver-registration-boundary.spec.ts src/modules/auth/committed-driver-session.spec.ts src/modules/auth/verified-session-renewal.candidate.spec.ts
+      - name: Exact source formatting
+        run: pnpm dlx prettier@3.9.10 --check apps/api/src/modules/auth/auth.service.isolation.spec.ts apps/api/src/modules/auth/auth.service.ts apps/api/src/modules/auth/auth.service.login.spec.ts apps/api/src/modules/auth/auth.service.refresh.spec.ts apps/api/src/modules/auth/auth.service.oauth-refresh.spec.ts apps/api/src/modules/auth/auth.service.oauth-verification.spec.ts apps/api/src/modules/auth/generic-role-boundary.spec.ts apps/api/src/modules/auth/pending-driver-registration-boundary.spec.ts apps/api/src/modules/auth/committed-driver-session.spec.ts
+      - name: Capture stable formatter output if needed
+        if: failure()
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=(apps/api/src/modules/auth/auth.service.isolation.spec.ts apps/api/src/modules/auth/auth.service.ts apps/api/src/modules/auth/auth.service.login.spec.ts apps/api/src/modules/auth/auth.service.refresh.spec.ts apps/api/src/modules/auth/auth.service.oauth-refresh.spec.ts apps/api/src/modules/auth/auth.service.oauth-verification.spec.ts apps/api/src/modules/auth/generic-role-boundary.spec.ts apps/api/src/modules/auth/pending-driver-registration-boundary.spec.ts apps/api/src/modules/auth/committed-driver-session.spec.ts)
+          pnpm dlx prettier@3.9.10 --write "${files[@]}"
+          pnpm dlx prettier@3.9.10 --check "${files[@]}" || pnpm dlx prettier@3.9.10 --write "${files[@]}"
+          pnpm dlx prettier@3.9.10 --check "${files[@]}"
+          git diff --check
+          git diff --binary -- "${files[@]}" > "$RUNNER_TEMP/isolation-format.patch"
+          node <<'NODE'
+          const fs = require("node:fs");
+          const assert = require("node:assert/strict");
+          const patch = fs.readFileSync(process.env.RUNNER_TEMP + "/isolation-format.patch", "utf8");
+          assert.ok(patch.length < 24000);
+          assert.doesNotMatch(patch, /https?:\/\/[^\s\/]+@|-----BEGIN .*PRIVATE KEY-----|_authToken/i);
+          console.log("TAD_ISOLATION_FORMAT_PATCH_JSON " + JSON.stringify(patch));
+          NODE

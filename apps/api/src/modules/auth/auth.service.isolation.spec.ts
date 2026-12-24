@@ -71,10 +71,12 @@ describe("Request-scoped Auth clients", () => {
         user: { findUnique: jest.fn().mockResolvedValue(null) },
         driver: { findUnique: jest.fn().mockResolvedValue(null) },
         advertiser: {
-          findUnique: jest.fn(async ({ where }: { where: { email: string } }) => ({
-            id: "entity-" + where.email.split("@")[0],
-            status: "ACTIVE",
-          })),
+          findUnique: jest.fn(
+            async ({ where }: { where: { email: string } }) => ({
+              id: "entity-" + where.email.split("@")[0],
+              status: "ACTIVE",
+            }),
+          ),
         },
       },
       logger: {

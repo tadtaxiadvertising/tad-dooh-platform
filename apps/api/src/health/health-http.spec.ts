@@ -5,6 +5,7 @@ import { Test } from "@nestjs/testing";
 import { randomBytes } from "node:crypto";
 import { AddressInfo } from "node:net";
 import * as jwt from "jsonwebtoken";
+import { committedDriverHttpFixture } from "../modules/auth/committed-driver-http.fixture";
 import { AdvertisersService } from "../modules/advertisers/advertisers.service";
 import { RolesGuard } from "../modules/auth/guards/roles.guard";
 import { SupabaseAuthGuard } from "../modules/auth/guards/supabase-auth.guard";
@@ -16,11 +17,9 @@ describe("Health diagnostics HTTP authorization (isolated)", () => {
   let app: INestApplication;
   let base: string;
   const secret = randomBytes(32).toString("hex");
+  const committed = committedDriverHttpFixture(secret, "synthetic-user");
   const metrics = jest.fn();
-  const getUser = jest.fn(async () => ({
-    data: { user: null },
-    error: { message: "Synthetic invalid session" },
-  }));
+  const getUser = committed.getUser;
   const client = { auth: { getUser } };
   const token = (role: string, expiresIn = 60) =>
     jwt.sign(
@@ -28,7 +27,7 @@ describe("Health diagnostics HTTP authorization (isolated)", () => {
         sub: "synthetic-user",
         session_id: "synthetic-session",
         role: "authenticated",
-        app_metadata: { role },
+        app_metadata: role === "DRIVER" ? committed.metadata : { role },
       },
       secret,
       { audience: "authenticated", expiresIn },
@@ -38,7 +37,14 @@ describe("Health diagnostics HTTP authorization (isolated)", () => {
     const module = await Test.createTestingModule({
       controllers: [HealthController],
       providers: [
-        { provide: PrismaService, useValue: { getHealthMetrics: metrics } },
+        {
+          provide: PrismaService,
+          useValue: {
+            getHealthMetrics: metrics,
+            driver: committed.driver,
+            idempotencyKey: committed.receipt,
+          },
+        },
         { provide: AdvertisersService, useValue: {} },
         {
           provide: SupabaseService,

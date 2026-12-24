@@ -12,6 +12,7 @@ describe("OAuth exchange claims refresh", () => {
   };
   const prisma = {
     user: { findUnique: jest.fn() },
+    driver: { findUnique: jest.fn() },
     advertiser: { findUnique: jest.fn(), create: jest.fn() },
     idempotencyKey: { findUnique: jest.fn() },
   };
@@ -37,6 +38,8 @@ describe("OAuth exchange claims refresh", () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    prisma.user.findUnique.mockResolvedValue(null);
+    prisma.driver.findUnique.mockResolvedValue(null);
     getUser.mockResolvedValue({
       data: {
         user: { id: "auth-1", email: "adv@example.com", app_metadata: {} },
@@ -232,6 +235,7 @@ describe("OAuth exchange claims refresh", () => {
   });
 
   it("allows a verified ADMIN account to receive ADMIN claims", async () => {
+    prisma.advertiser.findUnique.mockResolvedValue(null);
     getUser.mockResolvedValue({
       data: {
         user: {

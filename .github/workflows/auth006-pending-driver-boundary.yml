@@ -1,0 +1,30 @@
+name: AUTH-006 pending driver authorization boundary
+on:
+  push:
+    branches: [fix/auth006-pending-driver-session-boundary-20261223]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install pinned dependencies
+        run: |
+          set -euo pipefail
+          test "$(pnpm --version)" = "10.34.9"
+          pnpm install --frozen-lockfile
+          pnpm --filter @tad/impact-calculator run build
+      - name: API TypeScript
+        run: pnpm --filter api exec tsc --noEmit
+      - name: Pending identity boundary and existing regressions
+        run: pnpm --filter api test --runInBand --runTestsByPath src/modules/auth/pending-driver-registration-boundary.spec.ts src/modules/auth/auth.service.login.spec.ts src/modules/auth/guards/supabase-auth.guard.spec.ts

@@ -60,6 +60,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     }
 
     const appMeta = user.app_metadata || {};
+    if (appMeta.tad_driver_registration !== undefined) {
+      throw new UnauthorizedException("Registro de conductor pendiente.");
+    }
 
     return {
       id: user.id,

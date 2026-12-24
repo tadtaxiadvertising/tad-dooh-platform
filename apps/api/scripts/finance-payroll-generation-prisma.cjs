@@ -16,6 +16,11 @@ const schema = path.join(api, "prisma/schema.prisma");
 const db = "tad_fin003_generation_fixture";
 const container = "tad-fin003-generation-" + randomUUID();
 
+function stage(name) {
+  // Synchronous output survives native termination. No credentials or URLs.
+  fs.writeSync(1, "TAD_FIN003_STAGE " + name + "\n");
+}
+
 function docker(args, timeout = 20000) {
   return exec("docker", ["--host", "unix:///var/run/docker.sock", ...args],
     { timeout, maxBuffer: 4 * 1024 * 1024 });
@@ -70,41 +75,61 @@ function selectFixtureDDL(full) {
 }
 
 async function verify() {
+  stage("fixture-start");
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "tad-finance-payroll-"));
   const socket = path.join(directory, "sock");
   fs.mkdirSync(socket);
   const clients = [];
   try {
+    stage("docker-start");
     await docker(["run", "--rm", "--detach", "--network", "none", "--name", container,
       "--mount", "type=bind,source=" + socket + ",target=/var/run/postgresql",
       "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "-e", "POSTGRES_DB=" + db,
       "postgres:16"], 180000);
+    stage("docker-started");
     await waitReady();
+    stage("postgres-ready");
 
     const url = new URL("postgresql://postgres@localhost/" + db);
     url.searchParams.set("host", socket);
     url.searchParams.set("connection_limit", "2");
     url.searchParams.set("sslmode", "disable");
     process.env.DATABASE_URL = url.href;
-    const { PrismaClient } = require("@prisma/client");
+    stage("prisma-import-start");
+    const { PrismaClient, Prisma } = require("@prisma/client");
+    stage("prisma-import-complete");
+    fs.writeSync(1, "TAD_FIN003_RUNTIME " + JSON.stringify({
+      node: process.version, arch: process.arch, openssl: process.versions.openssl,
+      napi: process.versions.napi, prisma: Prisma.prismaVersion,
+    }) + "\n");
+    stage("client-construction-start");
     clients.push(new PrismaClient({ datasources: { db: { url: url.href } } }));
     clients.push(new PrismaClient({ datasources: { db: { url: url.href } } }));
     const [first, second] = clients;
+    stage("first-client-connect-start");
     await first.$connect();
+    stage("first-client-connected");
+    stage("identity-query-start");
     const identity = await first.$queryRawUnsafe(
       "SELECT current_database() AS db, inet_server_addr() IS NULL AS socket");
     assert.deepEqual(identity, [{ db, socket: true }], "Refusing non-fixture or TCP connection");
 
+    stage("identity-query-verified");
     const prismaCli = require.resolve("prisma/build/index.js");
+    stage("schema-diff-start");
     const diff = await exec(process.execPath, [prismaCli, "migrate", "diff",
       "--from-empty", "--to-schema-datamodel", schema, "--script"],
     { cwd: api, env: { ...process.env, DATABASE_URL: url.href }, timeout: 60000,
       maxBuffer: 4 * 1024 * 1024 });
+    stage("schema-diff-complete");
     await sql(selectFixtureDDL(diff.stdout));
+    stage("fixture-ddl-complete");
 
+    stage("service-import-start");
     require("reflect-metadata");
     require("ts-node").register({ transpileOnly: true, project: path.join(api, "tsconfig.json") });
     const { FinanceService } = require("../src/modules/finance/finance.service.ts");
+    stage("service-import-complete");
     // Exercise the real bulk generation method with synthetic calculation results.
     // The production calculation dependencies are deliberately not in this fixture.
     const failures = [];
@@ -136,8 +161,10 @@ async function verify() {
       });
     }
     async function runCase(label, operation) {
+      stage("case-start " + label);
       try {
         await operation();
+        stage("case-complete " + label);
         console.log("PASS " + label);
       } catch (error) {
         failures.push(label + ": " + error.message);
@@ -238,7 +265,9 @@ async function verify() {
     if (failures.length) throw new Error("FIN003 RED contracts: " + failures.length + " " + failures.join(" | "));
     console.log("TAD_FIN003_GENERATION_PASS");
   } finally {
+    stage("cleanup-disconnect-start");
     const disconnected = await Promise.allSettled(clients.map(client => client.$disconnect()));
+    stage("cleanup-disconnect-settled");
     try {
       await docker(["stop", "--time", "10", container], 20000);
     } catch (error) {
@@ -247,8 +276,10 @@ async function verify() {
         throw error;
       }
     }
+    stage("cleanup-container-stopped");
     fs.rmdirSync(socket);
     fs.rmdirSync(directory);
+    stage("cleanup-directory-removed");
     for (const result of disconnected) if (result.status === "rejected") throw result.reason;
   }
 }

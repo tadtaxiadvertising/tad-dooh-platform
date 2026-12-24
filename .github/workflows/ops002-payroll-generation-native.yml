@@ -1,0 +1,58 @@
+name: OPS-002 payroll generation crash characterization
+on:
+  push:
+    branches: [validation/ops002-payroll-generation-native-20261224]
+permissions:
+  contents: read
+jobs:
+  characterize:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        context: [isolated, ci-sequence]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: "10.34.9"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+      - name: Install exact lockfile
+        run: pnpm install --frozen-lockfile
+      - name: Build shared impact calculator
+        run: pnpm --filter @tad/impact-calculator run build
+      - name: Record bounded runtime identity
+        run: |
+          set -euo pipefail
+          node --version
+          pnpm --version
+          uname -sm
+          openssl version
+          ldd --version | head -1
+          pnpm --filter api exec prisma --version
+          node --check apps/api/scripts/finance-payroll-generation-prisma.cjs
+      - name: Reproduce preceding CI tests
+        if: matrix.context == 'ci-sequence'
+        run: |
+          set -euo pipefail
+          node --test scripts/impact-calculator-build-contract.test.cjs
+          node --test apps/api/scripts/sync-auth-users.contract.test.cjs
+          (cd apps/api/scripts/private-invoice && pnpm exec tsc --strict --target ES2022 --module commonjs --outDir build private-invoice-contract.ts && node --test private-invoice-contract.test.cjs)
+          pnpm --filter api test --runInBand
+          node scripts/advertiser-registration-postgres.cjs --isolated-docker
+          node apps/api/scripts/advertiser-onboarding-prisma.cjs --isolated-docker
+          node apps/api/scripts/payment-evidence-prisma.cjs --isolated-docker
+          node apps/api/scripts/finance-payroll-prisma.cjs --isolated-docker
+      - name: Payroll generation unchanged contracts
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          # No automatic retry, no exit-code substitution, no raw core dumps.
+          ulimit -c 0
+          node apps/api/scripts/finance-payroll-generation-prisma.cjs --isolated-docker

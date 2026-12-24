@@ -601,9 +601,9 @@ describe("Public advertiser single-use attempt reservation", () => {
 
   it("rejects missing attempt before database or Auth access", async () => {
     const ctx = fixture();
-    await expect(
-      ctx.service.onboardAdvertiser(request),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(ctx.service.onboardAdvertiser(request)).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
     expect(ctx.prisma.advertiser.findUnique).not.toHaveBeenCalled();
     expect(ctx.create).not.toHaveBeenCalled();
     expect(ctx.createUser).not.toHaveBeenCalled();

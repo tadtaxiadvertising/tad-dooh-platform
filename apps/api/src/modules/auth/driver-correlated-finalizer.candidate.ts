@@ -112,7 +112,11 @@ export async function finalizeCorrelatedDriverRegistration(
           select: { response: true },
         });
         if (!receipt?.response) return { kind: "denied" };
-        const classification = await lockDriverClassification(tx, user.id, binding.correlation);
+        const classification = await lockDriverClassification(
+          tx,
+          user.id,
+          binding.correlation,
+        );
         if (!classification || classification.state === "REVOKED") {
           return { kind: "conflict" };
         }
@@ -139,7 +143,10 @@ export async function finalizeCorrelatedDriverRegistration(
             : { kind: "conflict" };
         }
 
-        if (classification.state !== "PENDING" || classification.entity_id !== null) {
+        if (
+          classification.state !== "PENDING" ||
+          classification.entity_id !== null
+        ) {
           return { kind: "conflict" };
         }
         const existing = await tx.driver.findUnique({

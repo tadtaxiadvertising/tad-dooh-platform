@@ -161,10 +161,9 @@ export async function beginDriverProvisioning(
       created.authUserId,
     );
     return {
-      kind:
-        recorded
-          ? "awaiting-phone-verification"
-          : "reconciliation-required",
+      kind: recorded
+        ? "awaiting-phone-verification"
+        : "reconciliation-required",
     };
   } catch {
     // Unknown DB/provider outcome: keep evidence, never delete or unlock

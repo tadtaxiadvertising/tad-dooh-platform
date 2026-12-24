@@ -86,7 +86,11 @@ export async function recoverDriverProvisioningReceipt(
       requestHash: binding.requestHash,
       isLocked: true,
     };
-    const recorded = await recordClassifiedDriverReceipt(prisma, where, user.id);
+    const recorded = await recordClassifiedDriverReceipt(
+      prisma,
+      where,
+      user.id,
+    );
     return { kind: recorded ? "receipt-recovered" : "denied" };
   } catch {
     // An uncertain database outcome is not grounds for another Auth create.

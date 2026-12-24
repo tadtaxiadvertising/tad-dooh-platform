@@ -52,7 +52,9 @@ export async function recordClassifiedDriverReceipt(
     scope.path !== "/onboarding/driver" ||
     scope.method !== "POST" ||
     scope.isLocked !== true ||
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(authUserId)
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
+      authUserId,
+    )
   ) {
     return false;
   }
@@ -67,7 +69,10 @@ export async function recordClassifiedDriverReceipt(
         where: scope,
         select: { response: true },
       });
-      if (!receipt || (receipt.response !== null && receipt.response !== response)) {
+      if (
+        !receipt ||
+        (receipt.response !== null && receipt.response !== response)
+      ) {
         return false;
       }
       await tx.$executeRaw`
@@ -76,8 +81,16 @@ export async function recordClassifiedDriverReceipt(
         VALUES (CAST(${authUserId} AS uuid), 'DRIVER_REGISTRATION', ${scope.key})
         ON CONFLICT DO NOTHING
       `;
-      const classification = await lockDriverClassification(tx, authUserId, scope.key);
-      if (!classification || classification.state !== "PENDING" || classification.entity_id !== null) {
+      const classification = await lockDriverClassification(
+        tx,
+        authUserId,
+        scope.key,
+      );
+      if (
+        !classification ||
+        classification.state !== "PENDING" ||
+        classification.entity_id !== null
+      ) {
         return false;
       }
       if (receipt.response === response) return true;
@@ -85,7 +98,8 @@ export async function recordClassifiedDriverReceipt(
         where: { ...scope, response: null },
         data: { response },
       });
-      if (result.count !== 1) throw new Error("Classification receipt claim lost");
+      if (result.count !== 1)
+        throw new Error("Classification receipt claim lost");
       return true;
     },
     { isolationLevel: "ReadCommitted" },

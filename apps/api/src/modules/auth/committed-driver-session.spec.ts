@@ -217,9 +217,9 @@ describe("AUTH-010 current committed driver authorization", () => {
     });
     const token = f.token(app_metadata);
     await expect(f.check(token)).rejects.toBeInstanceOf(UnauthorizedException);
-    await expect(f.strategy.validate(f.request(token) as never, {})).rejects.toBeInstanceOf(
-      UnauthorizedException,
-    );
+    await expect(
+      f.strategy.validate(f.request(token) as never, {}),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
     expect(f.prisma.idempotencyKey.findUnique).not.toHaveBeenCalled();
   });
 

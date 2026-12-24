@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
+import { UnauthorizedException } from "@nestjs/common";
 import type { SupabaseService } from "../supabase/supabase.service";
 import * as jwt from "jsonwebtoken";
 import { BUSINESS_RULES } from "../../common/constants/business-rules";
@@ -143,7 +144,8 @@ export async function verifyDriverPhoneSession(
       accessToken,
       refreshToken,
     };
-  } catch {
+  } catch (error: unknown) {
+    if (error instanceof UnauthorizedException) return { kind: "denied" };
     // Do not log provider responses, credentials or bearer tokens.
     return { kind: "unavailable" };
   }

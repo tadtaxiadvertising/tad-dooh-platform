@@ -274,7 +274,7 @@ describe("AUTH-002 verified linked-driver phone session candidate", () => {
   it("does not issue a phone session without a committed activation receipt", async () => {
     const f = fixture();
     f.findReceipt.mockResolvedValue(null);
-    expect(await f.run()).not.toHaveProperty("accessToken");
+    expect(await f.run()).toEqual({ kind: "denied" });
     expect(f.findReceipt).toHaveBeenCalledTimes(1);
   });
 

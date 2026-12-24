@@ -155,7 +155,7 @@ async function exchangeWithBackend(
     await new Promise((r) => setTimeout(r, 500));
 
     const { data: { session } } = await supabase.auth.getSession();
-    if (!session) {
+    if (!session || !session.access_token || !session.refresh_token) {
       throw new Error('Supabase no devolvió sesión tras OAuth.');
     }
 
@@ -165,83 +165,54 @@ async function exchangeWithBackend(
       intended_role: config.role,
     });
 
-    let res: Response;
-    try {
-      res = await fetch('/api/proxy/auth/oauth/exchange', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: exchangePayload,
-      });
-      if (res.status === 404) {
-        throw new Error('Proxy endpoint not found');
-      }
-    } catch {
-      const rawApi =
-        (typeof process !== 'undefined' && process.env.NEXT_PUBLIC_API_URL) ||
-        'https://tad.api.ibusiness.com.do/api';
-      const apiBase = rawApi.endsWith('/v1') ? rawApi : `${rawApi.replace(/\/$/, '')}/v1`;
-      res = await fetch(`${apiBase}/auth/oauth/exchange`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: exchangePayload,
-      });
-    }
-
+    // A failed response does not prove that rotation did not occur. Never
+    // replay this exchange against a second endpoint or follow a redirect.
+    const res = await fetch('/api/proxy/auth/oauth/exchange', {
+      method: 'POST',
+      redirect: 'error',
+      headers: { 'Content-Type': 'application/json' },
+      body: exchangePayload,
+    });
     if (!res.ok) {
-      let msg = 'No se pudo validar tu cuenta.';
-      try {
-        const body = await res.json();
-        if (body?.message) msg = body.message;
-      } catch { /* ignore parse errors */ }
-      throw new Error(msg);
+      throw new Error('No se pudo validar tu cuenta.');
     }
 
     const data = await res.json();
-    const token = data.access_token as string;
-    const refresh = (data.refresh_token as string) || '';
-    const needsOnboarding = data.needsOnboarding === true;
-    const user = data.user ?? {
-      id: session.user.id,
-      email: session.user.email,
-      role: config.role,
-      entityId: null,
-    };
+    const token = data?.access_token;
+    const refresh = data?.refresh_token;
+    const user = data?.user;
+    const needsOnboarding = data?.needsOnboarding === true;
+    if (
+      typeof token !== 'string' || !token || token.length > 8192 ||
+      typeof refresh !== 'string' || !refresh || refresh.length > 8192 ||
+      !user || user.id !== session.user.id || user.role !== config.role
+    ) {
+      throw new Error('La sesión autorizada no es válida.');
+    }
 
+    // Install the approved pair before publishing portal credentials. Do
+    // not promote a raw OAuth session or silently continue after SDK failure.
+    const { data: installed, error: setError } = await supabase.auth.setSession({
+      access_token: token,
+      refresh_token: refresh,
+    });
+    const freshSession = installed?.session;
+    if (
+      setError || !freshSession ||
+      freshSession.access_token !== token ||
+      freshSession.refresh_token !== refresh ||
+      freshSession.user.id !== user.id ||
+      freshSession.user.app_metadata?.role !== user.role ||
+      (freshSession.user.app_metadata?.entityId ?? null) !== (user.entityId ?? null)
+    ) {
+      throw new Error('No se pudo instalar la sesión autorizada.');
+    }
+
+    writeSsrSessionCookie(freshSession);
     writeAccessTokenCookie(token);
     localStorage.setItem(config.tokenKey, token);
     localStorage.setItem(config.userKey, JSON.stringify(user));
-    if (refresh) {
-      localStorage.setItem(`${config.tokenKey}_refresh`, refresh);
-    }
-
-    // Re-point supabase-js at the REAL session (the backend reissued a
-    // role-bearing token). This overwrites the raw GUEST OAuth session that
-    // detectSessionInUrl persisted into localStorage, so AuthProvider +
-    // api.ts get a session whose app_metadata.role is correct. Without this,
-    // the next page load resolves the stale hash session → GUEST → logout.
-    if (refresh) {
-      try {
-        const { error: setError } = await supabase.auth.setSession({
-          access_token: token,
-          refresh_token: refresh,
-        });
-        if (setError) {
-          console.warn('[AuthCallback] setSession failed:', setError.message);
-        }
-      } catch (err) {
-        console.warn('[AuthCallback] setSession exception:', err);
-      }
-    }
-
-    // Write the canonical @supabase/ssr cookie (sb-<ref>-auth-token) so SSR
-    // middleware can validate/refresh the session server-side. The value is
-    // the base64url-encoded GoTrue session document.
-    try {
-      const { data: { session: freshSession } } = await supabase.auth.getSession();
-      writeSsrSessionCookie(freshSession);
-    } catch {
-      /* keep legacy cookie as fallback */
-    }
+    localStorage.setItem(`${config.tokenKey}_refresh`, refresh);
 
     // Track success for analytics
     if (hasCookieConsent('analytics')) {
@@ -261,14 +232,17 @@ async function exchangeWithBackend(
       : needsOnboarding ? config.onboardingPath : nextPath;
     router.replace(redirectPath);
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Error desconocido.';
-    console.error('[AuthCallback] OAuth exchange failed:', message);
+    const message = 'No se pudo completar el inicio de sesión. Inicia sesión nuevamente.';
+    console.error('[AuthCallback] OAuth exchange failed');
     // Clean any partial Supabase session IMMEDIATELY before redirect
     try { 
       await supabase.auth.signOut({ scope: 'local' }); 
     } catch { /* noop */ }
     // Clear all portal localStorage
-    ['tad_admin_token', 'tad_admin_user', 'tad_advertiser_token', 'tad_advertiser_user', 'tad_driver_token', 'tad_driver_user'].forEach(key => {
+    [config.tokenKey, config.userKey, `${config.tokenKey}_refresh`,
+      'tad_admin_token', 'tad_admin_user', 'tad_admin_token_refresh',
+      'tad_advertiser_token', 'tad_advertiser_user', 'tad_advertiser_token_refresh',
+      'tad_driver_token', 'tad_driver_user', 'tad_driver_token_refresh'].forEach(key => {
       try { localStorage.removeItem(key); } catch {}
     });
     // Clear sb-access-token and canonical SSR cookies

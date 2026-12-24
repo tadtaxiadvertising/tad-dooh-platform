@@ -9,6 +9,31 @@ const reservationKey = createHash("sha256")
   )
   .digest("hex");
 
+function createdIdentity(
+  input: { email: string; app_metadata: Record<string, unknown> },
+  id: string,
+) {
+  return {
+    data: {
+      user: {
+        id,
+        email: input.email,
+        is_anonymous: false,
+        app_metadata: input.app_metadata,
+      },
+    },
+    error: null,
+  };
+}
+
+function freshIdentityLookup(createUser: jest.Mock) {
+  return async (id: string) => {
+    const response = await createUser.mock.results.at(-1)?.value;
+    if (response?.data?.user?.id !== id) throw new Error("fixture mismatch");
+    return response;
+  };
+}
+
 describe("OnboardingService password safety", () => {
   const prisma = {
     advertiser: { findUnique: jest.fn() },
@@ -17,16 +42,18 @@ describe("OnboardingService password safety", () => {
     $transaction: jest.fn(),
   };
   const createUser = jest.fn();
+  const getUserById = jest.fn();
   const deleteUser = jest.fn();
   const supabase = {
-    getClient: jest.fn(() => ({ auth: { admin: { createUser, deleteUser } } })),
+    getClient: jest.fn(() => ({ auth: { admin: { createUser, getUserById, deleteUser } } })),
   };
   const service = new OnboardingService(prisma as never, supabase as never);
 
   beforeEach(() => {
     jest.resetAllMocks();
+    getUserById.mockImplementation(freshIdentityLookup(createUser));
     supabase.getClient.mockReturnValue({
-      auth: { admin: { createUser, deleteUser } },
+      auth: { admin: { createUser, getUserById, deleteUser } },
     });
   });
 
@@ -96,10 +123,9 @@ describe("OnboardingService password safety", () => {
 
   it("creates a dedicated Auth identity before creating advertiser records", async () => {
     prisma.advertiser.findUnique.mockResolvedValue(null);
-    createUser.mockResolvedValue({
-      data: { user: { id: "auth-created-1" } },
-      error: null,
-    });
+    createUser.mockImplementation(async (input) =>
+      createdIdentity(input, "10000000-0000-4000-8000-000000000071"),
+    );
     prisma.$transaction.mockResolvedValue({
       advertiserId: "adv-1",
       campaignId: "camp-1",
@@ -120,10 +146,9 @@ describe("OnboardingService password safety", () => {
 
   it("normalizes email for both Prisma lookup and Supabase identity", async () => {
     prisma.advertiser.findUnique.mockResolvedValue(null);
-    createUser.mockResolvedValue({
-      data: { user: { id: "auth-created-2" } },
-      error: null,
-    });
+    createUser.mockImplementation(async (input) =>
+      createdIdentity(input, "10000000-0000-4000-8000-000000000072"),
+    );
     prisma.$transaction.mockResolvedValue({
       advertiserId: "adv-2",
       campaignId: "camp-2",
@@ -174,10 +199,9 @@ describe("OnboardingService password safety", () => {
 
   it("deletes only the newly created Auth identity if transaction work explicitly fails", async () => {
     prisma.advertiser.findUnique.mockResolvedValue(null);
-    createUser.mockResolvedValue({
-      data: { user: { id: "auth-created-1" } },
-      error: null,
-    });
+    createUser.mockImplementation(async (input) =>
+      createdIdentity(input, "10000000-0000-4000-8000-000000000071"),
+    );
     prisma.$transaction.mockImplementation(
       async (callback: (tx: unknown) => unknown) =>
         callback({
@@ -190,15 +214,14 @@ describe("OnboardingService password safety", () => {
     await expect(
       service.onboardAdvertiser(validRequest, attemptKey),
     ).rejects.toMatchObject({ status: 500 });
-    expect(deleteUser).toHaveBeenCalledWith("auth-created-1");
+    expect(deleteUser).toHaveBeenCalledWith("10000000-0000-4000-8000-000000000071");
   });
 
   it("preserves Auth when transaction setup fails without a callback outcome", async () => {
     prisma.advertiser.findUnique.mockResolvedValue(null);
-    createUser.mockResolvedValue({
-      data: { user: { id: "auth-created-1" } },
-      error: null,
-    });
+    createUser.mockImplementation(async (input) =>
+      createdIdentity(input, "10000000-0000-4000-8000-000000000071"),
+    );
     prisma.$transaction.mockRejectedValue(new Error("database unavailable"));
     await expect(
       service.onboardAdvertiser(validRequest, attemptKey),
@@ -208,10 +231,9 @@ describe("OnboardingService password safety", () => {
 
   it("preserves Auth when database work completed but commit acknowledgement is lost", async () => {
     prisma.advertiser.findUnique.mockResolvedValue(null);
-    createUser.mockResolvedValue({
-      data: { user: { id: "auth-created-1" } },
-      error: null,
-    });
+    createUser.mockImplementation(async (input) =>
+      createdIdentity(input, "10000000-0000-4000-8000-000000000071"),
+    );
     const tx = {
       advertiser: {
         create: jest.fn().mockResolvedValue({
@@ -249,10 +271,9 @@ describe("OnboardingService password safety", () => {
 
   it("preserves the registration failure if Auth compensation is unavailable", async () => {
     prisma.advertiser.findUnique.mockResolvedValue(null);
-    createUser.mockResolvedValue({
-      data: { user: { id: "auth-created-1" } },
-      error: null,
-    });
+    createUser.mockImplementation(async (input) =>
+      createdIdentity(input, "10000000-0000-4000-8000-000000000071"),
+    );
     prisma.$transaction.mockImplementation(
       async (callback: (tx: unknown) => unknown) =>
         callback({
@@ -265,7 +286,7 @@ describe("OnboardingService password safety", () => {
     await expect(
       service.onboardAdvertiser(validRequest, attemptKey),
     ).rejects.toMatchObject({ status: 500 });
-    expect(deleteUser).toHaveBeenCalledWith("auth-created-1");
+    expect(deleteUser).toHaveBeenCalledWith("10000000-0000-4000-8000-000000000071");
   });
 });
 
@@ -277,9 +298,10 @@ describe("OnboardingService verified driver referral pricing", () => {
     $transaction: jest.fn(),
   };
   const createUser = jest.fn();
+  const getUserById = jest.fn();
   const deleteUser = jest.fn();
   const supabase = {
-    getClient: jest.fn(() => ({ auth: { admin: { createUser, deleteUser } } })),
+    getClient: jest.fn(() => ({ auth: { admin: { createUser, getUserById, deleteUser } } })),
   };
   const service = new OnboardingService(prisma as never, supabase as never);
   const base = {
@@ -297,16 +319,16 @@ describe("OnboardingService verified driver referral pricing", () => {
 
   beforeEach(() => {
     jest.resetAllMocks();
+    getUserById.mockImplementation(freshIdentityLookup(createUser));
     // resetAllMocks also erases jest.fn factory implementations.
     supabase.getClient.mockReturnValue({
-      auth: { admin: { createUser, deleteUser } },
+      auth: { admin: { createUser, getUserById, deleteUser } },
     });
     prisma.advertiser.findUnique.mockResolvedValue(null);
     prisma.driver.findUnique.mockResolvedValue(null);
-    createUser.mockResolvedValue({
-      data: { user: { id: "new-auth-1" } },
-      error: null,
-    });
+    createUser.mockImplementation(async (input) =>
+      createdIdentity(input, "10000000-0000-4000-8000-000000000073"),
+    );
     deleteUser.mockResolvedValue({ error: null });
   });
 
@@ -476,10 +498,10 @@ describe("Public advertiser single-use attempt reservation", () => {
       reserved.add(data.key);
     });
     const update = jest.fn().mockResolvedValue({});
-    const createUser = jest.fn().mockResolvedValue({
-      data: { user: { id: "fixture-auth-id" } },
-      error: null,
-    });
+    const createUser = jest.fn(async (input) =>
+      createdIdentity(input, "10000000-0000-4000-8000-000000000074"),
+    );
+    const getUserById = jest.fn(freshIdentityLookup(createUser));
     const deleteUser = jest.fn().mockResolvedValue({ error: null });
     const tx = {
       advertiser: {
@@ -501,7 +523,7 @@ describe("Public advertiser single-use attempt reservation", () => {
       ),
     };
     const supabase = {
-      getClient: () => ({ auth: { admin: { createUser, deleteUser } } }),
+      getClient: () => ({ auth: { admin: { createUser, getUserById, deleteUser } } }),
     };
     return {
       service: new OnboardingService(prisma as never, supabase as never),
@@ -510,6 +532,7 @@ describe("Public advertiser single-use attempt reservation", () => {
       create,
       update,
       createUser,
+      getUserById,
       deleteUser,
       tx,
     };
@@ -555,7 +578,7 @@ describe("Public advertiser single-use attempt reservation", () => {
         isLocked: false,
         response: JSON.stringify({
           state: "COMMITTED",
-          authUserId: "fixture-auth-id",
+          authUserId: "10000000-0000-4000-8000-000000000074",
           advertiserId: "fixture-advertiser-id",
           campaignId: "fixture-campaign-id",
         }),
@@ -593,6 +616,38 @@ describe("Public advertiser single-use attempt reservation", () => {
     expect(ctx.deleteUser).not.toHaveBeenCalled();
     await expect(ctx.otherService.onboardAdvertiser(request, attempt)).rejects.toMatchObject({ status: 409 });
     expect(ctx.createUser).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["mismatch", "unavailable"])(
+    "preserves reservation when fresh provider lookup is %s",
+    async (kind) => {
+      const ctx = fixture();
+      if (kind === "mismatch") {
+        ctx.getUserById.mockResolvedValueOnce({
+          data: { user: { id: "10000000-0000-4000-8000-000000000099" } },
+          error: null,
+        });
+      } else {
+        ctx.getUserById.mockRejectedValueOnce(new Error("fixture unavailable"));
+      }
+      await expect(ctx.service.onboardAdvertiser(request, attempt)).rejects.toMatchObject({ status: 409 });
+      expect(ctx.getUserById).toHaveBeenCalledWith("10000000-0000-4000-8000-000000000074");
+      expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
+      expect(ctx.deleteUser).not.toHaveBeenCalled();
+      await expect(ctx.otherService.onboardAdvertiser(request, attempt)).rejects.toMatchObject({ status: 409 });
+      expect(ctx.createUser).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("preserves the identity if compensation evidence changes after a rejected transaction", async () => {
+    const ctx = fixture();
+    ctx.tx.advertiser.create.mockRejectedValueOnce(new Error("fixture write rejected"));
+    ctx.getUserById
+      .mockImplementationOnce(freshIdentityLookup(ctx.createUser))
+      .mockRejectedValueOnce(new Error("fixture lookup unavailable"));
+    await expect(ctx.service.onboardAdvertiser(request, attempt)).rejects.toMatchObject({ status: 500 });
+    expect(ctx.getUserById).toHaveBeenCalledTimes(2);
+    expect(ctx.deleteUser).not.toHaveBeenCalled();
   });
 
   it("retains the reservation when Auth creation acknowledgement is lost", async () => {

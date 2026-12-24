@@ -1,8 +1,9 @@
 import type { PrismaClient } from "@prisma/client";
-import { UnauthorizedException } from "@nestjs/common";
+import { ForbiddenException, UnauthorizedException } from "@nestjs/common";
 import * as jwt from "jsonwebtoken";
 import type { SupabaseService } from "../supabase/supabase.service";
 import { assertCommittedDriverSession } from "./committed-driver-session";
+import { assertCommittedAdvertiserRegistration } from "./committed-advertiser-registration";
 import { BUSINESS_RULES } from "../../common/constants/business-rules";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -119,12 +120,11 @@ export async function verifyClassifiedBusinessSession(
             entityId,
           );
         } else {
-          // Do not bypass the existing advertiser onboarding receipt gate.
-          // A separate reviewed enrollment path is needed for these identities.
+          const correlation = classification.registration_correlation ?? undefined;
           if (
-            classification.registration_correlation !== null ||
-            meta.tad_onboarding_reservation !== undefined ||
-            tokenMeta?.tad_onboarding_reservation !== undefined
+            meta.tad_onboarding_reservation !== correlation ||
+            tokenMeta?.tad_onboarding_reservation !== correlation ||
+            (role === "ADMIN" && correlation !== undefined)
           ) {
             return { kind: "denied" };
           }
@@ -135,6 +135,12 @@ export async function verifyClassifiedBusinessSession(
             });
             if (admin?.role !== "ADMIN") return { kind: "denied" };
           } else {
+            await assertCommittedAdvertiserRegistration(
+              tx,
+              correlation,
+              user.id,
+              entityId,
+            );
             const advertiser = await tx.advertiser.findUnique({
               where: { id: entityId },
               select: { status: true },
@@ -152,7 +158,10 @@ export async function verifyClassifiedBusinessSession(
     );
   } catch (error: unknown) {
     return {
-      kind: error instanceof UnauthorizedException ? "denied" : "unavailable",
+      kind:
+        error instanceof UnauthorizedException || error instanceof ForbiddenException
+          ? "denied"
+          : "unavailable",
     };
   }
 }

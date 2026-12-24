@@ -39,6 +39,44 @@ function sessionClaims(token: unknown) {
   return claims;
 }
 
+/** Correlate an initial provider-issued session before privileged metadata writes. */
+export function matchesInitialPasswordSession(
+  accessToken: unknown,
+  user: User,
+  sessionUser: User | undefined,
+  refreshToken: unknown,
+): boolean {
+  try {
+    const claims = sessionClaims(accessToken);
+    const meta = user.app_metadata;
+    return (
+      !!claims &&
+      user.is_anonymous === false &&
+      sessionUser?.is_anonymous === false &&
+      claims.sub === user.id &&
+      sessionUser.id === user.id &&
+      sessionUser.email === user.email &&
+      claims.app_metadata?.tad_driver_registration === undefined &&
+      claims.app_metadata?.tad_driver_activation === undefined &&
+      sessionUser.app_metadata?.tad_driver_registration === undefined &&
+      sessionUser.app_metadata?.tad_driver_activation === undefined &&
+      claims.app_metadata?.tad_onboarding_reservation ===
+        meta?.tad_onboarding_reservation &&
+      sessionUser.app_metadata?.tad_onboarding_reservation ===
+        meta?.tad_onboarding_reservation &&
+      (claims.app_metadata?.role ?? null) === (meta?.role ?? null) &&
+      (claims.app_metadata?.entityId ?? null) === (meta?.entityId ?? null) &&
+      (sessionUser.app_metadata?.role ?? null) === (meta?.role ?? null) &&
+      (sessionUser.app_metadata?.entityId ?? null) === (meta?.entityId ?? null) &&
+      typeof refreshToken === "string" &&
+      refreshToken.length > 0 &&
+      refreshToken.length <= 8192
+    );
+  } catch {
+    return false;
+  }
+}
+
 function matchesMetadata(
   metadata: Record<string, unknown> | undefined,
   expected: Expected,

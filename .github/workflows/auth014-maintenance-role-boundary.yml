@@ -28,14 +28,17 @@ jobs:
         run: pnpm --filter api exec tsc --noEmit
       - name: Actual maintenance routes and authorization regressions
         run: pnpm --filter api test --runInBand --runTestsByPath src/modules/auth/auth.service.sync.spec.ts src/modules/auth/auth.service.bootstrap.spec.ts src/modules/auth/pending-driver-registration-boundary.spec.ts src/modules/auth/committed-driver-session.spec.ts src/modules/auth/auth.service.login.spec.ts src/modules/auth/auth.service.oauth-refresh.spec.ts
+      - name: Classified role writer and existing PostgreSQL contracts
+        timeout-minutes: 6
+        run: node apps/api/scripts/driver-provisioning-reservation-prisma.cjs --isolated-docker
       - name: Exact source formatting
-        run: pnpm dlx prettier@3.9.10 --check apps/api/src/modules/auth/auth.service.ts apps/api/src/modules/auth/auth.service.sync.spec.ts apps/api/src/modules/auth/auth.service.bootstrap.spec.ts
+        run: pnpm dlx prettier@3.9.10 --check apps/api/src/modules/auth/auth.service.ts apps/api/src/modules/auth/auth.service.sync.spec.ts apps/api/src/modules/auth/auth.service.bootstrap.spec.ts apps/api/src/modules/auth/classified-role-writer.candidate.ts
       - name: Capture exact formatting patch on failed source check
         if: failure()
         shell: bash
         run: |
           set -euo pipefail
-          files=(apps/api/src/modules/auth/auth.service.ts apps/api/src/modules/auth/auth.service.sync.spec.ts apps/api/src/modules/auth/auth.service.bootstrap.spec.ts)
+          files=(apps/api/src/modules/auth/auth.service.ts apps/api/src/modules/auth/auth.service.sync.spec.ts apps/api/src/modules/auth/auth.service.bootstrap.spec.ts apps/api/src/modules/auth/classified-role-writer.candidate.ts)
           pnpm dlx prettier@3.9.10 --write "${files[@]}"
           git diff --check
           git diff --binary -- "${files[@]}" > "$RUNNER_TEMP/auth014-format.patch"

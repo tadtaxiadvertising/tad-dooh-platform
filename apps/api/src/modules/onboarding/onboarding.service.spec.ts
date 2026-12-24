@@ -142,9 +142,9 @@ describe("OnboardingService password safety", () => {
       expect.objectContaining({
         email: "new@example.com",
         app_metadata: {
-        role: "ADVERTISER",
-        tad_onboarding_reservation: reservationKey,
-      },
+          role: "ADVERTISER",
+          tad_onboarding_reservation: reservationKey,
+        },
       }),
     );
   });
@@ -152,201 +152,204 @@ describe("OnboardingService password safety", () => {
   it("rejects malformed email before touching either identity store", async () => {
     await expect(
       service.onboardAdvertiser(
-        {   ...validRequest, email: "not-an-email" }, attemptKey),
-      ).rejects.toBeInstanceOf(BadRequestException);
-      expect(prisma.advertiser.findUnique).not.toHaveBeenCalled();
-      expect(createUser).not.toHaveBeenCalled();
-    });
-
-    it("does not write Prisma data when Auth provisioning fails", async () => {
-      prisma.advertiser.findUnique.mockResolvedValue(null);
-      createUser.mockResolvedValue({
-        data: { user: null },
-        error: new Error("duplicate"),
-      });
-      await expect(service.onboardAdvertiser(validRequest, attemptKey)).rejects.toMatchObject(
-        { status: 409 },
-      );
-      expect(prisma.$transaction).not.toHaveBeenCalled();
-    });
-
-    it("deletes only the newly created Auth identity if transaction work explicitly fails", async () => {
-      prisma.advertiser.findUnique.mockResolvedValue(null);
-      createUser.mockResolvedValue({
-        data: { user: { id: "auth-created-1" } },
-        error: null,
-      });
-      prisma.$transaction.mockImplementation(
-        async (callback: (tx: unknown) => unknown) =>
-          callback({
-            advertiser: {
-              create: jest.fn().mockRejectedValue(new Error("write rejected")),
-            },
-          }),
-      );
-      deleteUser.mockResolvedValue({ error: null });
-      await expect(service.onboardAdvertiser(validRequest, attemptKey)).rejects.toMatchObject(
-        { status: 500 },
-      );
-      expect(deleteUser).toHaveBeenCalledWith("auth-created-1");
-    });
-
-    it("preserves Auth when transaction setup fails without a callback outcome", async () => {
-      prisma.advertiser.findUnique.mockResolvedValue(null);
-      createUser.mockResolvedValue({
-        data: { user: { id: "auth-created-1" } },
-        error: null,
-      });
-      prisma.$transaction.mockRejectedValue(new Error("database unavailable"));
-      await expect(service.onboardAdvertiser(validRequest, attemptKey)).rejects.toMatchObject(
-        { status: 500 },
-      );
-      expect(deleteUser).not.toHaveBeenCalled();
-    });
-
-    it("preserves Auth when database work completed but commit acknowledgement is lost", async () => {
-      prisma.advertiser.findUnique.mockResolvedValue(null);
-      createUser.mockResolvedValue({
-        data: { user: { id: "auth-created-1" } },
-        error: null,
-      });
-      const tx = {
-        advertiser: {
-          create: jest.fn().mockResolvedValue({
-            id: "adv-1",
-            companyName: "Test Company",
-          }),
-        },
-        campaign: { create: jest.fn().mockResolvedValue({ id: "camp-1" }) },
-        idempotencyKey: { update: jest.fn() },
-      };
-      prisma.$transaction.mockImplementation(
-        async (callback: (tx: unknown) => unknown) => {
-          await callback(tx);
-          throw new Error("commit acknowledgement lost");
-        },
-      );
-      await expect(service.onboardAdvertiser(validRequest, attemptKey)).rejects.toMatchObject(
-        { status: 500 },
-      );
-      expect(tx.advertiser.create).toHaveBeenCalledTimes(1);
-      expect(tx.campaign.create).toHaveBeenCalledTimes(1);
-      expect(deleteUser).not.toHaveBeenCalled();
-    });
-
-    it("does not delete an existing identity when the email is already registered", async () => {
-      prisma.advertiser.findUnique.mockResolvedValue({
-        id: "existing-advertiser",
-      });
-      await expect(service.onboardAdvertiser(validRequest, attemptKey)).rejects.toMatchObject(
-        { status: 409 },
-      );
-      expect(createUser).not.toHaveBeenCalled();
-      expect(deleteUser).not.toHaveBeenCalled();
-    });
-
-    it("preserves the registration failure if Auth compensation is unavailable", async () => {
-      prisma.advertiser.findUnique.mockResolvedValue(null);
-      createUser.mockResolvedValue({
-        data: { user: { id: "auth-created-1" } },
-        error: null,
-      });
-      prisma.$transaction.mockImplementation(
-        async (callback: (tx: unknown) => unknown) =>
-          callback({
-            advertiser: {
-              create: jest.fn().mockRejectedValue(new Error("write rejected")),
-            },
-          }),
-      );
-      deleteUser.mockRejectedValue(new Error("network unavailable"));
-      await expect(service.onboardAdvertiser(validRequest, attemptKey)).rejects.toMatchObject(
-        { status: 500 },
-      );
-      expect(deleteUser).toHaveBeenCalledWith("auth-created-1");
-    });
+        { ...validRequest, email: "not-an-email" },
+        attemptKey,
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.advertiser.findUnique).not.toHaveBeenCalled();
+    expect(createUser).not.toHaveBeenCalled();
   });
 
-  describe("OnboardingService verified driver referral pricing", () => {
-    const prisma = {
-      advertiser: { findUnique: jest.fn() },
-      driver: { findUnique: jest.fn() },
-      idempotencyKey: { create: jest.fn() },
-      $transaction: jest.fn(),
+  it("does not write Prisma data when Auth provisioning fails", async () => {
+    prisma.advertiser.findUnique.mockResolvedValue(null);
+    createUser.mockResolvedValue({
+      data: { user: null },
+      error: new Error("duplicate"),
+    });
+    await expect(
+      service.onboardAdvertiser(validRequest, attemptKey),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("deletes only the newly created Auth identity if transaction work explicitly fails", async () => {
+    prisma.advertiser.findUnique.mockResolvedValue(null);
+    createUser.mockResolvedValue({
+      data: { user: { id: "auth-created-1" } },
+      error: null,
+    });
+    prisma.$transaction.mockImplementation(
+      async (callback: (tx: unknown) => unknown) =>
+        callback({
+          advertiser: {
+            create: jest.fn().mockRejectedValue(new Error("write rejected")),
+          },
+        }),
+    );
+    deleteUser.mockResolvedValue({ error: null });
+    await expect(
+      service.onboardAdvertiser(validRequest, attemptKey),
+    ).rejects.toMatchObject({ status: 500 });
+    expect(deleteUser).toHaveBeenCalledWith("auth-created-1");
+  });
+
+  it("preserves Auth when transaction setup fails without a callback outcome", async () => {
+    prisma.advertiser.findUnique.mockResolvedValue(null);
+    createUser.mockResolvedValue({
+      data: { user: { id: "auth-created-1" } },
+      error: null,
+    });
+    prisma.$transaction.mockRejectedValue(new Error("database unavailable"));
+    await expect(
+      service.onboardAdvertiser(validRequest, attemptKey),
+    ).rejects.toMatchObject({ status: 500 });
+    expect(deleteUser).not.toHaveBeenCalled();
+  });
+
+  it("preserves Auth when database work completed but commit acknowledgement is lost", async () => {
+    prisma.advertiser.findUnique.mockResolvedValue(null);
+    createUser.mockResolvedValue({
+      data: { user: { id: "auth-created-1" } },
+      error: null,
+    });
+    const tx = {
+      advertiser: {
+        create: jest.fn().mockResolvedValue({
+          id: "adv-1",
+          companyName: "Test Company",
+        }),
+      },
+      campaign: { create: jest.fn().mockResolvedValue({ id: "camp-1" }) },
+      idempotencyKey: { update: jest.fn() },
     };
-    const createUser = jest.fn();
-    const deleteUser = jest.fn();
-    const supabase = {
-      getClient: jest.fn(() => ({ auth: { admin: { createUser, deleteUser } } })),
-    };
-    const service = new OnboardingService(prisma as never, supabase as never);
-    const base = {
-      name: "Test",
-      companyName: "Company",
-      email: "driver-code-test@example.com",
-      phone: "8095550101",
-      password: "password123",
-      budget: 1, // Client must never be able to set the financial price.
+    prisma.$transaction.mockImplementation(
+      async (callback: (tx: unknown) => unknown) => {
+        await callback(tx);
+        throw new Error("commit acknowledgement lost");
+      },
+    );
+    await expect(
+      service.onboardAdvertiser(validRequest, attemptKey),
+    ).rejects.toMatchObject({ status: 500 });
+    expect(tx.advertiser.create).toHaveBeenCalledTimes(1);
+    expect(tx.campaign.create).toHaveBeenCalledTimes(1);
+    expect(deleteUser).not.toHaveBeenCalled();
+  });
+
+  it("does not delete an existing identity when the email is already registered", async () => {
+    prisma.advertiser.findUnique.mockResolvedValue({
+      id: "existing-advertiser",
+    });
+    await expect(
+      service.onboardAdvertiser(validRequest, attemptKey),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(createUser).not.toHaveBeenCalled();
+    expect(deleteUser).not.toHaveBeenCalled();
+  });
+
+  it("preserves the registration failure if Auth compensation is unavailable", async () => {
+    prisma.advertiser.findUnique.mockResolvedValue(null);
+    createUser.mockResolvedValue({
+      data: { user: { id: "auth-created-1" } },
+      error: null,
+    });
+    prisma.$transaction.mockImplementation(
+      async (callback: (tx: unknown) => unknown) =>
+        callback({
+          advertiser: {
+            create: jest.fn().mockRejectedValue(new Error("write rejected")),
+          },
+        }),
+    );
+    deleteUser.mockRejectedValue(new Error("network unavailable"));
+    await expect(
+      service.onboardAdvertiser(validRequest, attemptKey),
+    ).rejects.toMatchObject({ status: 500 });
+    expect(deleteUser).toHaveBeenCalledWith("auth-created-1");
+  });
+});
+
+describe("OnboardingService verified driver referral pricing", () => {
+  const prisma = {
+    advertiser: { findUnique: jest.fn() },
+    driver: { findUnique: jest.fn() },
+    idempotencyKey: { create: jest.fn() },
+    $transaction: jest.fn(),
+  };
+  const createUser = jest.fn();
+  const deleteUser = jest.fn();
+  const supabase = {
+    getClient: jest.fn(() => ({ auth: { admin: { createUser, deleteUser } } })),
+  };
+  const service = new OnboardingService(prisma as never, supabase as never);
+  const base = {
+    name: "Test",
+    companyName: "Company",
+    email: "driver-code-test@example.com",
+    phone: "8095550101",
+    password: "password123",
+    budget: 1, // Client must never be able to set the financial price.
+    expectedScreens: 3,
+    campaignMonths: 2,
+    includeProduction: true,
+    targetCity: "Santiago",
+  };
+
+  beforeEach(() => {
+    jest.resetAllMocks();
+    // resetAllMocks also erases jest.fn factory implementations.
+    supabase.getClient.mockReturnValue({
+      auth: { admin: { createUser, deleteUser } },
+    });
+    prisma.advertiser.findUnique.mockResolvedValue(null);
+    prisma.driver.findUnique.mockResolvedValue(null);
+    createUser.mockResolvedValue({
+      data: { user: { id: "new-auth-1" } },
+      error: null,
+    });
+    deleteUser.mockResolvedValue({ error: null });
+  });
+
+  it("returns RD$2500 base with no referral; does not provision an identity", async () => {
+    const quote = await service.quoteAdvertiser({
+      expectedScreens: 3,
+      campaignMonths: 2,
+      includeProduction: false,
+    });
+    expect(quote.baseMonthlyScreenRate).toBe(2500);
+    expect(quote.discountAmount).toBe(0);
+    expect(quote.subtotal).toBe(15000);
+    expect(prisma.driver.findUnique).not.toHaveBeenCalled();
+    expect(createUser).not.toHaveBeenCalled();
+  });
+
+  it("validates a driver code in DB and discounts only the screens by 40%", async () => {
+    prisma.driver.findUnique.mockResolvedValue({
+      id: "verified-driver-1",
+      isSimulated: false,
+    });
+    const quote = await service.quoteAdvertiser({
       expectedScreens: 3,
       campaignMonths: 2,
       includeProduction: true,
-      targetCity: "Santiago",
-    };
-
-    beforeEach(() => {
-      jest.resetAllMocks();
-      // resetAllMocks also erases jest.fn factory implementations.
-      supabase.getClient.mockReturnValue({
-        auth: { admin: { createUser, deleteUser } },
-      });
-      prisma.advertiser.findUnique.mockResolvedValue(null);
-      prisma.driver.findUnique.mockResolvedValue(null);
-      createUser.mockResolvedValue({
-        data: { user: { id: "new-auth-1" } },
-        error: null,
-      });
-      deleteUser.mockResolvedValue({ error: null });
+      referralCode: "DRIVER_TEST_1",
     });
-
-    it("returns RD$2500 base with no referral; does not provision an identity", async () => {
-      const quote = await service.quoteAdvertiser({
-        expectedScreens: 3,
-        campaignMonths: 2,
-        includeProduction: false,
-      });
-      expect(quote.baseMonthlyScreenRate).toBe(2500);
-      expect(quote.discountAmount).toBe(0);
-      expect(quote.subtotal).toBe(15000);
-      expect(prisma.driver.findUnique).not.toHaveBeenCalled();
-      expect(createUser).not.toHaveBeenCalled();
+    expect(prisma.driver.findUnique).toHaveBeenCalledWith({
+      where: { referralCode: "DRIVER_TEST_1" },
+      select: { id: true, isSimulated: true },
     });
+    expect(quote.discountPercent).toBe(40);
+    expect(quote.effectiveMonthlyScreenRate).toBe(1500);
+    expect(quote.discountAmount).toBe(6000);
+    expect(quote.productionFee).toBe(2500);
+    expect(quote.subtotal).toBe(11500);
+    expect(createUser).not.toHaveBeenCalled();
+  });
 
-    it("validates a driver code in DB and discounts only the screens by 40%", async () => {
-      prisma.driver.findUnique.mockResolvedValue({
-        id: "verified-driver-1",
-        isSimulated: false,
-      });
-      const quote = await service.quoteAdvertiser({
-        expectedScreens: 3,
-        campaignMonths: 2,
-        includeProduction: true,
-        referralCode: "DRIVER_TEST_1",
-      });
-      expect(prisma.driver.findUnique).toHaveBeenCalledWith({
-        where: { referralCode: "DRIVER_TEST_1" },
-        select: { id: true, isSimulated: true },
-      });
-      expect(quote.discountPercent).toBe(40);
-      expect(quote.effectiveMonthlyScreenRate).toBe(1500);
-      expect(quote.discountAmount).toBe(6000);
-      expect(quote.productionFee).toBe(2500);
-      expect(quote.subtotal).toBe(11500);
-      expect(createUser).not.toHaveBeenCalled();
-    });
-
-    it("rejects unknown codes before creating Auth identities or campaigns", async () => {
-      await expect(
-        service.onboardAdvertiser({
+  it("rejects unknown codes before creating Auth identities or campaigns", async () => {
+    await expect(
+      service.onboardAdvertiser(
+        {
           ...base,
           referralCode: "unknown-driver",
         },

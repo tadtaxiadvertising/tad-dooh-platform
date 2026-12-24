@@ -1,10 +1,17 @@
+import { createHash } from "node:crypto";
 import { BadRequestException } from "@nestjs/common";
 import { OnboardingService } from "./onboarding.service";
+
+const attemptKey = "12345678-1234-4234-8234-123456789abc";
+const reservationKey = createHash("sha256")
+  .update(JSON.stringify(["public-advertiser-onboarding:single-use:v1", attemptKey]))
+  .digest("hex");
 
 describe("OnboardingService password safety", () => {
   const prisma = {
     advertiser: { findUnique: jest.fn() },
     driver: { findUnique: jest.fn() },
+    idempotencyKey: { create: jest.fn() },
     $transaction: jest.fn(),
   };
   const createUser = jest.fn();
@@ -34,7 +41,7 @@ describe("OnboardingService password safety", () => {
           budget: 1000,
           expectedScreens: 1,
           targetCity: "Santiago",
-        }),
+        }, attemptKey),
       ).rejects.toBeInstanceOf(BadRequestException);
       expect(prisma.advertiser.findUnique).not.toHaveBeenCalled();
       expect(prisma.$transaction).not.toHaveBeenCalled();
@@ -61,7 +68,7 @@ describe("OnboardingService password safety", () => {
           budget,
           expectedScreens,
           targetCity: "Santiago",
-        }),
+        }, attemptKey),
       ).rejects.toBeInstanceOf(BadRequestException);
       expect(prisma.advertiser.findUnique).not.toHaveBeenCalled();
       expect(prisma.$transaction).not.toHaveBeenCalled();
@@ -89,12 +96,12 @@ describe("OnboardingService password safety", () => {
       advertiserId: "adv-1",
       campaignId: "camp-1",
     });
-    await service.onboardAdvertiser(validRequest);
+    await service.onboardAdvertiser(validRequest, attemptKey);
     expect(createUser).toHaveBeenCalledWith({
       email: validRequest.email,
       password: validRequest.password,
       email_confirm: false,
-      app_metadata: { role: "ADVERTISER" },
+      app_metadata: { role: "ADVERTISER", tad_onboarding_reservation: reservationKey },
     });
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
     expect(deleteUser).not.toHaveBeenCalled();
@@ -113,25 +120,25 @@ describe("OnboardingService password safety", () => {
     await service.onboardAdvertiser({
       ...validRequest,
       email: "  NEW@Example.COM  ",
-    });
+    }, attemptKey);
     expect(prisma.advertiser.findUnique).toHaveBeenCalledWith({
       where: { email: "new@example.com" },
     });
     expect(createUser).toHaveBeenCalledWith(
       expect.objectContaining({
         email: "new@example.com",
-        app_metadata: { role: "ADVERTISER" },
+        app_metadata: { role: "ADVERTISER", tad_onboarding_reservation: reservationKey },
       }),
     );
   });
 
   it("rejects malformed email before touching either identity store", async () => {
     await expect(
-      service.onboardAdvertiser({ ...validRequest, email: "not-an-email" }),
+      service.onboardAdvertiser({ ...validRequest, email: "not-an-email" }, attemptKey),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(prisma.advertiser.findUnique).not.toHaveBeenCalled();
     expect(createUser).not.toHaveBeenCalled();
-  });
+  }, attemptKey);
 
   it("does not write Prisma data when Auth provisioning fails", async () => {
     prisma.advertiser.findUnique.mockResolvedValue(null);
@@ -139,7 +146,7 @@ describe("OnboardingService password safety", () => {
       data: { user: null },
       error: new Error("duplicate"),
     });
-    await expect(service.onboardAdvertiser(validRequest)).rejects.toMatchObject(
+    await expect(service.onboardAdvertiser(validRequest, attemptKey)).rejects.toMatchObject(
       { status: 409 },
     );
     expect(prisma.$transaction).not.toHaveBeenCalled();
@@ -160,7 +167,7 @@ describe("OnboardingService password safety", () => {
         }),
     );
     deleteUser.mockResolvedValue({ error: null });
-    await expect(service.onboardAdvertiser(validRequest)).rejects.toMatchObject(
+    await expect(service.onboardAdvertiser(validRequest, attemptKey)).rejects.toMatchObject(
       { status: 500 },
     );
     expect(deleteUser).toHaveBeenCalledWith("auth-created-1");
@@ -173,7 +180,7 @@ describe("OnboardingService password safety", () => {
       error: null,
     });
     prisma.$transaction.mockRejectedValue(new Error("database unavailable"));
-    await expect(service.onboardAdvertiser(validRequest)).rejects.toMatchObject(
+    await expect(service.onboardAdvertiser(validRequest, attemptKey)).rejects.toMatchObject(
       { status: 500 },
     );
     expect(deleteUser).not.toHaveBeenCalled();
@@ -193,6 +200,7 @@ describe("OnboardingService password safety", () => {
         }),
       },
       campaign: { create: jest.fn().mockResolvedValue({ id: "camp-1" }) },
+      idempotencyKey: { update: jest.fn() },
     };
     prisma.$transaction.mockImplementation(
       async (callback: (tx: unknown) => unknown) => {
@@ -200,7 +208,7 @@ describe("OnboardingService password safety", () => {
         throw new Error("commit acknowledgement lost");
       },
     );
-    await expect(service.onboardAdvertiser(validRequest)).rejects.toMatchObject(
+    await expect(service.onboardAdvertiser(validRequest, attemptKey)).rejects.toMatchObject(
       { status: 500 },
     );
     expect(tx.advertiser.create).toHaveBeenCalledTimes(1);
@@ -212,7 +220,7 @@ describe("OnboardingService password safety", () => {
     prisma.advertiser.findUnique.mockResolvedValue({
       id: "existing-advertiser",
     });
-    await expect(service.onboardAdvertiser(validRequest)).rejects.toMatchObject(
+    await expect(service.onboardAdvertiser(validRequest, attemptKey)).rejects.toMatchObject(
       { status: 409 },
     );
     expect(createUser).not.toHaveBeenCalled();
@@ -234,7 +242,7 @@ describe("OnboardingService password safety", () => {
         }),
     );
     deleteUser.mockRejectedValue(new Error("network unavailable"));
-    await expect(service.onboardAdvertiser(validRequest)).rejects.toMatchObject(
+    await expect(service.onboardAdvertiser(validRequest, attemptKey)).rejects.toMatchObject(
       { status: 500 },
     );
     expect(deleteUser).toHaveBeenCalledWith("auth-created-1");
@@ -245,6 +253,7 @@ describe("OnboardingService verified driver referral pricing", () => {
   const prisma = {
     advertiser: { findUnique: jest.fn() },
     driver: { findUnique: jest.fn() },
+    idempotencyKey: { create: jest.fn() },
     $transaction: jest.fn(),
   };
   const createUser = jest.fn();
@@ -322,7 +331,7 @@ describe("OnboardingService verified driver referral pricing", () => {
       service.onboardAdvertiser({
         ...base,
         referralCode: "unknown-driver",
-      }),
+      }, attemptKey),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(prisma.driver.findUnique).toHaveBeenCalled();
     expect(createUser).not.toHaveBeenCalled();
@@ -346,7 +355,7 @@ describe("OnboardingService verified driver referral pricing", () => {
       service.onboardAdvertiser({
         ...base,
         referralCode: "SIMULATED_DRIVER_CODE",
-      }),
+      }, attemptKey),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(createUser).not.toHaveBeenCalled();
     expect(prisma.$transaction).not.toHaveBeenCalled();
@@ -366,6 +375,7 @@ describe("OnboardingService verified driver referral pricing", () => {
       },
       campaign: { create: jest.fn().mockResolvedValue({ id: "camp-new" }) },
       video: { create: jest.fn() },
+      idempotencyKey: { update: jest.fn() },
     };
     prisma.$transaction.mockImplementation(
       async (callback: (tx: unknown) => unknown) => callback(tx),
@@ -373,7 +383,7 @@ describe("OnboardingService verified driver referral pricing", () => {
     const result = await service.onboardAdvertiser({
       ...base,
       referralCode: "DRIVER_TEST_1",
-    });
+    }, attemptKey);
     expect(tx.advertiser.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({

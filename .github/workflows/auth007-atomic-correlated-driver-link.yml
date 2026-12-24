@@ -31,5 +31,22 @@ jobs:
       - name: AUTH-003 AUTH-005 AUTH-007 disposable PostgreSQL contracts
         timeout-minutes: 6
         run: node apps/api/scripts/driver-provisioning-reservation-prisma.cjs --isolated-docker
-      - name: Exact committed-source formatting
-        run: pnpm dlx prettier@3.9.10 --check apps/api/src/modules/auth/driver-correlated-finalizer.candidate.ts
+      - name: Exact format patch rehearsal
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=apps/api/src/modules/auth/driver-correlated-finalizer.candidate.ts
+          pnpm dlx prettier@3.9.10 --write "$file"
+          pnpm dlx prettier@3.9.10 --check "$file"
+          git diff --check
+          test "$(git diff --name-only)" = "$file"
+          git diff --binary -- "$file" > "$RUNNER_TEMP/auth007-format.patch"
+          node <<'NODE'
+          const fs = require("node:fs");
+          const assert = require("node:assert/strict");
+          const patch = fs.readFileSync(process.env.RUNNER_TEMP + "/auth007-format.patch", "utf8");
+          assert.ok(patch.length < 32000);
+          assert.doesNotMatch(patch, /https?:\/\/[^\s\/]+@|-----BEGIN .*PRIVATE KEY-----|_authToken/i);
+          console.log("TAD_AUTH007_FORMAT_PATCH_JSON " + JSON.stringify(patch));
+          NODE
+          git diff --exit-code -- "$file"

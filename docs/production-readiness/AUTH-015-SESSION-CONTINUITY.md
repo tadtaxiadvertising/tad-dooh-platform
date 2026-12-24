@@ -54,3 +54,9 @@ business record creation, route registration or registry migration.
   access or refresh tokens, provider payloads or private user fields.
 
 No production data, credentials, roles or schema are modified by this PR.
+
+## Verification evidence
+
+- [Run 51638177219](https://github.com/tadtaxiadvertising/tad-dooh-platform/actions/runs/51638177219): API TypeScript and 65/65 tests across three suites passed (18 new renewal cases, 47 prior phone/committed-driver cases). Synthetic SDK and signed fixture tokens only. Strict formatting initially failed; exact formatter output verified against both source and resulting blob prefixes and applied in 4bb585e, with strict gate retained.
+- [Final source check 51638440087](https://github.com/tadtaxiadvertising/tad-dooh-platform/actions/runs/51638440087) pending at observation. No deployment or runtime release claim.
+- Independent branch based on main 1278fdc to avoid stacked merge loss; #1047 role containment remains separately under review. No production mutation. Commercial release remains NO-GO.

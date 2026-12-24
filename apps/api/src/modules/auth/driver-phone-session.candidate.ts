@@ -2,6 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 import type { SupabaseService } from "../supabase/supabase.service";
 import * as jwt from "jsonwebtoken";
 import { BUSINESS_RULES } from "../../common/constants/business-rules";
+import { assertCommittedDriverSession } from "./committed-driver-session";
 
 type Decision =
   | {
@@ -33,7 +34,7 @@ export function canonicalDriverPhone(value: unknown): string | null {
  */
 export async function verifyDriverPhoneSession(
   provider: Pick<SupabaseService, "createIsolatedAnonClient">,
-  prisma: Pick<PrismaClient, "driver">,
+  prisma: Pick<PrismaClient, "driver" | "idempotencyKey">,
   phone: unknown,
   password: unknown,
 ): Promise<Decision> {
@@ -104,7 +105,8 @@ export async function verifyDriverPhoneSession(
       claims.app_metadata?.role !== "DRIVER" ||
       claims.app_metadata?.entityId !== meta.entityId ||
       claims.app_metadata?.tad_onboarding_reservation !== undefined ||
-      claims.app_metadata?.tad_driver_registration !== undefined
+      claims.app_metadata?.tad_driver_registration !== undefined ||
+      claims.app_metadata?.tad_driver_activation !== meta.tad_driver_activation
     ) {
       return { kind: "denied" };
     }
@@ -122,6 +124,10 @@ export async function verifyDriverPhoneSession(
       (driver.status !== INITIAL && driver.status !== ACTIVE)
     ) {
       return { kind: "denied" };
+    }
+
+    if (meta.tad_driver_activation !== undefined) {
+      await assertCommittedDriverSession(prisma, meta.tad_driver_activation, user.id, "DRIVER", driver.id);
     }
 
     return {

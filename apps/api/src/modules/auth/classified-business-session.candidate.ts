@@ -120,7 +120,8 @@ export async function verifyClassifiedBusinessSession(
             entityId,
           );
         } else {
-          const correlation = classification.registration_correlation ?? undefined;
+          const correlation =
+            classification.registration_correlation ?? undefined;
           if (
             meta.tad_onboarding_reservation !== correlation ||
             tokenMeta?.tad_onboarding_reservation !== correlation ||
@@ -159,7 +160,8 @@ export async function verifyClassifiedBusinessSession(
   } catch (error: unknown) {
     return {
       kind:
-        error instanceof UnauthorizedException || error instanceof ForbiddenException
+        error instanceof UnauthorizedException ||
+        error instanceof ForbiddenException
           ? "denied"
           : "unavailable",
     };

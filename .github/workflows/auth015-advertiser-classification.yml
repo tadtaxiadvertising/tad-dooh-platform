@@ -33,19 +33,3 @@ jobs:
         run: node apps/api/scripts/driver-provisioning-reservation-prisma.cjs --isolated-docker
       - name: Exact source format
         run: pnpm dlx prettier@3.9.10 --check apps/api/src/modules/auth/classified-business-session.candidate.ts apps/api/src/modules/auth/classified-role-writer.candidate.ts
-      - name: Capture stable formatter output if necessary
-        if: failure()
-        shell: bash
-        run: |
-          set -euo pipefail
-          files=(apps/api/src/modules/auth/classified-business-session.candidate.ts apps/api/src/modules/auth/classified-role-writer.candidate.ts)
-          pnpm dlx prettier@3.9.10 --write "${files[@]}"
-          pnpm dlx prettier@3.9.10 --check "${files[@]}"
-          git diff --check
-          git diff --binary -- "${files[@]}" > "$RUNNER_TEMP/registry-format.patch"
-          node <<'NODE'
-          const fs = require("node:fs");
-          const patch = fs.readFileSync(process.env.RUNNER_TEMP + "/registry-format.patch", "utf8");
-          require("node:assert/strict").ok(patch.length < 10000);
-          console.log("TAD_REGISTRY_FORMAT_PATCH_JSON " + JSON.stringify(patch));
-          NODE

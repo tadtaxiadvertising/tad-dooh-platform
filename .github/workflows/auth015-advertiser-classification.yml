@@ -1,0 +1,35 @@
+name: AUTH-015 classified advertiser receipt
+on:
+  push:
+    branches: [validation/auth015-advertiser-classification-20261224]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install pinned dependencies
+        run: |
+          set -euo pipefail
+          test "$(pnpm --version)" = "10.34.9"
+          pnpm install --frozen-lockfile
+          pnpm --filter @tad/impact-calculator run build
+      - name: API TypeScript and fixture syntax
+        run: |
+          node --check apps/api/scripts/driver-provisioning-reservation-prisma.cjs
+          pnpm --filter api exec tsc --noEmit
+      - name: Disposable PostgreSQL contracts
+        timeout-minutes: 6
+        run: node apps/api/scripts/driver-provisioning-reservation-prisma.cjs --isolated-docker
+      - name: Exact source format
+        run: pnpm dlx prettier@3.9.10 --check apps/api/src/modules/auth/classified-business-session.candidate.ts apps/api/src/modules/auth/classified-role-writer.candidate.ts

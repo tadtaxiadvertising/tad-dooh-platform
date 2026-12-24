@@ -173,4 +173,25 @@ BEGIN
   ) THEN RAISE EXCEPTION 'Unexpected final fixture state'; END IF;
 END
 $test$;
+-- Correlated advertiser classification must be immutable, globally unique
+-- and distinguishable from explicitly reconciled legacy enrollment.
+BEGIN;
+INSERT INTO public.auth_subject_registry(auth_subject,origin,registration_correlation,state,entity_id)
+VALUES ('00000000-0000-4000-8000-000000000031','ADVERTISER',repeat('d',64),'BOUND','fixture-advertiser');
+SELECT pg_temp.expect_failure(
+  $$UPDATE public.auth_subject_registry SET registration_correlation=NULL
+    WHERE auth_subject='00000000-0000-4000-8000-000000000031'$$,'23514');
+SELECT pg_temp.expect_failure(
+  $$INSERT INTO public.auth_subject_registry(auth_subject,origin,registration_correlation)
+    VALUES ('00000000-0000-4000-8000-000000000032','DRIVER_REGISTRATION',repeat('d',64))$$,'23505');
+SELECT pg_temp.expect_failure(
+  $$INSERT INTO public.auth_subject_registry(auth_subject,origin,registration_correlation)
+    VALUES ('00000000-0000-4000-8000-000000000032','ADVERTISER','invalid')$$,'23514');
+INSERT INTO public.auth_subject_registry(auth_subject,origin,state,entity_id)
+VALUES ('00000000-0000-4000-8000-000000000033','ADVERTISER','BOUND','legacy-advertiser');
+SELECT pg_temp.expect_failure(
+  $$UPDATE public.auth_subject_registry SET registration_correlation=repeat('e',64)
+    WHERE auth_subject='00000000-0000-4000-8000-000000000033'$$,'23514');
+ROLLBACK;
+\echo PASS AUTH015 advertiser immutable correlation and legacy separation
 \echo TAD_AUTH011_REGISTRY_SQL_PASS

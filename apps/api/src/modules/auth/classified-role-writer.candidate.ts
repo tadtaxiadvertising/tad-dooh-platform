@@ -79,7 +79,9 @@ export async function checkClassifiedRoleWrite(
           row.origin !== role ||
           row.state !== "BOUND" ||
           row.entity_id !== entityId ||
-          row.registration_correlation !== null
+          meta.tad_onboarding_reservation !==
+            (row.registration_correlation ?? undefined) ||
+          (role === "ADMIN" && row.registration_correlation !== null)
         ) {
           return { kind: "denied" };
         }

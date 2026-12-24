@@ -748,10 +748,10 @@ async function verify() {
     await test("AUTH014 advertiser writer requires exact committed onboarding receipt",async()=>{
       const subject=randomUUID(),advertiser=await first.advertiser.create({data:{
         email:randomUUID()+"@example.invalid",companyName:"Fixture company",contactName:"Fixture contact"}});
-      await first.$executeRaw`INSERT INTO public.auth_subject_registry(auth_subject,origin,state,entity_id)
-        VALUES(CAST(${subject} AS uuid),'ADVERTISER','BOUND',${advertiser.id})`;
       const target={role:"ADVERTISER",entityId:advertiser.id};
       const correlation="e".repeat(64);
+      await first.$executeRaw`INSERT INTO public.auth_subject_registry(auth_subject,origin,state,entity_id,registration_correlation)
+        VALUES(CAST(${subject} AS uuid),'ADVERTISER','BOUND',${advertiser.id},${correlation})`;
       const p=writerProof(subject,{...target,tad_onboarding_reservation:correlation});
       assert.deepEqual(await p.check(target),{kind:"denied"});
       const receipt=await first.idempotencyKey.create({data:{
@@ -761,6 +761,9 @@ async function verify() {
         response:JSON.stringify({state:"COMMITTED",authUserId:subject,advertiserId:advertiser.id})
       }});
       assert.deepEqual(await p.check(target),{kind:"eligible",...target});
+      assert.deepEqual(await writerProof(subject,target).check(target),{kind:"denied"});
+      assert.deepEqual(await writerProof(subject,{...target,tad_onboarding_reservation:"d".repeat(64)}).check(target),{kind:"denied"});
+      assert.deepEqual(await admission(subject,{...target,tad_onboarding_reservation:correlation})(),{kind:"authorized",authUserId:subject,...target});
       await first.idempotencyKey.update({where:{key:receipt.key},data:{response:JSON.stringify({
         state:"COMMITTED",authUserId:randomUUID(),advertiserId:advertiser.id})}});
       assert.deepEqual(await p.check(target),{kind:"denied"});
@@ -772,6 +775,33 @@ async function verify() {
       const p=writerProof(a.subject,a.meta);
       assert.deepEqual(await p.check(a.meta,{$transaction:async()=>{throw new Error("fixture unavailable");}}),{kind:"unavailable"});
       assert.equal(p.writes.length,0);
+    });
+
+    await test("AUTH015 classified advertiser requires persistent correlation in both token and provider",async()=>{
+      const subject=randomUUID(),advertiser=await first.advertiser.create({data:{
+        email:randomUUID()+"@example.invalid",companyName:"Fixture company",contactName:"Fixture contact"}});
+      const correlation="c".repeat(64);
+      const target={role:"ADVERTISER",entityId:advertiser.id};
+      const meta={...target,tad_onboarding_reservation:correlation};
+      await first.$executeRaw`INSERT INTO public.auth_subject_registry(auth_subject,origin,state,entity_id,registration_correlation)
+        VALUES(CAST(${subject} AS uuid),'ADVERTISER','BOUND',${advertiser.id},${correlation})`;
+      assert.deepEqual(await admission(subject,meta)(),{kind:"denied"});
+      await first.idempotencyKey.create({data:{key:correlation,driverId:"public-advertiser-onboarding:single-use:v1",
+        path:"/onboarding/advertiser",method:"POST",requestHash:"f".repeat(64),
+        isLocked:false,expiresAt:new Date(Date.now()+60000),response:JSON.stringify({state:"COMMITTED",authUserId:subject,advertiserId:advertiser.id})}});
+      const expected={kind:"authorized",authUserId:subject,...target};
+      assert.deepEqual(await admission(subject,meta)(),expected);
+      for(const [provider,token] of [[target,target],[meta,target],[target,meta],[{...target,tad_onboarding_reservation:"d".repeat(64)},meta]]){
+        assert.deepEqual(await admission(subject,provider,token)(),{kind:"denied"});
+      }
+      await first.idempotencyKey.update({where:{key:correlation},data:{isLocked:true}});
+      assert.deepEqual(await admission(subject,meta)(),{kind:"denied"});
+      await first.idempotencyKey.update({where:{key:correlation},data:{isLocked:false,response:JSON.stringify({state:"COMMITTED",authUserId:randomUUID(),advertiserId:advertiser.id})}});
+      assert.deepEqual(await admission(subject,meta)(),{kind:"denied"});
+      await first.idempotencyKey.update({where:{key:correlation},data:{response:JSON.stringify({state:"COMMITTED",authUserId:subject,advertiserId:advertiser.id})}});
+      await revoke(subject);
+      assert.deepEqual(await admission(subject,meta)(second),{kind:"denied"});
+      assert.deepEqual(await writerProof(subject,meta).check(target,second),{kind:"denied"});
     });
     assert.equal(await first.wallet.count(),0);
     assert.equal(await first.financialTransaction.count(),0);

@@ -1,7 +1,8 @@
 'use client';
-import React, { useState, FormEvent, useEffect } from 'react';
+import React, { useState, FormEvent, useEffect, useRef } from 'react';
 import { useRouter } from 'next/router';
-import { supabase } from '@tad/services';
+import { supabase, createIsolatedPasswordClient, updateVerifiedPortalPassword } from '@tad/services';
+import { clearAuthCookies } from '@tad/services/session-cookies';
 import { ShieldCheck, Lock, CheckCircle, AlertCircle, Eye, EyeOff, Save, KeyRound } from 'lucide-react';
 import clsx from 'clsx';
 import Head from 'next/head';
@@ -10,7 +11,6 @@ import { toast } from 'sonner';
 import {
   UpdatePasswordSchema,
   PortalConfig,
-  getAuthCircuitBreaker,
   getPortalConfig
 } from '@tad/services';
 
@@ -27,6 +27,7 @@ export function UpdatePassword({ config: externalConfig }: UpdatePasswordProps) 
   const [mounted, setMounted] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [success, setSuccess] = useState(false);
+  const attempted = useRef(false);
 
   useEffect(() => { setMounted(true); }, []);
 
@@ -34,6 +35,7 @@ export function UpdatePassword({ config: externalConfig }: UpdatePasswordProps) 
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (attempted.current) return;
     setError('');
     
     // Zod Validation
@@ -43,32 +45,39 @@ export function UpdatePassword({ config: externalConfig }: UpdatePasswordProps) 
       return;
     }
 
+    // Lock before the first await. Never retry a possibly committed write.
+    attempted.current = true;
     setLoading(true);
-    const circuitBreaker = getAuthCircuitBreaker();
-
     try {
-      const { error: authError } = await circuitBreaker.execute(() =>
-        supabase.auth.updateUser({ password: result.data.password })
+      const decision = await updateVerifiedPortalPassword(
+        supabase, createIsolatedPasswordClient, config, result.data.password,
       );
-
-      if (authError) throw authError;
-
-      setSuccess(true);
-      toast.success('Contraseña actualizada con éxito');
-      
-      // Clear all cached tokens to force re-login or fresh session
-      localStorage.removeItem(config.tokenKey);
-      localStorage.removeItem(config.userKey);
-
-      setTimeout(() => {
-        router.replace(config.loginPath);
-      }, 3000);
-
-    } catch (err: any) {
-      const isCircuitOpen = err.name === 'CircuitBreakerOpenError';
-      setError(isCircuitOpen ? err.message : err.message || 'Error al actualizar contraseña.');
+      if (decision.kind === 'updated') {
+        setSuccess(true);
+        if (decision.revocation === 'confirmed') {
+          toast.success('Contraseña actualizada con éxito');
+        } else {
+          toast.warning('Contraseña actualizada. No se pudo confirmar el cierre de otras sesiones.');
+        }
+      } else {
+        setError('No se pudo confirmar el cambio. Solicita un nuevo enlace antes de intentarlo nuevamente.');
+      }
+    } catch {
+      setError('No se pudo confirmar el cambio. Solicita un nuevo enlace antes de intentarlo nuevamente.');
     } finally {
-      setLoading(false);
+      // Provider sign-out is best effort; clear only authentication artifacts.
+      try { await supabase.auth.signOut({ scope: 'local' }); } catch { /* best effort */ }
+      [config.tokenKey, config.userKey, `${config.tokenKey}_refresh`,
+        'tad_admin_token', 'tad_admin_user', 'tad_admin_token_refresh',
+        'tad_advertiser_token', 'tad_advertiser_user', 'tad_advertiser_token_refresh',
+        'tad_driver_token', 'tad_driver_user', 'tad_driver_token_refresh'].forEach(key => {
+        try { localStorage.removeItem(key); } catch {}
+      });
+      try { clearAuthCookies(); } catch {}
+      setPassword('');
+      setConfirmPassword('');
+      // Keep the form locked until leaving this page, including uncertain outcomes.
+      setTimeout(() => router.replace(config.loginPath), 3000);
     }
   };
 
@@ -127,7 +136,7 @@ export function UpdatePassword({ config: externalConfig }: UpdatePasswordProps) 
                 <div>
                   <h2 className="text-xl font-black text-white uppercase tracking-tight mb-3">Contraseña Actualizada</h2>
                   <p className="text-[12px] text-gray-400 leading-relaxed max-w-[300px] mx-auto">
-                    Tu contraseña ha sido actualizada correctamente de forma segura. Serás redirigido al inicio de sesión.
+                    Tu contraseña de Supabase ha sido actualizada. Serás redirigido al inicio de sesión.
                   </p>
                 </div>
               </div>

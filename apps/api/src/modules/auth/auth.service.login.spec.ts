@@ -12,7 +12,7 @@ describe("AuthService login fails closed on database outage", () => {
     },
   };
   const supabase = {
-    getAnonClient: jest.fn(() => anonClient),
+    createIsolatedAnonClient: jest.fn(() => anonClient),
     getClient: jest.fn(),
   };
 
@@ -127,7 +127,7 @@ describe("AuthService login fails closed on database outage", () => {
   );
 
   describe("F1: driver identity binding", () => {
-    it("resolves a driver only through a verified authUserId link", async () => {
+    it("resolves the driver only by authUserId but denies generic credential issuance", async () => {
       const anonClient = {
         auth: {
           signInWithPassword: jest.fn(),
@@ -138,7 +138,7 @@ describe("AuthService login fails closed on database outage", () => {
         },
       };
       const supabase = {
-        getAnonClient: jest.fn(() => anonClient),
+        createIsolatedAnonClient: jest.fn(() => anonClient),
         getClient: jest.fn(() => ({
           auth: {
             admin: {
@@ -173,16 +173,18 @@ describe("AuthService login fails closed on database outage", () => {
         supabaseService: supabase,
         logger: { log: jest.fn(), error: jest.fn(), debug: jest.fn() },
       });
-      const outcome = await service.login({
-        email: "driver@example.test",
-        password: "password123",
-      });
+      await expect(
+        service.login({
+          email: "driver@example.test",
+          password: "password123",
+        }),
+      ).rejects.toMatchObject({ status: 403 });
       expect(prisma.driver.findUnique).toHaveBeenCalledWith({
         where: { authUserId: "auth-1" },
       });
       expect(prisma.driver.findFirst).not.toHaveBeenCalled();
-      expect(outcome).toHaveProperty("user.role", "DRIVER");
-      expect(outcome).toHaveProperty("user.entityId", "driver-1");
+      expect(supabase.getClient).not.toHaveBeenCalled();
+      expect(anonClient.auth.refreshSession).not.toHaveBeenCalled();
     });
 
     it("denies a different account that shares a phone prefix (no prefix inference)", async () => {
@@ -196,7 +198,7 @@ describe("AuthService login fails closed on database outage", () => {
         },
       };
       const supabase = {
-        getAnonClient: jest.fn(() => anonClient),
+        createIsolatedAnonClient: jest.fn(() => anonClient),
         getClient: jest.fn(() => ({
           auth: {
             admin: {

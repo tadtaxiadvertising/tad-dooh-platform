@@ -1,0 +1,25 @@
+name: AUTH-015 callback no replay
+on:
+  push:
+    branches: [fix/auth015-oauth-callback-no-replay-20261224]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: pnpm install --frozen-lockfile
+      - name: Callback and proxy replay contracts
+        run: node --test scripts/oauth-callback-continuity.test.cjs scripts/auth-proxy-replay.test.cjs scripts/advertiser-proxy-replay.test.cjs
+      - name: Exact source formatting
+        run: pnpm dlx prettier@3.9.10 --check "apps/{admin,driver}/pages/api/proxy/*.ts"

@@ -1,0 +1,35 @@
+name: AUTH-014 maintenance role boundary
+on:
+  push:
+    branches: [fix/auth014-maintenance-role-boundary-20261224]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install pinned dependencies
+        run: |
+          set -euo pipefail
+          test "$(pnpm --version)" = "10.34.9"
+          pnpm install --frozen-lockfile
+          pnpm --filter @tad/impact-calculator run build
+      - name: API TypeScript
+        run: pnpm --filter api exec tsc --noEmit
+      - name: Actual maintenance routes and authorization regressions
+        run: pnpm --filter api test --runInBand --runTestsByPath src/modules/auth/auth.service.sync.spec.ts src/modules/auth/auth.service.bootstrap.spec.ts src/modules/auth/pending-driver-registration-boundary.spec.ts src/modules/auth/committed-driver-session.spec.ts src/modules/auth/auth.service.login.spec.ts src/modules/auth/auth.service.oauth-refresh.spec.ts
+      - name: Classified role writer and existing PostgreSQL contracts
+        timeout-minutes: 6
+        run: node apps/api/scripts/driver-provisioning-reservation-prisma.cjs --isolated-docker
+      - name: Exact source formatting
+        run: pnpm dlx prettier@3.9.10 --check apps/api/src/modules/auth/auth.service.ts apps/api/src/modules/auth/auth.service.sync.spec.ts apps/api/src/modules/auth/auth.service.bootstrap.spec.ts apps/api/src/modules/auth/classified-role-writer.candidate.ts

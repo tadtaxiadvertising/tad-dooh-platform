@@ -4,7 +4,7 @@ import { OAuthPortalRole } from "./dto/oauth-exchange.dto";
 describe("AuthService OAuth token verification", () => {
   const getUser = jest.fn();
   const supabase = {
-    getAnonClient: jest.fn(() => ({ auth: { getUser } })),
+    createIsolatedAnonClient: jest.fn(() => ({ auth: { getUser } })),
     getClient: jest.fn(),
   };
   const prisma = {
@@ -24,7 +24,7 @@ describe("AuthService OAuth token verification", () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    supabase.getAnonClient.mockReturnValue({ auth: { getUser } });
+    supabase.createIsolatedAnonClient.mockReturnValue({ auth: { getUser } });
   });
 
   it("rejects a token not recognized by Supabase even when a local JWT secret exists", async () => {
@@ -50,7 +50,7 @@ describe("AuthService OAuth token verification", () => {
   });
 
   it("rejects exchange when Supabase Auth verification is unavailable", async () => {
-    supabase.getAnonClient.mockReturnValue(undefined as never);
+    supabase.createIsolatedAnonClient.mockReturnValue(undefined as never);
     await expect(
       service().exchangeOAuth({
         access_token: "any-token",

@@ -13,7 +13,10 @@ CREATE TABLE public.auth_subject_registry (
   CONSTRAINT auth_subject_registry_origin_correlation CHECK (
     (origin = 'DRIVER_REGISTRATION' AND registration_correlation IS NOT NULL
       AND registration_correlation ~ '^[a-f0-9]{64}$')
-    OR (origin IN ('ADMIN', 'ADVERTISER') AND registration_correlation IS NULL)
+    OR (origin = 'ADMIN' AND registration_correlation IS NULL)
+    OR (origin = 'ADVERTISER' AND (
+      registration_correlation IS NULL OR registration_correlation ~ '^[a-f0-9]{64}$'
+    ))
   ),
   CONSTRAINT auth_subject_registry_entity CHECK (
     (entity_id IS NULL OR (length(entity_id) BETWEEN 1 AND 128 AND entity_id = btrim(entity_id)))

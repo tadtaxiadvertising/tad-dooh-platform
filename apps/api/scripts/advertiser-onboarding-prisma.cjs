@@ -110,14 +110,21 @@ async function verify() {
     const { OnboardingService } = require("../src/modules/onboarding/onboarding.service.ts");
     const provisioned = [];
     const deleted = [];
+    const identities = new Map();
     const auth = { getClient: () => ({ auth: { admin: {
-      async createUser() {
+      async createUser(input) {
         const id = randomUUID();
         provisioned.push(id);
-        return { data: { user: { id } }, error: null };
+        const user = { id, email: input.email, is_anonymous: false, app_metadata: input.app_metadata };
+        identities.set(id, user);
+        return { data: { user }, error: null };
+      },
+      async getUserById(id) {
+        return { data: { user: identities.get(id) ?? null }, error: null };
       },
       async deleteUser(id) {
         deleted.push(id);
+        identities.delete(id);
         return { error: null };
       },
     } } }) };
@@ -130,6 +137,16 @@ async function verify() {
       expectedScreens: 3, campaignMonths: 2, includeProduction: true,
       targetCity: "Santiago",
     };
+
+    // A missing header must not create an uncorrelated Auth subject or
+    // commercial rows, even for internal callers of the actual service.
+    await assert.rejects(a.onboardAdvertiser(request), error => error.getStatus() === 400);
+    assert.equal(provisioned.length, 0);
+    assert.equal(deleted.length, 0);
+    assert.equal(await first.advertiser.count(), 0);
+    assert.equal(await first.campaign.count(), 0);
+    assert.equal(await first.idempotencyKey.count(), 0);
+    console.log("PASS required advertiser reservation rejects missing attempt before side effects");
 
     const attempt = randomUUID();
     // Distinct email ensures the loser cannot be rejected merely by the
@@ -201,13 +218,16 @@ async function verify() {
     assert.equal(await first.video.count(), 0);
     const locked = await first.idempotencyKey.findUniqueOrThrow({ where: { key: storageKey(failedAttempt) } });
     assert.equal(locked.isLocked, true);
-    assert.equal(locked.response, null);
-    assert.deepEqual(deleted, [provisioned[1]]);
+    assert.deepEqual(JSON.parse(locked.response), {
+      state: "AUTH_CREATED", authUserId: provisioned[1],
+    });
+    assert.equal(deleted.length, 0);
+    assert.ok(identities.has(provisioned[1]));
     await assert.rejects(b.onboardAdvertiser({
       ...request, email: "rollback@example.invalid",
     }, failedAttempt), error => error.getStatus() === 409);
     assert.equal(provisioned.length, 2);
-    console.log("PASS real Prisma rollback preserves reservation and compensates only newly provisioned fixture identity");
+    console.log("PASS real Prisma rollback preserves durable identity and reservation without compensation");
 
     // Test the exact operator report against real receipts and a minimal
     // synthetic auth.users table. Do not connect to Supabase or inspect PII.
@@ -218,11 +238,16 @@ async function verify() {
     let snapshot = await report();
     assert.deepEqual(snapshot, {
       sample_limit: 1000, sampled: 2, truncated: false,
-      categories: { AUTH_LINK_MISSING: 1, RECENT_LOCK_OUTCOME_UNKNOWN: 1 },
+      categories: { AUTH_LINK_MISSING: 1, AUTH_CREATED_LINK_MISSING: 1 },
     });
     await first.$executeRaw`INSERT INTO auth.users (id, email, raw_app_meta_data)
       SELECT ${provisioned[0]}::uuid, email, '{"role":"ADVERTISER"}'::jsonb
       FROM public.advertisers WHERE id = ${success[0].value.advertiserId}::uuid`;
+    await first.$executeRaw`INSERT INTO auth.users (id, email, raw_app_meta_data)
+      VALUES (${provisioned[1]}::uuid, 'rollback@example.invalid',
+        ${JSON.stringify(identities.get(provisioned[1]).app_metadata)}::jsonb)`;
+    snapshot = await report();
+    assert.equal(snapshot.categories.RECENT_AUTH_CREATED_LINK_FOUND, 1);
     await first.$executeRaw`UPDATE public.idempotency_keys SET created_at = (now() AT TIME ZONE 'UTC') - interval '2 hours'
       WHERE key = ${storageKey(failedAttempt)}`;
     const reservationData = {
@@ -241,13 +266,14 @@ async function verify() {
     snapshot = await report();
     assert.deepEqual(snapshot, {
       sample_limit: 1000, sampled: 6, truncated: false, categories: {
-        LINKS_CONSISTENT: 1, AGED_LOCK_OUTCOME_UNKNOWN: 1, INVALID_COMMITTED_RECEIPT: 1,
+        LINKS_CONSISTENT: 1, AGED_AUTH_CREATED_LINK_FOUND: 1, INVALID_COMMITTED_RECEIPT: 1,
         BUSINESS_LINK_MISSING: 1, LOCKED_WITH_UNEXPECTED_RECEIPT: 1, INVALID_PROTOCOL: 1,
       },
     });
     await first.$executeRaw`UPDATE auth.users SET raw_app_meta_data = '{"role":"DRIVER"}'::jsonb`;
     snapshot = await report();
     assert.equal(snapshot.categories.AUTH_LINK_MISMATCH, 1);
+    assert.equal(snapshot.categories.AUTH_CREATED_LINK_MISMATCH, 1);
     assert.equal(snapshot.categories.LINKS_CONSISTENT, undefined);
     // Emulate Auth persisting a new identity and losing its response.
     // The actual service supplies the correlation to the synthetic provider.
@@ -329,6 +355,51 @@ async function verify() {
     assert.deepEqual(await resolveFinancialAdvertiserLink(second, {
       readUniqueLink: async () => { throw new Error("fixture authority unavailable"); },
     }, subject, advertiserId, correlation), { kind: "unavailable" });
+
+    // The independent authority must provide the reviewed v2 binding.
+    // A syntactically valid HMAC in a receipt alone is not authorization.
+    const reviewedHash = "v2:fixture-key:" + "a".repeat(64);
+    const otherHash = "v2:fixture-key:" + "b".repeat(64);
+    await assert.rejects(first.$transaction(async tx => {
+      const resolveReviewed = hash => resolveFinancialAdvertiserLink(tx, {
+        async readUniqueLink(link) {
+          const rows = await tx.$queryRaw`
+            SELECT auth_user_id AS "authUserId", advertiser_id AS "entityId", correlation
+            FROM fixture_advertiser_links
+            WHERE auth_user_id = ${link.authUserId}::uuid
+               OR advertiser_id = ${link.entityId}::uuid OR correlation = ${link.correlation}
+            LIMIT 2
+          `;
+          return rows.length === 1 ? { ...rows[0], reviewedRequestHash: hash } : null;
+        },
+      }, subject, advertiserId, correlation);
+      // A v2-reviewed identity cannot silently fall back to the v1 sentinel.
+      assert.deepEqual(await resolveReviewed(reviewedHash), denied);
+      await tx.idempotencyKey.update({where:{key:correlation},data:{requestHash:reviewedHash}});
+      assert.deepEqual(await resolve(tx), denied);
+      assert.deepEqual(await resolveReviewed(reviewedHash), linked);
+      assert.deepEqual(await resolveReviewed(otherHash), denied);
+      for (const hash of ["v2:fixture-key:bad", "v2:FIXTURE:"+"a".repeat(64), null, "a".repeat(64)]) {
+        assert.deepEqual(await resolveReviewed(hash), denied);
+      }
+      for (const data of [
+        {isLocked:true},
+        {response:JSON.stringify({state:"AUTH_CREATED",authUserId:subject})},
+        {responseHeaders:"unexpected"},
+        {requestHash:otherHash},
+        {response:JSON.stringify({...JSON.parse(marker.response),campaignId:randomUUID()})},
+      ]) {
+        await tx.idempotencyKey.update({where:{key:correlation},data});
+        assert.deepEqual(await resolveReviewed(reviewedHash), denied);
+        await tx.idempotencyKey.update({where:{key:correlation},data:{
+          isLocked:false,response:marker.response,responseHeaders:null,requestHash:reviewedHash}});
+      }
+      assert.deepEqual(await resolveReviewed(reviewedHash), linked);
+      assert.deepEqual(await resolve(second), linked);
+      throw new Error("FIXTURE_VERSIONED_RECEIPT_ROLLBACK");
+    }), /FIXTURE_VERSIONED_RECEIPT_ROLLBACK/);
+    assert.deepEqual(await resolve(second), linked);
+    console.log("PASS versioned financial receipt requires independent exact reviewed hash and rejects downgrade or incomplete evidence");
 
     // Same-role claims and a second plausible receipt cannot establish a new
     // reviewed association. All three columns independently enforce uniqueness.
@@ -619,6 +690,97 @@ async function verify() {
     assert.equal(await first.idempotencyKey.count(), 1010);
     assert.deepEqual(JSON.parse((await first.idempotencyKey.findUniqueOrThrow({ where: { key: correlation } })).response), JSON.parse(marker.response));
     console.log("PASS fixture advertiser transactional identity: three source ABA races, rollback and fresh-session replay");
+
+    // Independently observed provider evidence must match the created subject
+    // before any commercial transaction. Preserve the reserved attempt.
+    const proofAttempt = randomUUID();
+    const proofSubject = randomUUID();
+    let proofCalls = 0, proofDeletes = 0, proofUser;
+    const beforeProof = await first.advertiser.count();
+    const beforeProofCampaigns = await first.campaign.count();
+    const proofService = new OnboardingService(first, { getClient: () => ({
+      auth: { admin: {
+        async createUser(input) {
+          proofCalls++;
+          proofUser = { id: proofSubject, email: input.email, is_anonymous: false, app_metadata: input.app_metadata };
+          return { data: { user: proofUser }, error: null };
+        },
+        async getUserById(id) {
+          assert.equal(id, proofSubject);
+          return { data: { user: { ...proofUser, app_metadata: { ...proofUser.app_metadata, role: "ADMIN" } } }, error: null };
+        },
+        async deleteUser() { proofDeletes++; return { error: null }; },
+      } },
+    }) });
+    const proofRequest = { ...request, email: "proof-" + randomUUID() + "@example.invalid" };
+    await assert.rejects(proofService.onboardAdvertiser(proofRequest, proofAttempt), error => error.getStatus() === 409);
+    assert.equal(await first.advertiser.count(), beforeProof);
+    assert.equal(await first.campaign.count(), beforeProofCampaigns);
+    const proofReceipt = await second.idempotencyKey.findUniqueOrThrow({ where: { key: storageKey(proofAttempt) } });
+    assert.equal(proofReceipt.isLocked, true);
+    assert.equal(proofReceipt.response, null);
+    await assert.rejects(proofService.onboardAdvertiser(proofRequest, proofAttempt), error => error.getStatus() === 409);
+    assert.equal(proofCalls, 1);
+    assert.equal(proofDeletes, 0);
+    console.log("PASS incompatible fresh provider proof preserves reservation without commercial side effects");
+
+    // Simulate an acknowledged provider subject but a failed durable write.
+    // The real database rejects only the AUTH_CREATED transition for this attempt.
+    const rejectedEvidenceAttempt = randomUUID();
+    const rejectedEvidenceKey = storageKey(rejectedEvidenceAttempt);
+    await sql("CREATE FUNCTION public.fixture_reject_auth_created() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.\"key\" = '"+rejectedEvidenceKey+"' AND NEW.response IS NOT NULL THEN RAISE EXCEPTION 'fixture evidence fault'; END IF; RETURN NEW; END $$; CREATE TRIGGER fixture_reject_auth_created BEFORE UPDATE ON public.idempotency_keys FOR EACH ROW EXECUTE FUNCTION public.fixture_reject_auth_created();");
+    const beforeEvidence = provisioned.length;
+    try {
+      await assert.rejects(a.onboardAdvertiser({
+        ...request, email: "evidence-fault@example.invalid",
+      }, rejectedEvidenceAttempt), error => error.getStatus() === 409);
+      const row = await second.idempotencyKey.findUniqueOrThrow({where:{key:rejectedEvidenceKey}});
+      assert.equal(row.isLocked,true);
+      assert.equal(row.response,null);
+      assert.equal(await first.advertiser.count(),beforeProof);
+      assert.equal(await first.campaign.count(),beforeProofCampaigns);
+      assert.equal(provisioned.length,beforeEvidence+1);
+      assert.equal(deleted.length,0);
+      await assert.rejects(b.onboardAdvertiser({
+        ...request, email: "evidence-fault@example.invalid",
+      }, rejectedEvidenceAttempt), error => error.getStatus() === 409);
+      assert.equal(provisioned.length,beforeEvidence+1);
+    } finally {
+      await sql("DROP TRIGGER fixture_reject_auth_created ON public.idempotency_keys; DROP FUNCTION public.fixture_reject_auth_created()");
+    }
+
+    // A lost acknowledgement after an actual committed AUTH_CREATED write
+    // must stop this invocation, while preserving the exact recoverable subject.
+    const ackAttempt = randomUUID();
+    const ackKey = storageKey(ackAttempt);
+    const beforeAck = provisioned.length;
+    let transactionCalls = 0;
+    const lostEvidenceDb = {
+      advertiser:first.advertiser, driver:first.driver,
+      idempotencyKey:{
+        create:args=>first.idempotencyKey.create(args),
+        updateMany:async args=>{
+          const result=await first.idempotencyKey.updateMany(args);
+          assert.equal(result.count,1);
+          throw new Error("fixture evidence acknowledgement lost");
+        },
+      },
+      $transaction:async()=>{transactionCalls++;throw new Error("unexpected commercial transaction");},
+    };
+    const lostEvidence = new OnboardingService(lostEvidenceDb,auth);
+    await assert.rejects(lostEvidence.onboardAdvertiser({
+      ...request,email:"evidence-ack@example.invalid",
+    },ackAttempt),error=>error.getStatus()===409);
+    const ackRow=await second.idempotencyKey.findUniqueOrThrow({where:{key:ackKey}});
+    assert.equal(ackRow.isLocked,true);
+    assert.deepEqual(JSON.parse(ackRow.response),{state:"AUTH_CREATED",authUserId:provisioned[beforeAck]});
+    assert.equal(transactionCalls,0);
+    assert.equal(await first.advertiser.count(),beforeProof);
+    assert.equal(await first.campaign.count(),beforeProofCampaigns);
+    assert.equal(deleted.length,0);
+    console.log("PASS durable advertiser evidence write failure and lost acknowledgement preserve recovery without commercial rows");
+
+
 
   } finally {
     const disconnected = await Promise.allSettled(clients.map(client => client.$disconnect()));

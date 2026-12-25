@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { randomUUID } = require("node:crypto");
+const { randomUUID, createHash } = require("node:crypto");
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const { setTimeout: delay } = require("node:timers/promises");
@@ -42,7 +42,7 @@ function selectFixtureDDL(full) {
   const statements = full.split(";").map(part =>
     part.split("\n").filter(line => !line.trim().startsWith("--")).join("\n").trim()
   ).filter(Boolean);
-  const tables = ["drivers", "payroll_payments", "financial_transactions", "wallets", "idempotency_keys", "users", "advertisers"];
+  const tables = ["drivers", "payroll_payments", "financial_transactions", "wallets", "idempotency_keys", "users", "advertisers", "campaigns"];
   const selected = [];
   for (const type of ['CREATE TYPE "SystemStatus" AS ENUM', 'CREATE TYPE "Currency" AS ENUM']) {
     const matches = statements.filter(statement => statement.startsWith(type));
@@ -712,6 +712,418 @@ async function verify() {
       assert.deepEqual(await admission(a.subject,a.meta,a.meta,{is_anonymous:true})(),{kind:"denied"});
       assert.deepEqual(await admission(a.subject,a.meta)({$transaction:async()=>{throw new Error("fixture unavailable");}}),{kind:"unavailable"});
     });
+
+    const { checkClassifiedRoleWrite: checkWrite } =
+      require("../src/modules/auth/classified-role-writer.candidate.ts");
+    function writerProof(subject, meta, change={}) {
+      const writes=[];
+      const provider={getClient:()=>({auth:{admin:{
+        getUserById:async id=>{assert.equal(id,subject);
+          return {data:{user:{id:subject,is_anonymous:false,app_metadata:meta,...change}},error:null};},
+        updateUserById:async (...args)=>{writes.push(args);throw new Error("unexpected provider write");}
+      }}})};
+      return {writes,check:(target,db=first)=>checkWrite(provider,db,subject,target)};
+    }
+    await test("AUTH014 registry writer denies unclassified and driver subjects despite missing markers",async()=>{
+      const a=await approvedAdmin();
+      for(const subject of [randomUUID(),(await linked("+18095550161")).id]){
+        const p=writerProof(subject,{});
+        assert.deepEqual(await p.check(a.meta),{kind:"denied"});
+        assert.equal(p.writes.length,0);
+      }
+    });
+    await test("AUTH014 registry writer requires exact administrator binding and live role",async()=>{
+      const a=await approvedAdmin(),p=writerProof(a.subject,{role:"GUEST"});
+      assert.deepEqual(await p.check(a.meta),{kind:"eligible",...a.meta});
+      assert.deepEqual(await p.check({...a.meta,entityId:randomUUID()}),{kind:"denied"});
+      assert.deepEqual(await writerProof(a.subject,{role:"DRIVER"}).check(a.meta),{kind:"denied"});
+      assert.deepEqual(await writerProof(a.subject,{tad_driver_registration:"a".repeat(64)}).check(a.meta),{kind:"denied"});
+      await first.user.update({where:{id:a.admin.id},data:{role:"GUEST"}});
+      assert.deepEqual(await p.check(a.meta,second),{kind:"denied"});
+      await first.user.update({where:{id:a.admin.id},data:{role:"ADMIN"}});
+      await revoke(a.subject);
+      assert.deepEqual(await p.check(a.meta,second),{kind:"denied"});
+      assert.equal(p.writes.length,0);
+    });
+    await test("AUTH014 advertiser writer requires exact committed onboarding receipt",async()=>{
+      const subject=randomUUID(),advertiser=await first.advertiser.create({data:{
+        email:randomUUID()+"@example.invalid",companyName:"Fixture company",contactName:"Fixture contact"}});
+      const target={role:"ADVERTISER",entityId:advertiser.id};
+      const correlation="e".repeat(64);
+      await first.$executeRaw`INSERT INTO public.auth_subject_registry(auth_subject,origin,state,entity_id,registration_correlation)
+        VALUES(CAST(${subject} AS uuid),'ADVERTISER','BOUND',${advertiser.id},${correlation})`;
+      const p=writerProof(subject,{...target,tad_onboarding_reservation:correlation});
+      assert.deepEqual(await p.check(target),{kind:"denied"});
+      const receipt=await first.idempotencyKey.create({data:{
+        key:correlation,driverId:"public-advertiser-onboarding:single-use:v1",
+        path:"/onboarding/advertiser",method:"POST",requestHash:"f".repeat(64),
+        isLocked:false,expiresAt:new Date(Date.now()+60000),
+        response:JSON.stringify({state:"COMMITTED",authUserId:subject,advertiserId:advertiser.id})
+      }});
+      assert.deepEqual(await p.check(target),{kind:"eligible",...target});
+      assert.deepEqual(await writerProof(subject,target).check(target),{kind:"denied"});
+      assert.deepEqual(await writerProof(subject,{...target,tad_onboarding_reservation:"d".repeat(64)}).check(target),{kind:"denied"});
+      assert.deepEqual(await admission(subject,{...target,tad_onboarding_reservation:correlation})(),{kind:"authorized",authUserId:subject,...target});
+      await first.idempotencyKey.update({where:{key:receipt.key},data:{response:JSON.stringify({
+        state:"COMMITTED",authUserId:randomUUID(),advertiserId:advertiser.id})}});
+      assert.deepEqual(await p.check(target),{kind:"denied"});
+      assert.equal(p.writes.length,0);
+    });
+    await test("AUTH014 provider mismatch or registry outage cannot authorize metadata write",async()=>{
+      const a=await approvedAdmin();
+      assert.deepEqual(await writerProof(a.subject,a.meta,{id:randomUUID()}).check(a.meta),{kind:"denied"});
+      const p=writerProof(a.subject,a.meta);
+      assert.deepEqual(await p.check(a.meta,{$transaction:async()=>{throw new Error("fixture unavailable");}}),{kind:"unavailable"});
+      assert.equal(p.writes.length,0);
+    });
+
+    await test("AUTH015 classified advertiser requires persistent correlation in both token and provider",async()=>{
+      const subject=randomUUID(),advertiser=await first.advertiser.create({data:{
+        email:randomUUID()+"@example.invalid",companyName:"Fixture company",contactName:"Fixture contact"}});
+      const correlation="c".repeat(64);
+      const target={role:"ADVERTISER",entityId:advertiser.id};
+      const meta={...target,tad_onboarding_reservation:correlation};
+      await first.$executeRaw`INSERT INTO public.auth_subject_registry(auth_subject,origin,state,entity_id,registration_correlation)
+        VALUES(CAST(${subject} AS uuid),'ADVERTISER','BOUND',${advertiser.id},${correlation})`;
+      assert.deepEqual(await admission(subject,meta)(),{kind:"denied"});
+      await first.idempotencyKey.create({data:{key:correlation,driverId:"public-advertiser-onboarding:single-use:v1",
+        path:"/onboarding/advertiser",method:"POST",requestHash:"f".repeat(64),
+        isLocked:false,expiresAt:new Date(Date.now()+60000),response:JSON.stringify({state:"COMMITTED",authUserId:subject,advertiserId:advertiser.id})}});
+      const expected={kind:"authorized",authUserId:subject,...target};
+      assert.deepEqual(await admission(subject,meta)(),expected);
+      for(const [provider,token] of [[target,target],[meta,target],[target,meta],[{...target,tad_onboarding_reservation:"d".repeat(64)},meta]]){
+        assert.deepEqual(await admission(subject,provider,token)(),{kind:"denied"});
+      }
+      await first.idempotencyKey.update({where:{key:correlation},data:{isLocked:true}});
+      assert.deepEqual(await admission(subject,meta)(),{kind:"denied"});
+      await first.idempotencyKey.update({where:{key:correlation},data:{isLocked:false,response:JSON.stringify({state:"COMMITTED",authUserId:randomUUID(),advertiserId:advertiser.id})}});
+      assert.deepEqual(await admission(subject,meta)(),{kind:"denied"});
+      await first.idempotencyKey.update({where:{key:correlation},data:{response:JSON.stringify({state:"COMMITTED",authUserId:subject,advertiserId:advertiser.id})}});
+      await revoke(subject);
+      assert.deepEqual(await admission(subject,meta)(second),{kind:"denied"});
+      assert.deepEqual(await writerProof(subject,meta).check(target,second),{kind:"denied"});
+    });
+
+    const {commitClassifiedAdvertiserRegistration:commitAdvertiser} =
+      require("../src/modules/auth/advertiser-classified-commit.candidate.ts");
+    const advertiserNamespace="public-advertiser-onboarding:single-use:v1";
+    const advertiserHash=createHash("sha256").update(advertiserNamespace).digest("hex");
+    async function enrollment(correlation=createHash("sha256").update(randomUUID()).digest("hex"), reserve=true, reviewedRequestHash=undefined) {
+      const subject=randomUUID(),email=randomUUID()+"@example.invalid";
+      const proof={id:subject,email,is_anonymous:false,app_metadata:{role:"ADVERTISER",tad_onboarding_reservation:correlation}};
+      const input={correlation,advertiserId:randomUUID(),campaignId:randomUUID(),reviewedRequestHash};
+      const createdReceipt=JSON.stringify({state:"AUTH_CREATED",authUserId:subject});
+      if(reserve) await first.idempotencyKey.create({data:{key:correlation,driverId:advertiserNamespace,
+        path:"/onboarding/advertiser",method:"POST",requestHash:reviewedRequestHash??advertiserHash,isLocked:true,
+        expiresAt:new Date(Date.now()+60000),response:createdReceipt}});
+      const receipt=()=>second.idempotencyKey.findUniqueOrThrow({where:{key:correlation}});
+      const rows=async()=>({
+        advertiser:await second.advertiser.count({where:{id:input.advertiserId}}),
+        campaign:await second.campaign.count({where:{id:input.campaignId}}),
+        classification:await classification(subject)
+      });
+      const create=(db=first,p=proof)=>db.$transaction(async tx=>{
+        await tx.advertiser.create({data:{id:input.advertiserId,email,companyName:"Fixture enrollment",
+          contactName:"Fixture contact",status:"PENDING_REVIEW"}});
+        await tx.campaign.create({data:{id:input.campaignId,advertiserId:input.advertiserId,
+          name:"Fixture campaign",advertiser:"Fixture enrollment",startDate:new Date(),
+          endDate:new Date(Date.now()+60000),status:"PENDING_PAYMENT",active:false}});
+        await commitAdvertiser(tx,p,input);
+      });
+      const replay=(db=second,p=proof)=>db.$transaction(tx=>commitAdvertiser(tx,p,input));
+      return {subject,email,proof,input,receipt,rows,create,replay,createdReceipt};
+    }
+    await test("AUTH015 atomic advertiser commit and exact internal replay",async()=>{
+      const f=await enrollment();
+      await f.create();
+      assert.deepEqual(await f.rows(),{advertiser:1,campaign:1,classification:{
+        origin:"ADVERTISER",registration_correlation:f.input.correlation,state:"BOUND",entity_id:f.input.advertiserId}});
+      const receipt=await f.receipt();
+      assert.equal(receipt.isLocked,false);
+      assert.deepEqual(JSON.parse(receipt.response),{state:"COMMITTED",authUserId:f.subject,
+        advertiserId:f.input.advertiserId,campaignId:f.input.campaignId});
+      await f.replay();
+      assert.deepEqual(await f.receipt(),receipt);
+      await revoke(f.subject);
+      await assert.rejects(f.replay());
+      assert.equal((await f.rows()).classification.state,"REVOKED");
+    });
+    await test("AUTH015 atomic advertiser rejects incompatible provider evidence and rolls back business rows",async()=>{
+      const f=await enrollment();
+      for(const change of [{id:"invalid"},{email:"different@example.invalid"},{is_anonymous:true},
+        {app_metadata:{...f.proof.app_metadata,tad_onboarding_reservation:"a".repeat(64)}},
+        {app_metadata:{...f.proof.app_metadata,entityId:f.input.advertiserId}},
+        {app_metadata:{...f.proof.app_metadata,tad_driver_activation:"b".repeat(64)}}]){
+        await assert.rejects(f.create(first,{...f.proof,...change}));
+        assert.deepEqual(await f.rows(),{advertiser:0,campaign:0,classification:null});
+        assert.equal((await f.receipt()).response,f.createdReceipt);
+        assert.equal((await f.receipt()).isLocked,true);
+      }
+    });
+    await test("AUTH015 atomic advertiser rejects empty or different durable subject evidence",async()=>{
+      const f=await enrollment();
+      for(const response of [null,JSON.stringify({state:"AUTH_CREATED",authUserId:randomUUID()})]){
+        await first.idempotencyKey.update({where:{key:f.input.correlation},data:{response}});
+        await assert.rejects(f.create());
+        assert.deepEqual(await f.rows(),{advertiser:0,campaign:0,classification:null});
+        assert.equal((await f.receipt()).response,response);
+        assert.equal((await f.receipt()).isLocked,true);
+      }
+      await first.idempotencyKey.update({where:{key:f.input.correlation},data:{response:f.createdReceipt}});
+      await f.create();
+      assert.equal((await f.rows()).classification.state,"BOUND");
+    });
+    await test("AUTH015 atomic advertiser requires exact reservation scope",async()=>{
+      const f=await enrollment();
+      await first.idempotencyKey.update({where:{key:f.input.correlation},data:{requestHash:"a".repeat(64)}});
+      await assert.rejects(f.create());
+      assert.deepEqual(await f.rows(),{advertiser:0,campaign:0,classification:null});
+      assert.equal((await f.receipt()).isLocked,true);
+    });
+    await test("AUTH015 atomic advertiser cannot adopt legacy or foreign classification",async()=>{
+      const f=await enrollment();
+      await first.$executeRaw`INSERT INTO public.auth_subject_registry(auth_subject,origin,state,entity_id)
+        VALUES(CAST(${f.subject} AS uuid),'ADVERTISER','BOUND',${f.input.advertiserId})`;
+      const before=await classification(f.subject);
+      await assert.rejects(f.create());
+      assert.deepEqual(await f.rows(),{advertiser:0,campaign:0,classification:before});
+      assert.equal((await f.receipt()).response,f.createdReceipt);
+      const g=await enrollment();
+      await first.$executeRaw`INSERT INTO public.auth_subject_registry(auth_subject,origin,registration_correlation)
+        VALUES(CAST(${randomUUID()} AS uuid),'DRIVER_REGISTRATION',${g.input.correlation})`;
+      await assert.rejects(g.create());
+      assert.deepEqual(await g.rows(),{advertiser:0,campaign:0,classification:null});
+      assert.equal((await g.receipt()).isLocked,true);
+    });
+    await test("AUTH015 atomic advertiser rolls back registry and business rows when receipt write fails",async()=>{
+      const f=await enrollment();
+      await sql("CREATE FUNCTION public.fixture_reject_advertiser_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.\"key\" = '"+f.input.correlation+"' AND NOT NEW.\"isLocked\" THEN RAISE EXCEPTION 'fixture receipt fault'; END IF; RETURN NEW; END $$; CREATE TRIGGER fixture_reject_advertiser_commit BEFORE UPDATE ON public.idempotency_keys FOR EACH ROW EXECUTE FUNCTION public.fixture_reject_advertiser_commit();");
+      try {
+        await assert.rejects(f.create());
+        assert.deepEqual(await f.rows(),{advertiser:0,campaign:0,classification:null});
+        assert.equal((await f.receipt()).response,f.createdReceipt);
+        assert.equal((await f.receipt()).isLocked,true);
+      } finally {
+        await sql("DROP TRIGGER fixture_reject_advertiser_commit ON public.idempotency_keys; DROP FUNCTION public.fixture_reject_advertiser_commit()");
+      }
+      await f.create(second);
+      assert.equal((await f.rows()).classification.state,"BOUND");
+    });
+    await test("AUTH015 atomic advertiser concurrent contenders commit one complete enrollment",async()=>{
+      const f=await enrollment(),g=await enrollment(f.input.correlation,false);
+      const result=await Promise.allSettled([f.create(first),g.create(second)]);
+      assert.equal(result.filter(x=>x.status==="fulfilled").length,1);
+      assert.equal(result[0].status,"fulfilled");
+      const winner=f,loser=g;
+      assert.equal((await winner.rows()).classification.state,"BOUND");
+      assert.deepEqual(await loser.rows(),{advertiser:0,campaign:0,classification:null});
+      assert.equal(JSON.parse((await winner.receipt()).response).authUserId,winner.subject);
+      await winner.replay();
+      await assert.rejects(loser.replay());
+    });
+    await test("AUTH015 atomic advertiser lost commit acknowledgement permits exact internal replay only",async()=>{
+      const f=await enrollment();
+      const lost={$transaction:async fn=>{await first.$transaction(fn);throw new Error("fixture lost commit acknowledgement");}};
+      await assert.rejects(f.create(lost),/fixture lost commit acknowledgement/);
+      assert.equal((await f.rows()).classification.state,"BOUND");
+      await f.replay(second);
+      await assert.rejects(f.replay(second,{...f.proof,id:randomUUID()}));
+      assert.equal(JSON.parse((await f.receipt()).response).authUserId,f.subject);
+    });
+
+    await test("AUTH015 classified advertiser accepts exact reviewed v2 binding only",async()=>{
+      const hash="v2:fixture-key:"+"a".repeat(64);
+      const f=await enrollment(undefined,true,hash);
+      const before=await f.receipt();
+      for(const reviewed of [undefined,"v2:fixture-key:"+"b".repeat(64),"v2:fixture-key:invalid",null,advertiserHash]){
+        f.input.reviewedRequestHash=reviewed;
+        await assert.rejects(f.create());
+        assert.deepEqual(await f.rows(),{advertiser:0,campaign:0,classification:null});
+        assert.deepEqual(await f.receipt(),before);
+      }
+      f.input.reviewedRequestHash=hash;
+      await f.create();
+      const committed=await f.receipt();
+      assert.equal(committed.requestHash,hash);
+      assert.equal(committed.isLocked,false);
+      assert.equal((await f.rows()).classification.state,"BOUND");
+      await f.replay();
+      f.input.reviewedRequestHash=undefined;
+      await assert.rejects(f.replay());
+      f.input.reviewedRequestHash=hash;
+      await first.idempotencyKey.update({where:{key:f.input.correlation},data:{requestHash:advertiserHash}});
+      await assert.rejects(f.replay());
+      await first.idempotencyKey.update({where:{key:f.input.correlation},data:{requestHash:hash}});
+      await f.replay();
+      assert.deepEqual(await f.receipt(),committed);
+    });
+    await test("AUTH015 classified advertiser cannot upgrade legacy receipt by supplying v2 proof",async()=>{
+      const f=await enrollment();
+      f.input.reviewedRequestHash="v2:fixture-key:"+"a".repeat(64);
+      await assert.rejects(f.create());
+      assert.deepEqual(await f.rows(),{advertiser:0,campaign:0,classification:null});
+      assert.equal((await f.receipt()).requestHash,advertiserHash);
+      f.input.reviewedRequestHash=undefined;
+      await f.create();
+      assert.equal((await f.receipt()).isLocked,false);
+    });
+
+    const {buildAdvertiserRecoveryBinding:bindAdvertiser,reserveBoundAdvertiserRegistration:reserveAdvertiser} =
+      require("../src/modules/auth/advertiser-recovery-binding.candidate.ts");
+    const {recoverAdvertiserProvisioningReceipt:recoverAdvertiser} =
+      require("../src/modules/auth/advertiser-provisioning-recovery.candidate.ts");
+    const advertiserKey={id:"fixture-key",secret:Buffer.alloc(32,23)};
+    const recoveryDenied={kind:"denied"}, recoveryOk={kind:"receipt-recovered"};
+    async function interruptedAdvertiser(legacy=false) {
+      const form={attemptId:randomUUID(),email:randomUUID()+"@example.invalid",
+        name:"Fixture contact",companyName:"Fixture company",phone:"8095550101",
+        targetCity:"Santiago",expectedScreens:3,campaignMonths:2,includeProduction:true,
+        referralCode:"FIXTURE",fileMetadata:{name:"fixture.mp4",size:123,type:"video/mp4"}};
+      const offer={referrerId:randomUUID(),subtotalMinor:1500000};
+      const binding=bindAdvertiser(advertiserKey,form,offer);
+      assert.ok(binding);
+      const user={id:randomUUID(),email:binding.email,is_anonymous:false,email_confirmed_at:"2026-01-01T00:00:00Z",
+        app_metadata:{role:"ADVERTISER",tad_onboarding_reservation:binding.correlation}};
+      const token=(changes={})=>jwt.sign({sub:user.id,session_id:randomUUID(),
+        role:"authenticated",aud:"authenticated",email:user.email,app_metadata:user.app_metadata,
+        exp:Math.floor(Date.now()/1000)+300,...changes},"fixture-only-signing-material");
+      if(legacy) await first.idempotencyKey.create({data:{key:binding.correlation,driverId:advertiserNamespace,
+        path:"/onboarding/advertiser",method:"POST",requestHash:advertiserHash,
+        isLocked:true,expiresAt:new Date(Date.now()+60000)}});
+      else assert.deepEqual(await reserveAdvertiser(first,advertiserKey,form,offer),{
+        kind:"reserved",correlation:binding.correlation,requestHash:binding.requestHash});
+      const calls=[];
+      const proof=(change={},error=null)=>({createIsolatedAnonClient:()=>({
+        auth:{getUser:async supplied=>{calls.push(supplied);return {data:{user:{...user,...change}},error};}}
+      })});
+      const call=(db=first,options={})=>recoverAdvertiser(
+        proof(options.user,options.error),db,options.key??advertiserKey,
+        options.form??form,options.offer??offer,options.token??token());
+      const receipt=()=>second.idempotencyKey.findUniqueOrThrow({where:{key:binding.correlation}});
+      return {form,offer,binding,user,token,call,receipt,calls};
+    }
+    await test("AUTH015 advertiser binding preserves attempt key and authenticates every business field",async()=>{
+      const f=await interruptedAdvertiser();
+      const {form,offer,binding}=f;
+      assert.equal(binding.correlation,createHash("sha256").update(JSON.stringify([advertiserNamespace,form.attemptId])).digest("hex"));
+      assert.match(binding.requestHash,/^v2:fixture-key:[a-f0-9]{64}$/);
+      assert.deepEqual(bindAdvertiser(advertiserKey,{...form,attemptId:form.attemptId.toUpperCase(),email:form.email.toUpperCase()},offer),binding);
+      for(const changed of [{name:"Different"},{companyName:"Other company"},{phone:"8295550101"},
+        {targetCity:"Other"},{expectedScreens:4},{campaignMonths:3},{includeProduction:false},
+        {referralCode:"OTHER"},{fileMetadata:{...form.fileMetadata,size:124}},
+        {fileMetadata:{...form.fileMetadata,name:"other.mp4"}},
+        {fileMetadata:{...form.fileMetadata,type:"video/webm"}}]){
+        const changedBinding=bindAdvertiser(advertiserKey,{...form,...changed},offer);
+        assert.equal(changedBinding.correlation,binding.correlation);
+        assert.notEqual(changedBinding.requestHash,binding.requestHash);
+      }
+      for(const changed of [{subtotalMinor:offer.subtotalMinor+1},{referrerId:randomUUID()}]){
+        assert.notEqual(bindAdvertiser(advertiserKey,form,{...offer,...changed}).requestHash,binding.requestHash);
+      }
+      const {campaignMonths,includeProduction,...defaults}=form;
+      assert.deepEqual(bindAdvertiser(advertiserKey,defaults,offer),bindAdvertiser(advertiserKey,{...defaults,campaignMonths:1,includeProduction:false},offer));
+      for(const invalid of [{email:"invalid"},{name:" "},{name:"x".repeat(201)},{expectedScreens:0},{campaignMonths:13},
+        {includeProduction:"true"},{fileMetadata:{...form.fileMetadata,size:NaN}},{referralCode:undefined}]){
+        assert.equal(bindAdvertiser(advertiserKey,{...form,...invalid},offer),null);
+      }
+      assert.equal(bindAdvertiser({id:"fixture-key",secret:Buffer.alloc(31)},form,offer),null);
+      assert.notEqual(bindAdvertiser({id:"next-key",secret:advertiserKey.secret},form,offer).requestHash,binding.requestHash);
+      assert.equal(JSON.stringify(await f.receipt()).includes(form.email),false);
+      assert.equal(JSON.stringify(await f.receipt()).includes(form.companyName),false);
+    });
+    await test("AUTH015 bound advertiser reservation permits one insertion and never adopts legacy attempts",async()=>{
+      const f=await interruptedAdvertiser();
+      const old=await interruptedAdvertiser(true);
+      const before=await old.receipt();
+      assert.deepEqual(await reserveAdvertiser(second,advertiserKey,old.form,old.offer),{kind:"reconciliation-required"});
+      assert.deepEqual(await old.receipt(),before);
+      const form={...f.form,attemptId:randomUUID()};
+      const results=await Promise.all([
+        reserveAdvertiser(first,advertiserKey,form,f.offer),
+        reserveAdvertiser(second,advertiserKey,{...form,companyName:"Other fixture"},f.offer),
+      ]);
+      assert.equal(results.filter(x=>x.kind==="reserved").length,1);
+      const winner=results.find(x=>x.kind==="reserved");
+      const row=await first.idempotencyKey.findUniqueOrThrow({where:{key:winner.correlation}});
+      assert.equal(row.requestHash,winner.requestHash);
+      assert.equal(row.isLocked,true);
+      assert.equal(row.response,null);
+      assert.deepEqual(await reserveAdvertiser(first,advertiserKey,form,f.offer),{kind:"reconciliation-required"});
+      const lostForm={...form,attemptId:randomUUID()};
+      const lost={idempotencyKey:{createMany:async args=>{await first.idempotencyKey.createMany(args);throw Error("fixture ACK lost");}}};
+      assert.deepEqual(await reserveAdvertiser(lost,advertiserKey,lostForm,f.offer),{kind:"reconciliation-required"});
+      assert.deepEqual(await reserveAdvertiser(second,advertiserKey,lostForm,f.offer),{kind:"reconciliation-required"});
+    });
+    await test("AUTH015 advertiser confirmed identity recovers empty receipt and exact replay only",async()=>{
+      const f=await interruptedAdvertiser();
+      const counts=await Promise.all([first.advertiser.count(),first.campaign.count()]);
+      assert.deepEqual(await f.call(),recoveryOk);
+      const row=await f.receipt();
+      assert.deepEqual(JSON.parse(row.response),{state:"AUTH_CREATED",authUserId:f.user.id});
+      assert.equal(row.isLocked,true);
+      assert.deepEqual(await f.call(second),recoveryOk);
+      assert.deepEqual(await f.receipt(),row);
+      assert.deepEqual(await Promise.all([first.advertiser.count(),first.campaign.count()]),counts);
+      assert.equal(await classification(f.user.id),null);
+    });
+    await test("AUTH015 advertiser recovery concurrent calls converge without unlocking",async()=>{
+      const f=await interruptedAdvertiser();
+      assert.deepEqual(await Promise.all([f.call(first),f.call(second)]),[recoveryOk,recoveryOk]);
+      assert.equal((await f.receipt()).isLocked,true);
+      assert.deepEqual(JSON.parse((await f.receipt()).response),{state:"AUTH_CREATED",authUserId:f.user.id});
+    });
+    await test("AUTH015 advertiser recovery rejects changed request price key or legacy sentinel",async()=>{
+      const f=await interruptedAdvertiser();
+      for(const options of [{form:{...f.form,name:"Other"}},{form:{...f.form,attemptId:randomUUID()}},
+        {offer:{...f.offer,subtotalMinor:f.offer.subtotalMinor+1}},
+        {key:{...advertiserKey,secret:Buffer.alloc(32,99)}},
+        {key:{...advertiserKey,id:"next-key"}}]){
+        assert.deepEqual(await f.call(first,options),recoveryDenied);
+      }
+      assert.equal((await f.receipt()).response,null);
+      const old=await interruptedAdvertiser(true);
+      assert.deepEqual(await old.call(),recoveryDenied);
+      assert.equal((await old.receipt()).response,null);
+    });
+    await test("AUTH015 advertiser recovery requires current matching confirmed identity and token shape",async()=>{
+      const f=await interruptedAdvertiser();
+      for(const user of [{id:randomUUID()},{email:"different@example.invalid"},{email_confirmed_at:null},{is_anonymous:true},
+        {phone:"18095550101"},{app_metadata:{...f.user.app_metadata,role:"ADMIN"}},
+        {app_metadata:{...f.user.app_metadata,entityId:randomUUID()}},
+        {app_metadata:{...f.user.app_metadata,tad_driver_activation:"fixture"}},
+        {app_metadata:{role:"ADVERTISER"}}]){
+        assert.deepEqual(await f.call(first,{user}),recoveryDenied);
+      }
+      for(const change of [{session_id:"invalid"},{role:"service_role"},{exp:1},{type:"pairing"},
+        {email:"other@example.invalid"},{app_metadata:{role:"ADVERTISER"}}]){
+        assert.deepEqual(await f.call(first,{token:f.token(change)}),recoveryDenied);
+      }
+      assert.deepEqual(await f.call(first,{error:new Error("fixture provider rejected")}),recoveryDenied);
+      assert.equal((await f.receipt()).response,null);
+    });
+    await test("AUTH015 advertiser recovery cannot overwrite foreign completed or malformed receipt",async()=>{
+      const f=await interruptedAdvertiser();
+      for(const data of [{response:JSON.stringify({state:"AUTH_CREATED",authUserId:randomUUID()})},
+        {response:"unexpected"},{response:null,responseHeaders:"unexpected"},
+        {response:JSON.stringify({state:"COMMITTED",authUserId:f.user.id}),isLocked:false,responseHeaders:null}]){
+        await first.idempotencyKey.update({where:{key:f.binding.correlation},data});
+        const before=await f.receipt();
+        assert.deepEqual(await f.call(),recoveryDenied);
+        assert.deepEqual(await f.receipt(),before);
+      }
+    });
+    await test("AUTH015 advertiser recovery lost database acknowledgement revalidates exact evidence",async()=>{
+      const f=await interruptedAdvertiser();
+      const lost={idempotencyKey:{
+        updateMany:async args=>{const result=await first.idempotencyKey.updateMany(args);assert.equal(result.count,1);throw Error("fixture ACK lost");},
+        findFirst:args=>first.idempotencyKey.findFirst(args)
+      }};
+      assert.deepEqual(await f.call(lost),{kind:"reconciliation-required"});
+      const before=await f.receipt();
+      assert.equal(before.isLocked,true);
+      assert.deepEqual(await f.call(second),recoveryOk);
+      assert.deepEqual(await f.receipt(),before);
+    });
     assert.equal(await first.wallet.count(),0);
     assert.equal(await first.financialTransaction.count(),0);
     assert.equal(await first.payrollPayment.count(),0);
@@ -723,6 +1135,7 @@ async function verify() {
     console.log("TAD_AUTH009_CLAIMS_STAGING_PASS");
     console.log("TAD_AUTH012_ATOMIC_CLASSIFICATION_PASS");
     console.log("TAD_AUTH013_CLASSIFIED_ADMISSION_PASS");
+    console.log("TAD_AUTH014_CLASSIFIED_WRITER_PASS");
   } finally {
     const disconnected = await Promise.allSettled(clients.map(client => client.$disconnect()));
     try {

@@ -19,6 +19,57 @@ import {
 } from "../../common/constants/business-rules";
 import { OAuthExchangeDto, OAuthPortalRole } from "./dto/oauth-exchange.dto";
 import { assertCommittedAdvertiserRegistration } from "./committed-advertiser-registration";
+import {
+  matchesInitialPasswordSession,
+  matchesVerifiedBusinessAccess,
+  renewVerifiedBusinessSession,
+} from "./verified-session-renewal.candidate";
+
+type MaintenanceIdentity = {
+  id: string;
+  email?: string;
+  is_anonymous?: boolean;
+  app_metadata?: Record<string, unknown>;
+};
+
+// The legacy maintenance paths cannot reconcile correlated identities.
+// Never replace an existing incompatible role/entity through email matching.
+function assertMaintenanceMetadata(
+  user: MaintenanceIdentity,
+  target: { role: string; entityId: string },
+): void {
+  const meta = user.app_metadata;
+  if (
+    user.is_anonymous === true ||
+    meta?.tad_driver_registration !== undefined ||
+    meta?.tad_driver_activation !== undefined ||
+    meta?.tad_onboarding_reservation !== undefined ||
+    (meta?.role !== undefined &&
+      meta.role !== "GUEST" &&
+      meta.role !== target.role) ||
+    (meta?.entityId != null &&
+      (meta.entityId !== target.entityId || meta.role !== target.role))
+  ) {
+    throw new ForbiddenException("Identity requires individual reconciliation");
+  }
+}
+
+// Containment until the durable subject registry is deployed. Never infer a
+// different role from email, or clear an existing entity binding.
+function assertCompatibleSessionRole(
+  meta: Record<string, unknown> | undefined,
+  role: string,
+  entityId: string | null,
+): void {
+  if (
+    (role === "ADMIN" && meta?.role !== "ADMIN") ||
+    (meta?.role !== undefined && meta.role !== "GUEST" && meta.role !== role) ||
+    (meta?.entityId != null &&
+      (meta.entityId !== entityId || meta.role !== role))
+  ) {
+    throw new ForbiddenException("Identity requires individual reconciliation");
+  }
+}
 
 @Injectable()
 export class AuthService {
@@ -34,7 +85,7 @@ export class AuthService {
     this.logger.log(`🔐 Intentando login para: ${dto.email}`);
 
     try {
-      const anonClient = this.supabaseService.getAnonClient();
+      const anonClient = this.supabaseService.createIsolatedAnonClient();
 
       if (!anonClient) {
         this.logger.error(
@@ -90,12 +141,26 @@ export class AuthService {
         this.prisma.driver.findUnique({ where: { authUserId: userId } }),
       ]);
 
+      if (driver && (adminUser?.role === "ADMIN" || advertiser)) {
+        throw new ForbiddenException(
+          "Identity requires individual reconciliation",
+        );
+      }
+      if (adminUser?.role === "ADMIN" && advertiser) {
+        throw new ForbiddenException(
+          "Identity requires individual reconciliation",
+        );
+      }
+
       // Determinar rol e ID de entidad
-      let role = "GUEST";
+      let role: "GUEST" | "ADMIN" | "ADVERTISER" | "DRIVER" = "GUEST";
       let entityId: string | null = null;
 
       if (adminUser?.role === "ADMIN") {
         role = "ADMIN";
+        if (data.user.app_metadata?.entityId === adminUser.id) {
+          entityId = adminUser.id;
+        }
         this.logger.debug(`Found Admin User with role: ${role}`);
       } else if (advertiser) {
         role = "ADVERTISER";
@@ -121,6 +186,33 @@ export class AuthService {
         );
       }
 
+      assertCompatibleSessionRole(data.user.app_metadata, role, entityId);
+      // A generic email login cannot produce a committed DRIVER session.
+      // The dedicated driver flow owns the activation correlation.
+      if (role === "DRIVER") {
+        throw new ForbiddenException(
+          "Identity requires individual reconciliation",
+        );
+      }
+      if (
+        !matchesInitialPasswordSession(
+          data.session.access_token,
+          data.user,
+          data.session.user,
+          data.session.refresh_token,
+        )
+      ) {
+        throw new ForbiddenException("No se pudo verificar la sesión inicial.");
+      }
+
+      const authorization = {
+        subject: userId,
+        role,
+        entityId,
+        advertiserCorrelation:
+          data.user.app_metadata?.tad_onboarding_reservation,
+      };
+
       // 3. Inyectar Custom Claims en app_metadata SYNCHRONOUSLY before returning token
       // This ensures the Supabase user record has the correct role for subsequent getUser calls
       this.logger.debug(
@@ -140,38 +232,31 @@ export class AuthService {
         );
       }
 
-      this.logger.log(
-        `✅ Login exitoso: ${email} | Rol: ${role} | Entity: ${entityId || "N/A"}`,
+      const renewed = await renewVerifiedBusinessSession(
+        { createIsolatedAnonClient: () => anonClient },
+        data.session.access_token,
+        data.session.refresh_token,
+        authorization,
       );
-
-      // Reissue tokens so the returned access_token carries the freshly
-      // injected app_metadata.role. The session from signInWithPassword
-      // was signed BEFORE the injection and its claims are immutable, so
-      // returning it would give SSR/middleware decoders a GUEST role →
-      // instant logout. Refresh against GoTrue and use the new tokens.
-      // Never return tokens issued before the authorization claims were updated.
-      let accessToken: string;
-      let refreshToken: string;
-      try {
-        const { data: refreshed, error: refreshError } =
-          await anonClient.auth.refreshSession({
-            refresh_token: data.session.refresh_token,
-          });
-        if (
-          refreshError ||
-          !refreshed.session?.access_token ||
-          !refreshed.session?.refresh_token
-        ) {
-          throw new Error("Authorization token refresh failed");
-        }
-        accessToken = refreshed.session.access_token;
-        refreshToken = refreshed.session.refresh_token;
-      } catch {
+      if (renewed.kind !== "verified") {
         this.logger.error("No se pudo renovar la sesión autorizada");
         throw new ForbiddenException(
           "No se pudo establecer una sesión autorizada. Intenta nuevamente.",
         );
       }
+
+      await assertCommittedAdvertiserRegistration(
+        this.prisma,
+        authorization.advertiserCorrelation,
+        userId,
+        role === "ADVERTISER" ? entityId : null,
+      );
+
+      this.logger.log(
+        `✅ Login exitoso: ${email} | Rol: ${role} | Entity: ${entityId || "N/A"}`,
+      );
+      const accessToken = renewed.accessToken;
+      const refreshToken = renewed.refreshToken;
 
       return {
         access_token: accessToken,
@@ -398,7 +483,7 @@ export class AuthService {
 
     // Verify every OAuth token against the configured Supabase Auth project.
     // A generic application JWT_SECRET must never authorize a Supabase identity.
-    const anonClient = this.supabaseService.getAnonClient();
+    const anonClient = this.supabaseService.createIsolatedAnonClient();
     if (!anonClient) {
       throw new UnauthorizedException(
         "Autenticación de Supabase no disponible.",
@@ -434,7 +519,40 @@ export class AuthService {
 
     this.logger.debug(`🔍 OAuth token verified for ${email}`);
 
-    let resolvedRole: string | null = null;
+    // Correlated advertisers must never enter the admin path. Keep the
+    // existing receipt check before any business lookup or write.
+    if (dto.intended_role === OAuthPortalRole.ADMIN) {
+      await assertCommittedAdvertiserRegistration(
+        this.prisma,
+        payload.app_metadata?.tad_onboarding_reservation,
+        userId,
+        null,
+      );
+    }
+    const currentMeta = payload.app_metadata;
+    const intendedRole = dto.intended_role;
+    if (
+      (intendedRole === OAuthPortalRole.ADMIN &&
+        currentMeta?.role !== "ADMIN") ||
+      (currentMeta?.role !== undefined &&
+        currentMeta.role !== "GUEST" &&
+        currentMeta.role !== intendedRole)
+    ) {
+      throw new ForbiddenException(
+        "Identity requires individual reconciliation",
+      );
+    }
+    const linkedDriver = await this.prisma.driver.findUnique({
+      where: { authUserId: userId },
+      select: { id: true },
+    });
+    if (linkedDriver) {
+      throw new ForbiddenException(
+        "Identity requires individual reconciliation",
+      );
+    }
+
+    let resolvedRole: "ADMIN" | "ADVERTISER" | null = null;
     let entityId: string | null = null;
     let profile: {
       role: string;
@@ -445,18 +563,31 @@ export class AuthService {
     } | null = null;
 
     if (dto.intended_role === OAuthPortalRole.ADMIN) {
-      await assertCommittedAdvertiserRegistration(
-        this.prisma,
-        payload.app_metadata?.tad_onboarding_reservation,
-        userId,
-        null,
-      );
       const adminUser = await this.prisma.user.findUnique({ where: { email } });
       if (adminUser?.role === "ADMIN") {
+        const advertiser = await this.prisma.advertiser.findUnique({
+          where: { email },
+          select: { id: true },
+        });
+        if (advertiser) {
+          throw new ForbiddenException(
+            "Identity requires individual reconciliation",
+          );
+        }
         resolvedRole = "ADMIN";
+        if (currentMeta?.entityId === adminUser.id) entityId = adminUser.id;
         profile = { ...adminUser, role: resolvedRole };
       }
     } else if (dto.intended_role === OAuthPortalRole.ADVERTISER) {
+      const adminUser = await this.prisma.user.findUnique({
+        where: { email },
+        select: { role: true },
+      });
+      if (adminUser?.role === "ADMIN") {
+        throw new ForbiddenException(
+          "Identity requires individual reconciliation",
+        );
+      }
       const advertiser = await this.prisma.advertiser.findUnique({
         where: { email },
       });
@@ -471,6 +602,21 @@ export class AuthService {
         entityId = advertiser.id;
         profile = { ...advertiser, role: resolvedRole };
       } else {
+        // Never create a replacement profile for an already classified or
+        // entity-bound identity whose business row is missing.
+        if (
+          (currentMeta?.role !== undefined && currentMeta.role !== "GUEST") ||
+          currentMeta?.entityId != null
+        ) {
+          throw new ForbiddenException(
+            "Identity requires individual reconciliation",
+          );
+        }
+        if (!dto.refresh_token) {
+          throw new ForbiddenException(
+            "Se requiere renovar la sesión autorizada.",
+          );
+        }
         // Auto-create advertiser record for new users - they'll complete onboarding
         const newAdvertiser = await this.prisma.advertiser.create({
           data: {
@@ -498,9 +644,25 @@ export class AuthService {
       );
     }
 
+    assertCompatibleSessionRole(currentMeta, resolvedRole, entityId);
+
     const claimsChanged =
       payload?.app_metadata?.role !== resolvedRole ||
       payload?.app_metadata?.entityId !== entityId;
+    const authorization = {
+      subject: userId,
+      role: resolvedRole,
+      entityId,
+      advertiserCorrelation: payload.app_metadata?.tad_onboarding_reservation,
+    };
+    const accessMatches = matchesVerifiedBusinessAccess(
+      dto.access_token,
+      data.user,
+      authorization,
+    );
+    if ((claimsChanged || !accessMatches) && !dto.refresh_token) {
+      throw new ForbiddenException("Se requiere renovar la sesión autorizada.");
+    }
     if (claimsChanged) {
       const { error: updateError } = await this.supabaseService
         .getClient()
@@ -517,44 +679,37 @@ export class AuthService {
       }
     }
 
-    // A token issued before a claims update cannot carry the new permissions.
-    // Never return stale tokens if the refresh fails or is unavailable.
+    // A caller-supplied refresh token is not evidence of session ownership.
+    // If provided, rotate once and verify the resulting credential pair.
+    // If absent, only return an already verified, role-bearing access token.
     let accessToken = dto.access_token;
-    let refreshToken = dto.refresh_token || "";
-    if (claimsChanged) {
-      if (!dto.refresh_token) {
-        throw new ForbiddenException(
-          "Se requiere renovar la sesión autorizada.",
-        );
-      }
-      const anonClient = this.supabaseService.getAnonClient();
-      if (!anonClient) {
-        throw new ForbiddenException(
-          "No se pudo renovar la sesión autorizada.",
-        );
-      }
-      try {
-        const { data: refreshed, error: refreshError } =
-          await anonClient.auth.refreshSession({
-            refresh_token: dto.refresh_token,
-          });
-        if (
-          refreshError ||
-          !refreshed.session?.access_token ||
-          !refreshed.session?.refresh_token
-        ) {
-          throw new ForbiddenException(
-            "No se pudo renovar la sesión autorizada.",
-          );
-        }
-        accessToken = refreshed.session.access_token;
-        refreshToken = refreshed.session.refresh_token;
-      } catch {
+    let refreshToken = "";
+    if (dto.refresh_token) {
+      const renewed = await renewVerifiedBusinessSession(
+        { createIsolatedAnonClient: () => anonClient },
+        dto.access_token,
+        dto.refresh_token,
+        authorization,
+      );
+      if (renewed.kind !== "verified") {
         throw new ForbiddenException(
           "No se pudo renovar la sesión autorizada.",
         );
       }
+      accessToken = renewed.accessToken;
+      refreshToken = renewed.refreshToken;
+    } else if (!accessMatches) {
+      throw new ForbiddenException(
+        "No se pudo establecer una sesión autorizada.",
+      );
     }
+
+    await assertCommittedAdvertiserRegistration(
+      this.prisma,
+      authorization.advertiserCorrelation,
+      userId,
+      resolvedRole === "ADVERTISER" ? entityId : null,
+    );
 
     this.logger.log(
       `✅ OAuth exchange success: ${email} → ${resolvedRole} | Entity: ${entityId || "N/A"}`,
@@ -585,6 +740,29 @@ export class AuthService {
    *
    * Protected by BOOTSTRAP_SECRET env var to prevent abuse.
    */
+  private async assertCurrentMaintenanceIdentity(
+    selected: MaintenanceIdentity,
+    email: string,
+    target: { role: string; entityId: string },
+  ): Promise<void> {
+    assertMaintenanceMetadata(selected, target);
+    const { data, error } = await this.supabaseService
+      .getClient()
+      .auth.admin.getUserById(selected.id);
+    const current = data?.user;
+    if (
+      error ||
+      !current ||
+      current.id !== selected.id ||
+      current.email?.toLowerCase() !== email.toLowerCase()
+    ) {
+      throw new ForbiddenException(
+        "Identity requires individual reconciliation",
+      );
+    }
+    assertMaintenanceMetadata(current, target);
+  }
+
   async syncUsersToSupabaseAuth(
     bootstrapSecret: string,
   ): Promise<{ synced: number; errors: string[] }> {
@@ -622,7 +800,7 @@ export class AuthService {
 
     // Fetch all Auth identities once, paging through the complete result set.
     // A partial listing must never be treated as proof that a user is absent.
-    const authUsers: Array<{ id: string; email?: string }> = [];
+    const authUsers: MaintenanceIdentity[] = [];
     const pageSize = 1000;
     for (let page = 1; ; page++) {
       const { data, error } = await serviceClient.auth.admin.listUsers({
@@ -658,6 +836,7 @@ export class AuthService {
           );
           return;
         }
+        await this.assertCurrentMaintenanceIdentity(existing, email, appMeta);
         const { error: updateError } =
           await serviceClient.auth.admin.updateUserById(existing.id, {
             app_metadata: appMeta,
@@ -737,7 +916,7 @@ export class AuthService {
     const serviceClient = this.supabaseService.getClient();
     // listUsers is paginated: a single page cannot establish user absence.
     // Stop on the first match, but fail closed if any page cannot be fetched.
-    let user: { id: string; email?: string } | undefined;
+    let user: MaintenanceIdentity | undefined;
     const pageSize = 1000;
     for (let page = 1; ; page++) {
       const { data, error: listError } =
@@ -756,6 +935,11 @@ export class AuthService {
     if (!user) {
       throw new NotFoundException("User not found in Supabase Auth");
     }
+
+    await this.assertCurrentMaintenanceIdentity(user, email, {
+      role: "ADMIN",
+      entityId: admin.id,
+    });
 
     // Confirm the user without resetting or changing their password
     const { error: updateError } =

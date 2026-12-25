@@ -4395,12 +4395,17 @@ async function verify() {
           await sql(fs.readFileSync(path.join(api,
             "prisma/migrations/20261107_secure_idempotency_keys/migration.sql"), "utf8"));
           const subject = randomUUID();
-          let correlation, authCalls = 0;
+          let correlation, authCalls = 0, createdUser;
           const onboarding = new OnboardingService(first, { getClient: () => ({ auth: { admin: {
             async createUser(input) {
               authCalls++;
               correlation = input.app_metadata.tad_onboarding_reservation;
-              return { data: { user: { id: subject } }, error: null };
+              createdUser = { id: subject, email: input.email, is_anonymous: false, app_metadata: input.app_metadata };
+              return { data: { user: createdUser }, error: null };
+            },
+            async getUserById(id) {
+              assert.equal(id, subject);
+              return { data: { user: createdUser }, error: null };
             },
             async deleteUser() { throw new Error("Unexpected fixture compensation"); },
           } } }) });

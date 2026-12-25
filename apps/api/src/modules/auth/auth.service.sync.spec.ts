@@ -7,11 +7,12 @@ describe("AuthService bootstrap sync", () => {
     driver: { findMany: jest.fn() },
   };
   const listUsers = jest.fn();
+  const getUserById = jest.fn();
   const updateUserById = jest.fn();
   const createUser = jest.fn();
   const supabase = {
     getClient: jest.fn(() => ({
-      auth: { admin: { listUsers, updateUserById, createUser } },
+      auth: { admin: { listUsers, getUserById, updateUserById, createUser } },
     })),
   };
   const originalSecret = process.env.BOOTSTRAP_SECRET;
@@ -27,6 +28,10 @@ describe("AuthService bootstrap sync", () => {
     ]);
     prisma.driver.findMany.mockResolvedValue([]);
     updateUserById.mockResolvedValue({ error: null });
+    getUserById.mockResolvedValue({
+      data: { user: { id: "auth-1", email: "advertiser@example.com" } },
+      error: null,
+    });
   });
 
   afterAll(() => {
@@ -66,6 +71,65 @@ describe("AuthService bootstrap sync", () => {
     expect(updateUserById).toHaveBeenCalledWith("auth-1", {
       app_metadata: { role: "ADVERTISER", entityId: "adv-1" },
     });
+  });
+
+  it.each([
+    { tad_driver_registration: "a".repeat(64) },
+    { tad_driver_activation: "a".repeat(64) },
+    { tad_onboarding_reservation: "a".repeat(64) },
+    { role: "ADMIN", entityId: "other-entity" },
+    { role: "ADVERTISER", entityId: "other-entity" },
+  ])(
+    "does not overwrite protected or incompatible metadata: %p",
+    async (app_metadata) => {
+      listUsers.mockResolvedValue({
+        data: {
+          users: [
+            { id: "auth-1", email: "advertiser@example.com", app_metadata },
+          ],
+        },
+        error: null,
+      });
+      const result = await service().syncUsersToSupabaseAuth("test-secret");
+      expect(result.synced).toBe(0);
+      expect(result.errors).toHaveLength(1);
+      expect(updateUserById).not.toHaveBeenCalled();
+      expect(createUser).not.toHaveBeenCalled();
+    },
+  );
+
+  it("denies stale listing when the fresh identity becomes correlated", async () => {
+    listUsers.mockResolvedValue({
+      data: { users: [{ id: "auth-1", email: "advertiser@example.com" }] },
+      error: null,
+    });
+    getUserById.mockResolvedValue({
+      data: {
+        user: {
+          id: "auth-1",
+          email: "advertiser@example.com",
+          app_metadata: { tad_driver_registration: "a".repeat(64) },
+        },
+      },
+      error: null,
+    });
+    const result = await service().syncUsersToSupabaseAuth("test-secret");
+    expect(result.synced).toBe(0);
+    expect(updateUserById).not.toHaveBeenCalled();
+  });
+
+  it("fails closed if current provider identity cannot be checked", async () => {
+    listUsers.mockResolvedValue({
+      data: { users: [{ id: "auth-1", email: "advertiser@example.com" }] },
+      error: null,
+    });
+    getUserById.mockResolvedValue({
+      data: { user: null },
+      error: new Error("fixture unavailable"),
+    });
+    const result = await service().syncUsersToSupabaseAuth("test-secret");
+    expect(result.synced).toBe(0);
+    expect(updateUserById).not.toHaveBeenCalled();
   });
 
   it("rejects an invalid secret before listing identities", async () => {

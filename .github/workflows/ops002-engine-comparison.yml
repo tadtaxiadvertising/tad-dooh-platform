@@ -1,0 +1,92 @@
+name: OPS-002 Prisma engine isolation
+on:
+  push:
+    branches: [validation/ops002-engine-comparison-20261224]
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Payroll contracts with Prisma ${{ matrix.engine }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [library, binary]
+    env:
+      PRISMA_CLIENT_ENGINE_TYPE: ${{ matrix.engine }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: "10.34.9"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.5"
+          cache: pnpm
+      - name: Install exact dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Regenerate client for selected diagnostic engine
+        run: |
+          set -euo pipefail
+          pnpm --filter api exec prisma generate --schema prisma/schema.prisma
+          pnpm --filter @tad/impact-calculator run build
+          node --version
+          pnpm --version
+          pnpm --filter api exec prisma --version
+          getconf GNU_LIBC_VERSION
+          openssl version
+          sha256sum pnpm-lock.yaml apps/api/prisma/schema.prisma
+          docker pull postgres:16
+          docker image inspect postgres:16 --format '{{index .RepoDigests 0}}'
+      - name: Verify generated engine choice before any fixture
+        working-directory: apps/api
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const assert = require("node:assert/strict");
+          const { PrismaClient, Prisma } = require("@prisma/client");
+          const fixture = new PrismaClient({datasources:{db:{url:"postgresql://postgres@localhost/tad_engine_diagnostic?host=%2Fnonexistent-tad-diagnostic&sslmode=disable"}}});
+          // Prisma 5.22 minifies class names. Verify the generated runtime
+          // module actually loaded by the client, not a constructor name.
+          const expected = process.env.PRISMA_CLIENT_ENGINE_TYPE;
+          const loaded = Object.keys(require.cache)
+            .filter(p => p.includes("/@prisma/client/runtime/"))
+            .map(p => p.split("/").at(-1))
+            .filter(p => p === "binary.js" || p === "library.js");
+          const actual = [...new Set(loaded)].sort();
+          const configured = fixture._engineConfig?.generator?.config?.engineType;
+          console.log("TAD_OPS002_ENGINE " + JSON.stringify({actual,expected,configured,version:Prisma.prismaVersion,node:process.version,openssl:process.versions.openssl}));
+          assert.ok(expected === "library" || expected === "binary");
+          assert.deepEqual(actual,[expected + ".js"]);
+          assert.ok(fixture._engine);
+          if (configured !== undefined) assert.equal(configured,expected);
+          assert.equal(Prisma.prismaVersion.client,"5.22.0");
+          NODE
+      - name: Unchanged financial contracts (all trials required)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          failures=0
+          for trial in 1 2; do
+            for fixture in finance-payroll-prisma finance-payroll-generation-prisma; do
+              echo "TAD_OPS002_TRIAL_START engine=$PRISMA_CLIENT_ENGINE_TYPE fixture=$fixture trial=$trial"
+              set +e
+              timeout 180s node "apps/api/scripts/$fixture.cjs" --isolated-docker
+              rc=$?
+              set -e
+              echo "TAD_OPS002_TRIAL_END engine=$PRISMA_CLIENT_ENGINE_TYPE fixture=$fixture trial=$trial exit=$rc"
+              if [ "$rc" -ne 0 ]; then failures=$((failures+1)); fi
+              # Native termination bypasses finally. Limit cleanup to our fixture
+              # containers on this disposable GitHub-hosted runner.
+              while IFS= read -r name; do
+                [[ "$name" =~ ^tad-(finance-payroll|fin003-generation)-[a-f0-9-]{36}$ ]] || continue
+                docker rm -f "$name"
+              done < <(docker ps -a --format '{{.Names}}')
+            done
+          done
+          echo "TAD_OPS002_FAILURES=$failures"
+          test "$failures" = 0

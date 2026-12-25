@@ -16,7 +16,7 @@ WITH candidates AS MATERIALIZED (
 ), decoded AS MATERIALIZED (
   SELECT *,
     CASE
-      WHEN NOT "isLocked" AND octet_length(response) <= 4096
+      WHEN octet_length(response) <= 4096
         AND pg_input_is_valid(response, 'jsonb')
       THEN response::jsonb
     END AS receipt
@@ -37,13 +37,29 @@ WITH candidates AS MATERIALIZED (
   SELECT s.key, count(*) AS matches
   FROM sample s
   JOIN auth.users u ON u.raw_app_meta_data->>'tad_onboarding_reservation' = s.key
-  WHERE s."isLocked" AND s.response IS NULL
+  WHERE s."isLocked"
   GROUP BY s.key
 ), classified AS (
   SELECT CASE
     WHEN i.path IS DISTINCT FROM '/onboarding/advertiser'
       OR i.method IS DISTINCT FROM 'POST' THEN 'INVALID_PROTOCOL'
-    WHEN i."isLocked" AND i.response IS NOT NULL THEN 'LOCKED_WITH_UNEXPECTED_RECEIPT'
+    WHEN i."isLocked" AND i.response IS NOT NULL THEN
+      CASE
+        WHEN i.auth_id IS NULL OR i.receipt IS DISTINCT FROM
+          jsonb_build_object('state', 'AUTH_CREATED', 'authUserId', i.auth_id::text)
+          THEN 'LOCKED_WITH_UNEXPECTED_RECEIPT'
+        WHEN m.matches > 1 THEN 'LOCKED_AUTH_LINK_AMBIGUOUS'
+        WHEN u.id IS NULL THEN 'AUTH_CREATED_LINK_MISSING'
+        WHEN u.raw_app_meta_data->>'tad_onboarding_reservation' IS DISTINCT FROM i.key
+          OR u.raw_app_meta_data->>'role' IS DISTINCT FROM 'ADVERTISER'
+          OR u.raw_app_meta_data->>'entityId' IS NOT NULL
+          OR u.raw_app_meta_data ? 'tad_driver_registration'
+          OR u.raw_app_meta_data ? 'tad_driver_activation'
+          THEN 'AUTH_CREATED_LINK_MISMATCH'
+        WHEN i.created_at <= (now() AT TIME ZONE 'UTC') - interval '1 hour'
+          THEN 'AGED_AUTH_CREATED_LINK_FOUND'
+        ELSE 'RECENT_AUTH_CREATED_LINK_FOUND'
+      END
     WHEN i."isLocked" AND m.matches > 1 THEN 'LOCKED_AUTH_LINK_AMBIGUOUS'
     WHEN i."isLocked" AND m.matches = 1
       AND i.created_at <= (now() AT TIME ZONE 'UTC') - interval '1 hour'

@@ -1019,6 +1019,41 @@ async function verify() {
       assert.equal((await registryResolve(f)).kind,"advertiser-committed-link");
     });
 
+    await test("AUTH015 classified admission and writer deny versioned receipt substitution",async()=>{
+      const hash="v2:fixture-key:"+"a".repeat(64);
+      const f=await enrollment(undefined,true,hash);
+      await f.create();
+      await first.advertiser.update({where:{id:f.input.advertiserId},data:{status:"ACTIVE"}});
+      const target={role:"ADVERTISER",entityId:f.input.advertiserId};
+      const meta={...target,tad_onboarding_reservation:f.input.correlation};
+      const admitSession=admission(f.subject,meta);
+      const writer=writerProof(f.subject,meta);
+      const expected={kind:"authorized",authUserId:f.subject,...target};
+      assert.deepEqual(await admitSession(),expected);
+      assert.deepEqual(await writer.check(target),{kind:"eligible",...target});
+      const receipt=await f.receipt();
+      for(const data of [
+        {requestHash:advertiserHash},
+        {requestHash:"v2:fixture-key:"+"b".repeat(64)},
+        {responseHeaders:"unexpected"},
+        {isLocked:true},
+        {response:JSON.stringify({state:"AUTH_CREATED",authUserId:f.subject})},
+        {response:JSON.stringify({...JSON.parse(receipt.response),campaignId:randomUUID()})},
+      ]){
+        await first.idempotencyKey.update({where:{key:f.input.correlation},data});
+        assert.deepEqual(await admitSession(second),{kind:"denied"});
+        assert.deepEqual(await writer.check(target,second),{kind:"denied"});
+        await first.idempotencyKey.update({where:{key:f.input.correlation},data:{
+          requestHash:hash,responseHeaders:null,isLocked:false,response:receipt.response}});
+      }
+      assert.deepEqual(await admitSession(second),expected);
+      assert.deepEqual(await writer.check(target,second),{kind:"eligible",...target});
+      await revoke(f.subject);
+      assert.deepEqual(await admitSession(second),{kind:"denied"});
+      assert.deepEqual(await writer.check(target,second),{kind:"denied"});
+      assert.equal(writer.writes.length,0);
+    });
+
     const {buildAdvertiserRecoveryBinding:bindAdvertiser,reserveBoundAdvertiserRegistration:reserveAdvertiser} =
       require("../src/modules/auth/advertiser-recovery-binding.candidate.ts");
     const {recoverAdvertiserProvisioningReceipt:recoverAdvertiser} =

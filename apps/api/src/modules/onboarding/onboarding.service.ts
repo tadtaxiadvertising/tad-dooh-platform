@@ -187,14 +187,17 @@ export class OnboardingService {
     const reservationKey = createHash("sha256")
       .update(JSON.stringify([namespace, attemptKey.toLowerCase()]))
       .digest("hex");
+    const reservationScope = {
+      key: reservationKey,
+      driverId: namespace,
+      path: "/onboarding/advertiser",
+      method: "POST",
+      requestHash: createHash("sha256").update(namespace).digest("hex"),
+    };
     try {
       await this.prisma.idempotencyKey.create({
         data: {
-          key: reservationKey,
-          driverId: namespace,
-          path: "/onboarding/advertiser",
-          method: "POST",
-          requestHash: createHash("sha256").update(namespace).digest("hex"),
+          ...reservationScope,
           isLocked: true,
           expiresAt: new Date(Date.now() + 86_400_000),
         },
@@ -264,8 +267,35 @@ export class OnboardingService {
         "No pudimos confirmar la identidad. Verifica el estado de tu solicitud.",
       );
     }
+    // The reservation is private durable evidence, not an authorization token.
+    // If the write or its acknowledgement fails, do not enter commercial work.
+    const createdReceipt = JSON.stringify({
+      state: "AUTH_CREATED",
+      authUserId: createdAuthUserId,
+    });
+    try {
+      const recorded = await this.prisma.idempotencyKey.updateMany({
+        where: {
+          ...reservationScope,
+          isLocked: true,
+          response: null,
+          responseHeaders: null,
+        },
+        data: { response: createdReceipt },
+      });
+      if (recorded.count !== 1) {
+        throw new ConflictException("La reserva requiere reconciliación.");
+      }
+    } catch {
+      this.logger.warn(
+        "[ADVERTISER_ONBOARDING_RECONCILIATION_REQUIRED] reason=auth_evidence_write_unconfirmed",
+      );
+      throw new ConflictException(
+        "No pudimos confirmar el registro. Verifica el estado de tu solicitud.",
+      );
+    }
     this.logger.log(
-      `[ADVERTISER_ONBOARDING_AUTH_PROVISIONED] reservation=${reservationKey} authUserId=${createdAuthUserId}`,
+      "[ADVERTISER_ONBOARDING_AUTH_PROVISIONED] durable evidence recorded",
     );
 
     // Only an explicitly rejected transaction callback proves that this
@@ -333,8 +363,13 @@ export class OnboardingService {
 
           // Commit the operation marker atomically with the business rows.
           // The anonymous endpoint never reads/replays this internal receipt.
-          await tx.idempotencyKey.update({
-            where: { key: reservationKey },
+          const committed = await tx.idempotencyKey.updateMany({
+            where: {
+              ...reservationScope,
+              isLocked: true,
+              response: createdReceipt,
+              responseHeaders: null,
+            },
             data: {
               isLocked: false,
               response: JSON.stringify({
@@ -345,6 +380,10 @@ export class OnboardingService {
               }),
             },
           });
+
+          if (committed.count !== 1) {
+            throw new ConflictException("La reserva requiere reconciliación.");
+          }
 
           return {
             advertiserId: advertiser.id,
@@ -373,27 +412,12 @@ export class OnboardingService {
         );
       }
 
-      try {
-        // Do not compensate a subject whose evidence has changed since creation.
-        // This fresh check is not a provider-side compare-and-delete.
-        if (!(await verifyCreatedIdentity())) {
-          this.logger.error(
-            "[ADVERTISER_ONBOARDING_RECONCILIATION_REQUIRED] reason=auth_cleanup_identity_unverified",
-          );
-        } else {
-          const { error: cleanupError } =
-            await admin.deleteUser(createdAuthUserId);
-          if (cleanupError) {
-            this.logger.error(
-              `[ADVERTISER_ONBOARDING_RECONCILIATION_REQUIRED] authUserId=${createdAuthUserId} reason=auth_cleanup_failed`,
-            );
-          }
-        }
-      } catch {
-        this.logger.error(
-          `[ADVERTISER_ONBOARDING_RECONCILIATION_REQUIRED] authUserId=${createdAuthUserId} reason=auth_cleanup_unavailable`,
-        );
-      }
+      // AUTH_CREATED is retained after rollback. Deleting a provider identity
+      // would destroy the very evidence required for safe recovery and can
+      // race with external identity changes. Reconciliation owns disposition.
+      this.logger.error(
+        "[ADVERTISER_ONBOARDING_RECONCILIATION_REQUIRED] reason=commercial_work_rejected",
+      );
       this.logger.error("Advertiser onboarding transaction failed");
       if (
         error instanceof ConflictException ||
@@ -401,7 +425,7 @@ export class OnboardingService {
       )
         throw error;
       throw new InternalServerErrorException(
-        "Error al procesar el registro. Intente de nuevo.",
+        "No pudimos completar el registro. Verifica el estado de tu solicitud.",
       );
     }
   }

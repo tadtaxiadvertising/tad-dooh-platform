@@ -26,7 +26,9 @@ jobs:
           pnpm --filter @tad/impact-calculator run build
       - name: API TypeScript
         run: pnpm --filter api exec tsc --noEmit
+      - name: Admin TypeScript
+        run: pnpm --filter admin exec tsc --noEmit
       - name: Commercial regression contracts
         run: pnpm --filter api test --runInBand --runTestsByPath src/modules/campaign/commercial-delete-containment.spec.ts src/modules/campaign/campaign-tenant-patch-security.spec.ts src/modules/advertisers/advertiser-safe-select.spec.ts src/modules/advertisers/advertisers-oauth-status.spec.ts src/modules/drivers/drivers-delete-containment.spec.ts
       - name: Exact source formatting
-        run: pnpm dlx prettier@3.9.10 --check apps/api/src/modules/campaign/commercial-delete-containment.spec.ts apps/api/src/modules/campaign/campaign.controller.ts apps/api/src/modules/advertisers/advertisers.service.ts apps/api/src/modules/advertisers/advertiser-safe-select.spec.ts
+        run: pnpm dlx prettier@3.9.10 --check apps/api/src/modules/campaign/commercial-delete-containment.spec.ts apps/api/src/modules/campaign/campaign.controller.ts apps/api/src/modules/advertisers/advertisers.service.ts apps/api/src/modules/advertisers/advertiser-safe-select.spec.ts apps/admin/pages/admin/campaigns/index.tsx 'apps/admin/pages/admin/campaigns/[id].tsx' apps/admin/pages/admin/advertisers/index.tsx

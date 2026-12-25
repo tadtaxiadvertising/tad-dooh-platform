@@ -26,7 +26,6 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const isUuid = (v: unknown): v is string =>
   typeof v === "string" && v.length === 36 && uuid.test(v);
 
-
 /** #627 candidate only; no provider, route, or financial permission. */
 export async function resolveFinancialAdvertiserLink(
   prisma: Pick<PrismaClient, "idempotencyKey" | "campaign">,
@@ -72,7 +71,10 @@ export async function resolveFinancialAdvertiserLink(
       row.driverId !== advertiserReceiptNamespace ||
       row.path !== "/onboarding/advertiser" ||
       row.method !== "POST" ||
-      !matchesReviewedAdvertiserRequestHash(row.requestHash, link.reviewedRequestHash) ||
+      !matchesReviewedAdvertiserRequestHash(
+        row.requestHash,
+        link.reviewedRequestHash,
+      ) ||
       row.isLocked !== false ||
       row.responseHeaders !== null ||
       !row.response ||

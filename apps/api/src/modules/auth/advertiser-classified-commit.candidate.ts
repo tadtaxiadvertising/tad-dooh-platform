@@ -7,7 +7,6 @@ import { ConflictException } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
 import type { User } from "@supabase/supabase-js";
 
-
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
@@ -50,7 +49,12 @@ export async function commitClassifiedAdvertiserRegistration(
     throw conflict();
   }
   const requestHash = input.reviewedRequestHash ?? advertiserLegacyRequestHash;
-  if (!matchesReviewedAdvertiserRequestHash(requestHash, input.reviewedRequestHash)) {
+  if (
+    !matchesReviewedAdvertiserRequestHash(
+      requestHash,
+      input.reviewedRequestHash,
+    )
+  ) {
     throw conflict();
   }
   const scope = {

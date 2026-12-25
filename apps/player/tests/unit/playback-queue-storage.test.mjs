@@ -71,7 +71,7 @@ test("persists original PoP kind, ID, device binding, and timestamp", async () =
   assert.equal(state.mode, "readwrite");
   assert.deepEqual(state.putCalls[0], {
     ...event,
-    id: "VIDEO-1_1732100000000",
+    id: `pop-v2:${JSON.stringify(["DEVICE-1", event.video_id, event.timestamp, event.event_type, event.lat, event.lng])}`,
     device_id: "DEVICE-1",
     queuedAt: state.putCalls[0].queuedAt,
   });
@@ -92,7 +92,7 @@ test("uses event device identity when player has not been initialized", async ()
 // The fake store holds changes until the transaction commits. Request success
 // alone never commits a queued Proof-of-Play cleanup.
 function mockAckDatabase(events) {
-  const records = new Map(events.map((e) => [`${e.video_id}_${e.timestamp}`, e]));
+  const records = new Map(events.map((e) => [e.id ?? `${e.video_id}_${e.timestamp}`, e]));
   const pendingDeletes = new Set();
   const requests = [];
   let aborted = false;
@@ -215,4 +215,70 @@ test("failed IndexedDB cleanup transaction propagates an error for retry", async
   store.tx.onerror?.();
   await assert.rejects(pending, /PLAYBACK_QUEUE_ACK_FAILED/);
   assert.equal(store.records.size, 1);
+});
+
+test("distinct devices and event kinds sharing a video and timestamp survive", async () => {
+  const records = new Map();
+  const inputs = [
+    { ...event, device_id: "A", event_type: "play_start" },
+    { ...event, device_id: "A", event_type: "play_confirm" },
+    { ...event, device_id: "B", event_type: "play_confirm" },
+    { ...event, device_id: "B", event_type: "play_confirm", lat: 20 },
+  ];
+  for (const input of inputs) {
+    const { db, tx, state } = fakeStore();
+    const pending = persistPlaybackEvent(db, "events", input, input.device_id);
+    const stored = state.putCalls[0];
+    records.set(stored.id, stored);
+    tx.oncomplete();
+    await pending;
+  }
+  assert.equal(records.size, inputs.length);
+  assert.deepEqual([...records.values()].map(({ device_id, event_type, lat }) => ({ device_id, event_type, lat })),
+    inputs.map(({ device_id, event_type, lat }) => ({ device_id, event_type, lat })));
+});
+
+test("identical local event replay has a stable storage key", async () => {
+  const keys = [];
+  for (let i = 0; i < 2; i++) {
+    const { db, tx, state } = fakeStore();
+    const pending = persistPlaybackEvent(db, "events", event, event.device_id);
+    keys.push(state.putCalls[0].id);
+    tx.oncomplete();
+    await pending;
+  }
+  assert.equal(keys[0], keys[1]);
+});
+
+test("ACK uses the persisted v2 key and leaves the historical key intact", async () => {
+  const legacy = { ...acknowledgementEvent, id: "VIDEO-1_1732100000000" };
+  const { db, tx, state } = fakeStore();
+  const written = persistPlaybackEvent(db, "events", event, event.device_id);
+  tx.oncomplete();
+  await written;
+  const modern = state.putCalls[0];
+  const store = mockAckDatabase([legacy, modern]);
+  const pending = removeAcknowledgedPlaybackEvents(store.db, "events", [modern]);
+  assert.equal(store.requests[0].key, modern.id);
+  store.respond(0);
+  store.commit();
+  await pending;
+  assert.equal(store.records.size, 1);
+  assert.equal(store.records.get(legacy.id), legacy);
+  const legacyAck = removeAcknowledgedPlaybackEvents(store.db, "events", [legacy]);
+  store.respond(1);
+  store.commit();
+  await legacyAck;
+  assert.equal(store.records.size, 0);
+});
+
+test("a different persisted v2 event is not removed on ACK of its neighbor", async () => {
+  const first = { ...acknowledgementEvent, id: "pop-v2:first" };
+  const second = { ...acknowledgementEvent, id: "pop-v2:second", event_type: "play_start" };
+  const store = mockAckDatabase([first, second]);
+  const pending = removeAcknowledgedPlaybackEvents(store.db, "events", [first]);
+  store.respond(0);
+  store.commit();
+  await pending;
+  assert.equal(store.records.get(second.id), second);
 });

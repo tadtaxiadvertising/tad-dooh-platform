@@ -1,5 +1,13 @@
 import type { PlaybackEvent } from "./types";
 
+type StoredPlaybackEvent = PlaybackEvent & { id?: string; queuedAt?: number };
+
+// Versioned tuple keys avoid collisions between devices and event kinds.
+// Existing records keep their original key; no IndexedDB schema upgrade.
+function storedEventKey(event: StoredPlaybackEvent): string {
+  return event.id ?? `${event.video_id}_${event.timestamp}`;
+}
+
 /** A PoP is not durably queued until the full IndexedDB transaction commits. */
 export function persistPlaybackEvent(
   db: IDBDatabase,
@@ -14,10 +22,19 @@ export function persistPlaybackEvent(
       reject(tx.error ?? new Error("PLAYBACK_QUEUE_WRITE_ABORTED"));
     tx.onerror = () =>
       reject(tx.error ?? new Error("PLAYBACK_QUEUE_WRITE_FAILED"));
+    const boundDeviceId = deviceId || event.device_id;
+    const id = `pop-v2:${JSON.stringify([
+      boundDeviceId,
+      event.video_id,
+      event.timestamp,
+      event.event_type,
+      event.lat ?? null,
+      event.lng ?? null,
+    ])}`;
     tx.objectStore(storeName).put({
-      id: `${event.video_id}_${event.timestamp}`,
       ...event,
-      device_id: deviceId || event.device_id,
+      id,
+      device_id: boundDeviceId,
       queuedAt: Date.now(),
     });
   });
@@ -32,7 +49,7 @@ export function persistPlaybackEvent(
 export function removeAcknowledgedPlaybackEvents(
   db: IDBDatabase,
   storeName: string,
-  events: PlaybackEvent[],
+  events: StoredPlaybackEvent[],
 ): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     const tx = db.transaction(storeName, "readwrite");
@@ -43,14 +60,14 @@ export function removeAcknowledgedPlaybackEvents(
       reject(tx.error ?? new Error("PLAYBACK_QUEUE_ACK_FAILED"));
     const store = tx.objectStore(storeName);
     for (const event of events) {
-      const request = store.get(`${event.video_id}_${event.timestamp}`);
+      const key = storedEventKey(event);
+      const request = store.get(key);
       request.onsuccess = () => {
-        const current = request.result as
-          (PlaybackEvent & { queuedAt?: number }) | undefined;
+        const current = request.result as StoredPlaybackEvent | undefined;
         // Another tab may have already removed the acknowledged item.
         if (!current) return;
 
-        const sent = event as PlaybackEvent & { queuedAt?: number };
+        const sent = event;
         if (
           current.device_id !== sent.device_id ||
           current.video_id !== sent.video_id ||
@@ -65,7 +82,7 @@ export function removeAcknowledgedPlaybackEvents(
           tx.abort();
           return;
         }
-        store.delete(`${event.video_id}_${event.timestamp}`);
+        store.delete(key);
       };
     }
   });

@@ -1,0 +1,32 @@
+name: DATA commercial deletion containment
+on:
+  push:
+    branches: [fix/data-commercial-delete-containment-20261224]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install pinned dependencies
+        run: |
+          set -euo pipefail
+          test "$(pnpm --version)" = "10.34.9"
+          pnpm install --frozen-lockfile
+          pnpm --filter @tad/impact-calculator run build
+      - name: API TypeScript
+        run: pnpm --filter api exec tsc --noEmit
+      - name: Commercial regression contracts
+        run: pnpm --filter api test --runInBand --runTestsByPath src/modules/campaign/commercial-delete-containment.spec.ts src/modules/campaign/campaign-tenant-patch-security.spec.ts src/modules/advertisers/advertiser-safe-select.spec.ts src/modules/advertisers/advertisers-oauth-status.spec.ts src/modules/drivers/drivers-delete-containment.spec.ts
+      - name: Exact source formatting
+        run: pnpm dlx prettier@3.9.10 --check apps/api/src/modules/campaign/commercial-delete-containment.spec.ts apps/api/src/modules/campaign/campaign.controller.ts apps/api/src/modules/advertisers/advertisers.service.ts apps/api/src/modules/advertisers/advertiser-safe-select.spec.ts

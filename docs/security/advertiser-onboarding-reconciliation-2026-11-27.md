@@ -15,7 +15,11 @@ It returns one aggregate JSON report for the latest 1,000 public-onboarding name
 | RECENT_LOCK_AUTH_LINK_FOUND | One correlated identity; registration may still be in progress. |
 | AGED_LOCK_AUTH_LINK_FOUND | One correlated identity; investigate without replay or deletion. |
 | LOCKED_AUTH_LINK_AMBIGUOUS | Multiple correlated identities; stop and investigate. |
-| LOCKED_WITH_UNEXPECTED_RECEIPT | Inconsistent state; inspect under incident procedure. |
+| RECENT_AUTH_CREATED_LINK_FOUND | Durable subject evidence agrees with current Auth role/correlation; operation may still be active. |
+| AGED_AUTH_CREATED_LINK_FOUND | Durable subject evidence agrees; privileged reconciliation required. |
+| AUTH_CREATED_LINK_MISSING | The recorded subject no longer exists; investigate, never recreate automatically. |
+| AUTH_CREATED_LINK_MISMATCH | Recorded subject exists but its role/correlation/entity/driver markers disagree; stop and investigate. |
+| LOCKED_WITH_UNEXPECTED_RECEIPT | Invalid or unexpected locked receipt; inspect under incident procedure. |
 | INVALID_PROTOCOL | Namespace record disagrees with route/method. |
 | INVALID_COMMITTED_RECEIPT | Null, malformed, oversized, or structurally incomplete receipt. |
 | BUSINESS_LINK_MISSING | Referenced advertiser or campaign missing. |
@@ -33,3 +37,7 @@ The existing required Prisma integration gate now executes this exact SQL in the
 ## Next gate
 
 Staging verification with real Auth creation and metadata retention through later admin updates, authorized recovery, actual Auth email confirmation/delivery, explicit retention/abuse policy, and mandatory key rollout remain open. At 10x volume, profile the metadata correlation join; the query timeout remains the safety boundary. No new Auth schema index or grant is introduced. Never replay private receipts through an anonymous endpoint. Do not auto-unlock, delete Auth users, activate accounts, or change financial data based on this diagnostic.
+
+## AUTH-015 durable subject evidence update
+
+New registrations preserve a private locked `AUTH_CREATED` receipt containing only the verified provider UUID before commercial work. `COMMITTED` must consume that exact receipt by compare-and-set inside the commercial transaction. A known rollback now preserves the Auth identity and reservation; the service no longer deletes it automatically. The report understands both legacy empty locked reservations and exact `AUTH_CREATED` receipts. It does not establish recovery authorization, original form equivalence, credential ownership or provider session validity. Do not resume or delete based on the report. A bounded read-only snapshot can be incomplete, and the receipt is not a credential. Actual recovery requires a separately authorized workflow and independent evidence. A mixed-version rollout must be assessed because older writers do not understand this new transition.

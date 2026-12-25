@@ -110,14 +110,21 @@ async function verify() {
     const { OnboardingService } = require("../src/modules/onboarding/onboarding.service.ts");
     const provisioned = [];
     const deleted = [];
+    const identities = new Map();
     const auth = { getClient: () => ({ auth: { admin: {
-      async createUser() {
+      async createUser(input) {
         const id = randomUUID();
         provisioned.push(id);
-        return { data: { user: { id } }, error: null };
+        const user = { id, email: input.email, is_anonymous: false, app_metadata: input.app_metadata };
+        identities.set(id, user);
+        return { data: { user }, error: null };
+      },
+      async getUserById(id) {
+        return { data: { user: identities.get(id) ?? null }, error: null };
       },
       async deleteUser(id) {
         deleted.push(id);
+        identities.delete(id);
         return { error: null };
       },
     } } }) };
@@ -629,6 +636,40 @@ async function verify() {
     assert.equal(await first.idempotencyKey.count(), 1010);
     assert.deepEqual(JSON.parse((await first.idempotencyKey.findUniqueOrThrow({ where: { key: correlation } })).response), JSON.parse(marker.response));
     console.log("PASS fixture advertiser transactional identity: three source ABA races, rollback and fresh-session replay");
+
+    // Independently observed provider evidence must match the created subject
+    // before any commercial transaction. Preserve the reserved attempt.
+    const proofAttempt = randomUUID();
+    const proofSubject = randomUUID();
+    let proofCalls = 0, proofDeletes = 0, proofUser;
+    const beforeProof = await first.advertiser.count();
+    const beforeProofCampaigns = await first.campaign.count();
+    const proofService = new OnboardingService(first, { getClient: () => ({
+      auth: { admin: {
+        async createUser(input) {
+          proofCalls++;
+          proofUser = { id: proofSubject, email: input.email, is_anonymous: false, app_metadata: input.app_metadata };
+          return { data: { user: proofUser }, error: null };
+        },
+        async getUserById(id) {
+          assert.equal(id, proofSubject);
+          return { data: { user: { ...proofUser, app_metadata: { ...proofUser.app_metadata, role: "ADMIN" } } }, error: null };
+        },
+        async deleteUser() { proofDeletes++; return { error: null }; },
+      } },
+    }) });
+    const proofRequest = { ...request, email: "proof-" + randomUUID() + "@example.invalid" };
+    await assert.rejects(proofService.onboardAdvertiser(proofRequest, proofAttempt), error => error.getStatus() === 409);
+    assert.equal(await first.advertiser.count(), beforeProof);
+    assert.equal(await first.campaign.count(), beforeProofCampaigns);
+    const proofReceipt = await second.idempotencyKey.findUniqueOrThrow({ where: { key: storageKey(proofAttempt) } });
+    assert.equal(proofReceipt.isLocked, true);
+    assert.equal(proofReceipt.response, null);
+    await assert.rejects(proofService.onboardAdvertiser(proofRequest, proofAttempt), error => error.getStatus() === 409);
+    assert.equal(proofCalls, 1);
+    assert.equal(proofDeletes, 0);
+    console.log("PASS incompatible fresh provider proof preserves reservation without commercial side effects");
+
 
   } finally {
     const disconnected = await Promise.allSettled(clients.map(client => client.$disconnect()));

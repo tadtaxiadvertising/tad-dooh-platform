@@ -118,6 +118,7 @@ export async function commitClassifiedAdvertiserRegistration(
       SELECT (origin = 'ADVERTISER' AND state = 'BOUND'
         AND registration_correlation = ${correlation}
         AND entity_id = ${advertiserId}
+        AND original_campaign_id = CAST(${campaignId} AS uuid)
         AND reviewed_request_hash IS NOT DISTINCT FROM CAST(${reviewedHash} AS text)) AS matches
       FROM public.auth_subject_registry
       WHERE auth_subject = CAST(${subject} AS uuid) FOR UPDATE
@@ -144,9 +145,9 @@ export async function commitClassifiedAdvertiserRegistration(
   // one. The first binding and the committed receipt must be written together.
   const inserted = await tx.$executeRaw`
     INSERT INTO public.auth_subject_registry
-      (auth_subject, origin, registration_correlation, state, entity_id, reviewed_request_hash)
+      (auth_subject, origin, registration_correlation, state, entity_id, reviewed_request_hash, original_campaign_id)
     VALUES (CAST(${subject} AS uuid), 'ADVERTISER',
-      ${correlation}, 'BOUND', ${advertiserId}, ${reviewedHash})
+      ${correlation}, 'BOUND', ${advertiserId}, ${reviewedHash}, CAST(${campaignId} AS uuid))
     ON CONFLICT DO NOTHING
   `;
   if (inserted !== 1) throw conflict();

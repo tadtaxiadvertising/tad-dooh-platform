@@ -1,4 +1,7 @@
-import { createHash } from "node:crypto";
+import {
+  advertiserReceiptNamespace,
+  matchesReviewedAdvertiserRequestHash,
+} from "./advertiser-receipt-protocol";
 import type { PrismaClient } from "@prisma/client";
 
 type CommittedLink = {
@@ -14,14 +17,15 @@ export type AdvertiserLinkDecision =
 export interface AdvertiserLinkAuthority {
   // Independently reviewed, uniquely bound subject/entity/correlation.
   // A receipt lookup alone cannot implement this port.
-  readUniqueLink(expected: CommittedLink): Promise<CommittedLink | null>;
+  readUniqueLink(
+    expected: CommittedLink,
+  ): Promise<(CommittedLink & { reviewedRequestHash?: string }) | null>;
 }
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const isUuid = (v: unknown): v is string =>
   typeof v === "string" && v.length === 36 && uuid.test(v);
-const namespace = "public-advertiser-onboarding:single-use:v1";
-const sentinel = createHash("sha256").update(namespace).digest("hex");
+
 
 /** #627 candidate only; no provider, route, or financial permission. */
 export async function resolveFinancialAdvertiserLink(
@@ -60,15 +64,17 @@ export async function resolveFinancialAdvertiserLink(
         requestHash: true,
         isLocked: true,
         response: true,
+        responseHeaders: true,
       },
     });
     if (
       !row ||
-      row.driverId !== namespace ||
+      row.driverId !== advertiserReceiptNamespace ||
       row.path !== "/onboarding/advertiser" ||
       row.method !== "POST" ||
-      row.requestHash !== sentinel ||
+      !matchesReviewedAdvertiserRequestHash(row.requestHash, link.reviewedRequestHash) ||
       row.isLocked !== false ||
+      row.responseHeaders !== null ||
       !row.response ||
       Buffer.byteLength(row.response, "utf8") > 4096
     )

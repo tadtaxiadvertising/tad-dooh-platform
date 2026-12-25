@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from "react";
 import type { GetServerSideProps } from "next";
-import { getCampaigns, deleteCampaign } from "@tad/services";
+import { getCampaigns } from "@tad/services";
 import {
   PlusCircle,
   Megaphone,
@@ -30,7 +30,6 @@ import clsx from "clsx";
 import { CampaignModal } from "@/components/CampaignModal";
 import { useTabSync } from "@tad/ui";
 import { notifyChange } from "@tad/ui";
-import { AntigravityButton } from "@tad/ui";
 import { toast } from "sonner";
 
 export default function CampaignsPage() {
@@ -393,20 +392,15 @@ export default function CampaignsPage() {
                       >
                         <ChevronRight className="w-5 h-5" />
                       </Link>
-                      <AntigravityButton
-                        variant="danger"
-                        actionName="delete_campaign"
-                        critical={true}
-                        className="p-3 w-12 h-12 rounded-xl"
-                        confirmMessage={`¿Eliminar la campaña "${camp.name}"? Esta acción no se puede deshacer.`}
-                        onAsyncClick={async () => await deleteCampaign(camp.id)}
-                        onSuccess={() => {
-                          loadData();
-                          notifyChange("CAMPAIGNS");
-                        }}
+                      <button
+                        type="button"
+                        disabled
+                        title="Eliminación física deshabilitada para conservar el historial"
+                        aria-label="Eliminación física deshabilitada"
+                        className="w-12 h-12 rounded-xl border border-gray-700 text-gray-500 cursor-not-allowed flex items-center justify-center"
                       >
                         <Trash2 className="w-5 h-5" />
-                      </AntigravityButton>
+                      </button>
                     </div>
                   </div>
                 </div>

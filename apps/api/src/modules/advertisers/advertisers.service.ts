@@ -6,6 +6,7 @@ import {
   Logger,
   BadRequestException,
   ServiceUnavailableException,
+  ConflictException,
 } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { ConfigService } from "@nestjs/config";
@@ -266,12 +267,9 @@ export class AdvertisersService {
     });
   }
 
-  async remove(id: string) {
-    await this.prisma.campaign.deleteMany({ where: { advertiserId: id } });
-    return this.prisma.advertiser.delete({
-      where: { id },
-      select: advertiserSafeSelect,
-    });
+  async remove(_id: string) {
+    // Retain commercial and identity history pending an audited lifecycle.
+    throw new ConflictException("ADVERTISER_DELETE_NOT_ALLOWED");
   }
 
   async getPortalData(id: string) {

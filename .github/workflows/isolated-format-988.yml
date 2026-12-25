@@ -1,0 +1,38 @@
+name: Isolated formatter candidate 988
+on:
+  push:
+    branches: [validation/988-prettier-candidate]
+permissions:
+  contents: read
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.34.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Generate and verify candidate
+        run: |
+          set -euo pipefail
+          file=apps/api/src/health/health.controller.spec.ts
+          pnpm dlx prettier@3.9.10 --write "$file"
+          pnpm dlx prettier@3.9.10 --check "$file"
+          git diff --check
+          test "$(git diff --name-only)" = "$file"
+          mkdir -p /tmp/format-988
+          cp "$file" /tmp/format-988/
+          git diff -- "$file" > /tmp/format-988/format.patch
+          sha256sum "$file"
+          git diff -- "$file"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: format-988
+          path: /tmp/format-988/
+          retention-days: 3

@@ -1,5 +1,6 @@
 import {
   advertiserReceiptNamespace,
+  isBoundAdvertiserRequestHash,
   matchesReviewedAdvertiserRequestHash,
 } from "./advertiser-receipt-protocol";
 import type { PrismaClient } from "@prisma/client";
@@ -57,7 +58,8 @@ async function resolveCommittedAdvertiserEvidence(
       link.authUserId !== authUserId ||
       link.entityId !== entityId ||
       link.correlation !== correlation ||
-      (requireOriginalCampaign && !isUuid(link.originalCampaignId)) ||
+      ((requireOriginalCampaign || isBoundAdvertiserRequestHash(link.reviewedRequestHash)) &&
+        !isUuid(link.originalCampaignId)) ||
       (link.originalCampaignId !== undefined && !isUuid(link.originalCampaignId))
     )
       return { kind: "denied" };

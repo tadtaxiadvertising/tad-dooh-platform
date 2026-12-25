@@ -356,6 +356,51 @@ async function verify() {
       readUniqueLink: async () => { throw new Error("fixture authority unavailable"); },
     }, subject, advertiserId, correlation), { kind: "unavailable" });
 
+    // The independent authority must provide the reviewed v2 binding.
+    // A syntactically valid HMAC in a receipt alone is not authorization.
+    const reviewedHash = "v2:fixture-key:" + "a".repeat(64);
+    const otherHash = "v2:fixture-key:" + "b".repeat(64);
+    await assert.rejects(first.$transaction(async tx => {
+      const resolveReviewed = hash => resolveFinancialAdvertiserLink(tx, {
+        async readUniqueLink(link) {
+          const rows = await tx.$queryRaw`
+            SELECT auth_user_id AS "authUserId", advertiser_id AS "entityId", correlation
+            FROM fixture_advertiser_links
+            WHERE auth_user_id = ${link.authUserId}::uuid
+               OR advertiser_id = ${link.entityId}::uuid OR correlation = ${link.correlation}
+            LIMIT 2
+          `;
+          return rows.length === 1 ? { ...rows[0], reviewedRequestHash: hash } : null;
+        },
+      }, subject, advertiserId, correlation);
+      // A v2-reviewed identity cannot silently fall back to the v1 sentinel.
+      assert.deepEqual(await resolveReviewed(reviewedHash), denied);
+      await tx.idempotencyKey.update({where:{key:correlation},data:{requestHash:reviewedHash}});
+      assert.deepEqual(await resolve(tx), denied);
+      assert.deepEqual(await resolveReviewed(reviewedHash), linked);
+      assert.deepEqual(await resolveReviewed(otherHash), denied);
+      for (const hash of ["v2:fixture-key:bad", "v2:FIXTURE:"+"a".repeat(64), null, "a".repeat(64)]) {
+        assert.deepEqual(await resolveReviewed(hash), denied);
+      }
+      for (const data of [
+        {isLocked:true},
+        {response:JSON.stringify({state:"AUTH_CREATED",authUserId:subject})},
+        {responseHeaders:"unexpected"},
+        {requestHash:otherHash},
+        {response:JSON.stringify({...JSON.parse(marker.response),campaignId:randomUUID()})},
+      ]) {
+        await tx.idempotencyKey.update({where:{key:correlation},data});
+        assert.deepEqual(await resolveReviewed(reviewedHash), denied);
+        await tx.idempotencyKey.update({where:{key:correlation},data:{
+          isLocked:false,response:marker.response,responseHeaders:null,requestHash:reviewedHash}});
+      }
+      assert.deepEqual(await resolveReviewed(reviewedHash), linked);
+      assert.deepEqual(await resolve(second), linked);
+      throw new Error("FIXTURE_VERSIONED_RECEIPT_ROLLBACK");
+    }), /FIXTURE_VERSIONED_RECEIPT_ROLLBACK/);
+    assert.deepEqual(await resolve(second), linked);
+    console.log("PASS versioned financial receipt requires independent exact reviewed hash and rejects downgrade or incomplete evidence");
+
     // Same-role claims and a second plausible receipt cannot establish a new
     // reviewed association. All three columns independently enforce uniqueness.
     const other = await first.advertiser.create({ data: {

@@ -42,21 +42,35 @@ export class DeviceTokenGuard implements CanActivate {
     // public /sync/:deviceId manifest returns a signed OFFLINE_LICENSE JWT;
     // a valid signature and deviceId alone cannot authorize device commands.
     // No token is minted here: provisioning remains an ADMIN-controlled flow.
-    let decoded: { deviceId?: string; type?: string };
+    let decoded: jwt.JwtPayload | string;
     try {
       decoded = jwt.verify(token, this.JWT_SECRET, {
         algorithms: ["HS256"],
-      }) as { deviceId?: string; type?: string };
+      });
     } catch {
       throw new UnauthorizedException("Invalid or expired device token");
+    }
+
+    if (!decoded || typeof decoded !== "object") {
+      throw new UnauthorizedException("Invalid device token payload");
     }
 
     if (decoded.type !== "DEVICE_AUTH") {
       throw new UnauthorizedException("Invalid device token purpose");
     }
 
-    const deviceId = decoded.deviceId;
-    if (!deviceId) {
+    // jsonwebtoken validates exp when present, but does not require it.
+    // A DEVICE_AUTH credential must never be valid indefinitely.
+    if (
+      typeof decoded.exp !== "number" ||
+      !Number.isSafeInteger(decoded.exp) ||
+      decoded.exp <= Math.floor(Date.now() / 1000)
+    ) {
+      throw new UnauthorizedException("Device token requires valid expiration");
+    }
+
+    const deviceId: unknown = decoded.deviceId;
+    if (typeof deviceId !== "string" || !deviceId.trim()) {
       throw new UnauthorizedException("Device token missing deviceId claim");
     }
 

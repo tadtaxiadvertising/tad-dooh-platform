@@ -31,7 +31,7 @@ describe("Fleet track-batch device possession gate", () => {
     }) as unknown as ExecutionContext;
 
   const tokenFor = (deviceId: string, type = "DEVICE_AUTH") =>
-    jwt.sign({ deviceId, type }, secret);
+    jwt.sign({ deviceId, type }, secret, { expiresIn: "5m" });
 
   beforeEach(() => {
     process.env.JWT_SECRET = secret;

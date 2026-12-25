@@ -676,6 +676,34 @@ describe("Public advertiser single-use attempt reservation", () => {
     expect(ctx.deleteUser).not.toHaveBeenCalled();
   });
 
+  it("persists verified Auth subject before entering commercial transaction", async () => {
+    const ctx = fixture();
+    const persist = jest.fn().mockResolvedValue({ count: 1 });
+    Object.assign(ctx.prisma.idempotencyKey, { updateMany: persist });
+    await ctx.service.onboardAdvertiser(request, attempt);
+    expect(persist).toHaveBeenCalledTimes(1);
+    expect(persist).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        key: reservationKey,
+        driverId: "public-advertiser-onboarding:single-use:v1",
+        path: "/onboarding/advertiser",
+        method: "POST",
+        isLocked: true,
+        response: null,
+        responseHeaders: null,
+      }),
+      data: {
+        response: JSON.stringify({
+          state: "AUTH_CREATED",
+          authUserId: "10000000-0000-4000-8000-000000000074",
+        }),
+      },
+    });
+    expect(persist.mock.invocationCallOrder[0]).toBeLessThan(
+      ctx.prisma.$transaction.mock.invocationCallOrder[0],
+    );
+  });
+
   it("retains the reservation when Auth creation acknowledgement is lost", async () => {
     const ctx = fixture();
     ctx.createUser.mockRejectedValueOnce(new Error("Auth response lost"));

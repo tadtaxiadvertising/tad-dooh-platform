@@ -129,6 +129,7 @@ export async function finalizeVerifiedDriverRegistration(
             status: BUSINESS_RULES.STATUS.DRIVER.INITIAL,
             subscriptionPaid: false,
             contractAccepted: false,
+            onboardingStatus: BUSINESS_RULES.STATUS.DRIVER.ONBOARDING.TOS_PENDING,
             onboardingStatus:
               BUSINESS_RULES.STATUS.DRIVER.ONBOARDING.TOS_PENDING,
           },

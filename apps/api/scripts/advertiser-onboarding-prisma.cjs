@@ -780,6 +780,45 @@ async function verify() {
     assert.equal(deleted.length,0);
     console.log("PASS durable advertiser evidence write failure and lost acknowledgement preserve recovery without commercial rows");
 
+    // Exercise the actual CampaignService and generated extended unique
+    // predicate against PostgreSQL. Fake only the device assignment effect.
+    const { CampaignService } = require("../src/modules/campaign/campaign.service.ts");
+    const campaignService = new CampaignService(first, {}, {}, {});
+    let assignmentCalls = 0;
+    campaignService.assignCampaignToDevices = async () => { assignmentCalls++; };
+    const ownedBefore = await first.campaign.findUniqueOrThrow({where:{id:campaign.id}});
+    const originalReceipt = await first.idempotencyKey.findUniqueOrThrow({where:{key:marker.key}});
+    const foreign = await first.advertiser.create({data:{
+      email:randomUUID()+"@example.invalid",companyName:"Foreign fixture",contactName:"Fixture",
+    }});
+    await assert.rejects(campaignService.updateCampaign(campaign.id,{
+      advertiser_id:foreign.id,name:"Unexpected transfer",budget:1,target_devices:[],
+    }),error=>error.getStatus()===409);
+    assert.deepEqual(await second.campaign.findUniqueOrThrow({where:{id:campaign.id}}),ownedBefore);
+    assert.equal(assignmentCalls,0);
+
+    // A legitimate edit with an echoed owner remains compatible.
+    const edited = await campaignService.updateCampaign(campaign.id,{
+      advertiser_id:advertiserId,name:"Updated fixture",target_devices:[],
+    });
+    assert.equal(edited.advertiserId,advertiserId);
+    assert.equal(edited.name,"Updated fixture");
+    assert.equal(assignmentCalls,1);
+
+    // A legacy unowned campaign is not silently adopted.
+    const orphan = await first.campaign.create({data:{
+      name:"Orphan fixture",advertiser:"Unlinked fixture",active:false,status:"PENDING_PAYMENT",
+      startDate:new Date(),endDate:new Date(Date.now()+60000),
+    }});
+    await assert.rejects(campaignService.updateCampaign(orphan.id,{
+      advertiser_id:advertiserId,name:"Unexpected adoption",target_devices:[],
+    }),error=>error.getStatus()===409);
+    assert.deepEqual(await second.campaign.findUniqueOrThrow({where:{id:orphan.id}}),orphan);
+    assert.equal(assignmentCalls,1);
+    assert.deepEqual(await second.idempotencyKey.findUniqueOrThrow({where:{key:marker.key}}),originalReceipt);
+    console.log("PASS campaign owner write precondition rejects transfer/adoption and preserves original receipt");
+
+
 
 
   } finally {

@@ -1,0 +1,31 @@
+name: History foreign keys isolated rehearsal
+on:
+  push:
+    branches: [validation/restrict-history-foreign-keys-20261225]
+permissions:
+  contents: read
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Rehearse history-preserving foreign keys on disposable PostgreSQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="tad-history-fk-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          db=tad_history_fk_fixture
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          docker run --rm -d --network none --name "$name" -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB="$db" postgres:17
+          psql_fixture() {
+            docker exec -i "$name" psql -X -v ON_ERROR_STOP=1 -U postgres -d "$db" "$@"
+          }
+          for trial in $(seq 1 60); do
+            if docker exec "$name" pg_isready -U postgres -d "$db" >/dev/null 2>&1 && test "$(docker exec "$name" cat /proc/1/comm)" = postgres; then break; fi
+            sleep 1
+          done
+          test "$(psql_fixture -qAt -c "SELECT current_database() || ':' || (inet_server_addr() IS NULL)::text")" = "$db:true"
+          psql_fixture < apps/api/prisma/candidates/history-foreign-keys.contract.sql

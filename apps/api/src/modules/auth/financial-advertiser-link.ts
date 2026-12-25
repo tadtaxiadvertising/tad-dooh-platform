@@ -62,7 +62,8 @@ async function resolveCommittedAdvertiserEvidence(
       ((requireOriginalCampaign ||
         isBoundAdvertiserRequestHash(link.reviewedRequestHash)) &&
         !isUuid(link.originalCampaignId)) ||
-      (link.originalCampaignId !== undefined && !isUuid(link.originalCampaignId))
+      (link.originalCampaignId !== undefined &&
+        !isUuid(link.originalCampaignId))
     ) {
       return { kind: "denied" };
     }

@@ -197,7 +197,7 @@ ROLLBACK;
 -- New binding is immutable even if a receipt is later replaced.
 BEGIN;
 INSERT INTO public.auth_subject_registry(auth_subject,origin,registration_correlation,state,entity_id,reviewed_request_hash)
-VALUES ('00000000-0000-4000-8000-000000000041','ADVERTISER',repeat('a',64),'BOUND','v2-advertiser','v2:fixture:'||repeat('b',64));
+VALUES ('00000000-0000-4000-8000-000000000041','ADVERTISER',repeat('1',64),'BOUND','v2-advertiser','v2:fixture:'||repeat('b',64));
 SELECT pg_temp.expect_failure(
   $$UPDATE public.auth_subject_registry SET reviewed_request_hash=NULL
     WHERE auth_subject='00000000-0000-4000-8000-000000000041'$$,'23514');

@@ -14,7 +14,10 @@ export function createRegistryAdvertiserLinkAuthority(
   return {
     async readUniqueLink(expected) {
       const rows = await tx.$queryRaw<
-        Array<{ reviewed_request_hash: string | null; original_campaign_id: string | null }>
+        Array<{
+          reviewed_request_hash: string | null;
+          original_campaign_id: string | null;
+        }>
       >`
         SELECT reviewed_request_hash, original_campaign_id
         FROM public.auth_subject_registry
@@ -24,7 +27,10 @@ export function createRegistryAdvertiserLinkAuthority(
           AND registration_correlation = ${expected.correlation}
       `;
       if (rows.length !== 1) return null;
-      const { reviewed_request_hash: hash, original_campaign_id: originalCampaignId } = rows[0];
+      const {
+        reviewed_request_hash: hash,
+        original_campaign_id: originalCampaignId,
+      } = rows[0];
       if (!originalCampaignId) return null;
       if (hash === null) return { ...expected, originalCampaignId };
       if (!isBoundAdvertiserRequestHash(hash)) return null;

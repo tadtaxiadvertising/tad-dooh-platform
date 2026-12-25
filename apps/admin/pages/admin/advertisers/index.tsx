@@ -17,11 +17,10 @@ import {
   ExternalLink,
 } from "lucide-react";
 import clsx from "clsx";
-import { getAdvertisers, deleteAdvertiser } from "@tad/services";
+import { getAdvertisers } from "@tad/services";
 import { AdvertiserModal } from "@/components/AdvertiserModal";
 import { useTabSync } from "@tad/ui";
 import { notifyChange } from "@tad/ui";
-import { AntigravityButton } from "@tad/ui";
 import { WhatsAppButton } from "@tad/ui";
 
 // Force dynamic rendering to prevent SSR/SSG "No QueryClient set" errors
@@ -477,22 +476,15 @@ export default function AdvertisersPage() {
                   >
                     <ExternalLink className="w-3.5 h-3.5" /> Ver Portal
                   </a>
-                  <AntigravityButton
-                    variant="danger"
-                    actionName="delete_advertiser"
-                    critical={true}
-                    className="w-12 h-12 p-0 rounded-xl bg-rose-500/10 hover:bg-rose-500"
-                    confirmMessage={`¿Eliminar cuenta de "${advertiser.companyName}"?`}
-                    onAsyncClick={async () =>
-                      await deleteAdvertiser(advertiser.id)
-                    }
-                    onSuccess={() => {
-                      loadAdvertisers();
-                      notifyChange("ADVERTISERS");
-                    }}
+                  <button
+                    type="button"
+                    disabled
+                    title="Eliminación física deshabilitada para conservar el historial"
+                    aria-label="Eliminación física deshabilitada"
+                    className="w-12 h-12 rounded-xl border border-gray-700 text-gray-500 cursor-not-allowed flex items-center justify-center"
                   >
                     <Trash2 className="w-4 h-4" />
-                  </AntigravityButton>
+                  </button>
                 </div>
               </div>
             );

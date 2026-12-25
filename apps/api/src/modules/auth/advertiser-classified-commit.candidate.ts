@@ -1,10 +1,12 @@
-import { createHash } from "node:crypto";
+import {
+  advertiserReceiptNamespace,
+  advertiserLegacyRequestHash,
+  matchesReviewedAdvertiserRequestHash,
+} from "./advertiser-receipt-protocol";
 import { ConflictException } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
 import type { User } from "@supabase/supabase-js";
 
-const namespace = "public-advertiser-onboarding:single-use:v1";
-const requestHash = createHash("sha256").update(namespace).digest("hex");
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
@@ -17,7 +19,13 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export async function commitClassifiedAdvertiserRegistration(
   tx: Prisma.TransactionClient,
   proof: User,
-  input: { correlation: string; advertiserId: string; campaignId: string },
+  input: {
+    correlation: string;
+    advertiserId: string;
+    campaignId: string;
+    // Trusted original binding, never taken from the receipt or public DTO.
+    reviewedRequestHash?: string;
+  },
 ): Promise<void> {
   const { correlation, advertiserId, campaignId } = input;
   const subject = proof.id;
@@ -40,9 +48,18 @@ export async function commitClassifiedAdvertiserRegistration(
   ) {
     throw conflict();
   }
+  const requestHash = input.reviewedRequestHash ?? advertiserLegacyRequestHash;
+  if (
+    !matchesReviewedAdvertiserRequestHash(
+      requestHash,
+      input.reviewedRequestHash,
+    )
+  ) {
+    throw conflict();
+  }
   const scope = {
     key: correlation,
-    driverId: namespace,
+    driverId: advertiserReceiptNamespace,
     path: "/onboarding/advertiser",
     method: "POST",
     requestHash,

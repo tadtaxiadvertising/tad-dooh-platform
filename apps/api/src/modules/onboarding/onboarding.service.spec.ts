@@ -585,9 +585,9 @@ describe("Public advertiser single-use attempt reservation", () => {
     expect(ctx.update).toHaveBeenCalledWith({
       where: {
         key: reservation.key,
-        driverId: reservation.driverId,
-        path: reservation.path,
-        method: reservation.method,
+        driverId: "public-advertiser-onboarding:single-use:v1",
+        path: "/onboarding/advertiser",
+        method: "POST",
         requestHash: expect.any(String),
         isLocked: true,
         response: JSON.stringify({

@@ -1,5 +1,6 @@
 import { createHash, createHmac } from "node:crypto";
 import { isEmail } from "class-validator";
+import type { PrismaClient } from "@prisma/client";
 
 export const advertiserReservationNamespace =
   "public-advertiser-onboarding:single-use:v1";
@@ -122,4 +123,45 @@ export function buildAdvertiserRecoveryBinding(
     ]))
     .digest("hex");
   return { correlation, requestHash: `v2:${key.id}:${mac}`, email };
+}
+
+/**
+ * Internal reservation gate for future integration. Only the invocation that
+ * successfully inserts may proceed to createUser. Never replay this result
+ * to an anonymous caller, including after a lost database acknowledgement.
+ * Existing v1 attempts share the unique correlation and stay consumed.
+ */
+export async function reserveBoundAdvertiserRegistration(
+  prisma: Pick<PrismaClient, "idempotencyKey">,
+  key: AdvertiserBindingKey,
+  form: AdvertiserRecoveryForm,
+  offer: AdvertiserRecoveryOffer,
+): Promise<
+  | { kind: "reserved"; correlation: string; requestHash: string }
+  | { kind: "denied" | "reconciliation-required" }
+> {
+  const binding = buildAdvertiserRecoveryBinding(key, form, offer);
+  if (!binding) return { kind: "denied" };
+  try {
+    const result = await prisma.idempotencyKey.createMany({
+      data: {
+        key: binding.correlation,
+        driverId: advertiserReservationNamespace,
+        path: advertiserReservationPath,
+        method: "POST",
+        requestHash: binding.requestHash,
+        isLocked: true,
+        expiresAt: new Date(Date.now() + 86_400_000),
+      },
+      skipDuplicates: true,
+    });
+    if (result.count !== 1) return { kind: "reconciliation-required" };
+    return {
+      kind: "reserved",
+      correlation: binding.correlation,
+      requestHash: binding.requestHash,
+    };
+  } catch {
+    return { kind: "reconciliation-required" };
+  }
 }

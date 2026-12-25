@@ -6,6 +6,7 @@ CREATE TABLE public.auth_subject_registry (
   auth_subject uuid PRIMARY KEY,
   origin text NOT NULL CHECK (origin IN ('DRIVER_REGISTRATION', 'ADMIN', 'ADVERTISER')),
   registration_correlation text UNIQUE,
+  reviewed_request_hash text,
   entity_id text,
   state text NOT NULL DEFAULT 'PENDING' CHECK (state IN ('PENDING', 'BOUND', 'REVOKED')),
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -17,6 +18,14 @@ CREATE TABLE public.auth_subject_registry (
     OR (origin = 'ADVERTISER' AND (
       registration_correlation IS NULL OR registration_correlation ~ '^[a-f0-9]{64}$'
     ))
+  ),
+  -- Only a correlated advertiser may carry an independently reviewed v2
+  -- binding. NULL distinguishes legacy enrollment; it cannot be upgraded.
+  CONSTRAINT auth_subject_registry_reviewed_hash CHECK (
+    reviewed_request_hash IS NULL OR (
+      origin = 'ADVERTISER' AND registration_correlation IS NOT NULL
+      AND reviewed_request_hash ~ '^v2:[a-z0-9_-]{1,24}:[a-f0-9]{64}$'
+    )
   ),
   CONSTRAINT auth_subject_registry_entity CHECK (
     (entity_id IS NULL OR (length(entity_id) BETWEEN 1 AND 128 AND entity_id = btrim(entity_id)))
@@ -41,6 +50,7 @@ BEGIN
   IF NEW.auth_subject IS DISTINCT FROM OLD.auth_subject
     OR NEW.origin IS DISTINCT FROM OLD.origin
     OR NEW.registration_correlation IS DISTINCT FROM OLD.registration_correlation
+    OR NEW.reviewed_request_hash IS DISTINCT FROM OLD.reviewed_request_hash
     OR NEW.created_at IS DISTINCT FROM OLD.created_at
     OR (OLD.entity_id IS NOT NULL AND NEW.entity_id IS DISTINCT FROM OLD.entity_id)
     OR (OLD.state = 'BOUND' AND NEW.state = 'PENDING')

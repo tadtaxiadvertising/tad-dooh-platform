@@ -2,7 +2,8 @@ import type { PrismaClient } from "@prisma/client";
 import type { SupabaseService } from "../supabase/supabase.service";
 import { ForbiddenException } from "@nestjs/common";
 import { BUSINESS_RULES } from "../../common/constants/business-rules";
-import { assertCommittedAdvertiserRegistration } from "./committed-advertiser-registration";
+import { resolveFinancialAdvertiserLink } from "./financial-advertiser-link";
+import { createRegistryAdvertiserLinkAuthority } from "./registry-advertiser-link-authority.candidate";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -102,12 +103,18 @@ export async function checkClassifiedRoleWrite(
           if (advertiser?.status !== BUSINESS_RULES.STATUS.ADVERTISER.ACTIVE) {
             return { kind: "denied" };
           }
-          await assertCommittedAdvertiserRegistration(
-            tx,
-            meta.tad_onboarding_reservation,
-            subject,
-            entityId,
-          );
+          if (row.registration_correlation !== null) {
+            const link = await resolveFinancialAdvertiserLink(
+              tx,
+              createRegistryAdvertiserLinkAuthority(tx),
+              subject,
+              entityId,
+              row.registration_correlation,
+            );
+            if (link.kind !== "advertiser-committed-link") {
+              return { kind: link.kind };
+            }
+          }
         }
         return { kind: "eligible", role, entityId };
       },

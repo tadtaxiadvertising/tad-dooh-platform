@@ -3,7 +3,7 @@ import { ForbiddenException, UnauthorizedException } from "@nestjs/common";
 import * as jwt from "jsonwebtoken";
 import type { SupabaseService } from "../supabase/supabase.service";
 import { assertCommittedDriverSession } from "./committed-driver-session";
-import { resolveFinancialAdvertiserLink } from "./financial-advertiser-link";
+import { resolveHistoricalAdvertiserLink } from "./financial-advertiser-link";
 import { createRegistryAdvertiserLinkAuthority } from "./registry-advertiser-link-authority.candidate";
 import { BUSINESS_RULES } from "../../common/constants/business-rules";
 
@@ -138,7 +138,7 @@ export async function verifyClassifiedBusinessSession(
             if (admin?.role !== "ADMIN") return { kind: "denied" };
           } else {
             if (correlation !== undefined) {
-              const link = await resolveFinancialAdvertiserLink(
+              const link = await resolveHistoricalAdvertiserLink(
                 tx,
                 createRegistryAdvertiserLinkAuthority(tx),
                 user.id,

@@ -722,12 +722,18 @@ describe("Public advertiser single-use attempt reservation", () => {
       if (kind === "conflict") {
         ctx.persist.mockResolvedValueOnce({ count: 0 });
       } else {
-        ctx.persist.mockRejectedValueOnce(new Error("fixture acknowledgement lost"));
+        ctx.persist.mockRejectedValueOnce(
+          new Error("fixture acknowledgement lost"),
+        );
       }
-      await expect(ctx.service.onboardAdvertiser(request, attempt)).rejects.toMatchObject({ status: 409 });
+      await expect(
+        ctx.service.onboardAdvertiser(request, attempt),
+      ).rejects.toMatchObject({ status: 409 });
       expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
       expect(ctx.deleteUser).not.toHaveBeenCalled();
-      await expect(ctx.otherService.onboardAdvertiser(request, attempt)).rejects.toMatchObject({ status: 409 });
+      await expect(
+        ctx.otherService.onboardAdvertiser(request, attempt),
+      ).rejects.toMatchObject({ status: 409 });
       expect(ctx.createUser).toHaveBeenCalledTimes(1);
     },
   );
@@ -735,7 +741,9 @@ describe("Public advertiser single-use attempt reservation", () => {
   it("rejects commercial commit when the exact AUTH_CREATED receipt is not consumed", async () => {
     const ctx = fixture();
     ctx.update.mockResolvedValueOnce({ count: 0 });
-    await expect(ctx.service.onboardAdvertiser(request, attempt)).rejects.toMatchObject({ status: 409 });
+    await expect(
+      ctx.service.onboardAdvertiser(request, attempt),
+    ).rejects.toMatchObject({ status: 409 });
     expect(ctx.update).toHaveBeenCalledTimes(1);
     expect(ctx.deleteUser).not.toHaveBeenCalled();
   });

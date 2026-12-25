@@ -47,7 +47,10 @@ export async function commitClassifiedAdvertiserRegistration(
     method: "POST",
     requestHash,
   };
-  const createdReceipt = JSON.stringify({ state: "AUTH_CREATED", authUserId: subject });
+  const createdReceipt = JSON.stringify({
+    state: "AUTH_CREATED",
+    authUserId: subject,
+  });
   const response = JSON.stringify({
     state: "COMMITTED",
     authUserId: subject,
@@ -128,7 +131,12 @@ export async function commitClassifiedAdvertiserRegistration(
   `;
   if (inserted !== 1) throw conflict();
   const committed = await tx.idempotencyKey.updateMany({
-    where: { ...scope, isLocked: true, response: createdReceipt, responseHeaders: null },
+    where: {
+      ...scope,
+      isLocked: true,
+      response: createdReceipt,
+      responseHeaders: null,
+    },
     data: { isLocked: false, response },
   });
   if (committed.count !== 1) throw conflict();

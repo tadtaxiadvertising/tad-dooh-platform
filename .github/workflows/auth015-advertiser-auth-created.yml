@@ -35,20 +35,3 @@ jobs:
       - name: Exact source formatting
         id: format
         run: pnpm dlx prettier@3.9.10 --check apps/api/src/modules/onboarding/onboarding.service.ts apps/api/src/modules/onboarding/onboarding.service.spec.ts apps/api/src/modules/auth/advertiser-classified-commit.candidate.ts
-      - name: Capture exact formatting patch
-        if: failure() && steps.format.conclusion == 'failure'
-        shell: bash
-        run: |
-          set -euo pipefail
-          files=(apps/api/src/modules/onboarding/onboarding.service.ts apps/api/src/modules/onboarding/onboarding.service.spec.ts apps/api/src/modules/auth/advertiser-classified-commit.candidate.ts)
-          pnpm dlx prettier@3.9.10 --write "${files[@]}"
-          pnpm dlx prettier@3.9.10 --check "${files[@]}"
-          git diff --check
-          git diff --binary -- "${files[@]}" > "$RUNNER_TEMP/evidence-format.patch"
-          node <<'NODE'
-          const fs = require("node:fs");
-          const patch = fs.readFileSync(process.env.RUNNER_TEMP + "/evidence-format.patch", "utf8");
-          require("node:assert/strict").ok(patch.length < 20000);
-          require("node:assert/strict").doesNotMatch(patch, /https?:\/\/[^\s\/]+@|-----BEGIN .*PRIVATE KEY-----|_authToken/i);
-          console.log("TAD_AUTH_CREATED_FORMAT_JSON " + JSON.stringify(patch));
-          NODE

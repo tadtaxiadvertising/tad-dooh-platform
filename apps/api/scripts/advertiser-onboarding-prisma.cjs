@@ -49,7 +49,7 @@ function selectFixtureDDL(full) {
     part.split("\n").filter(line => !line.trim().startsWith("--")).join("\n").trim()
   ).filter(Boolean);
   const selected = [];
-  for (const table of ["advertisers", "campaigns", "videos"]) {
+  for (const table of ["advertisers", "campaigns", "videos", "media", "media_assets"]) {
     const matches = statements.filter(s => s.startsWith('CREATE TABLE "' + table + '" ('));
     assert.equal(matches.length, 1, "Missing generated table " + table);
     selected.push(matches[0]);
@@ -819,6 +819,59 @@ async function verify() {
     assert.equal(assignmentCalls,1);
     assert.deepEqual(await second.idempotencyKey.findUniqueOrThrow({where:{key:marker.key}}),originalReceipt);
     console.log("PASS campaign owner write precondition rejects transfer/adoption and preserves original receipt");
+
+    // Build an actual disposable MV snapshot before changing lifecycle state.
+    // Device identity is synthetic; all campaign/media queries use real Prisma.
+    const { SyncService } = require("../src/modules/sync/sync.service.ts");
+    const { BUSINESS_RULES } = require("../src/common/constants/business-rules.ts");
+    const clock = Date.now();
+    const activeRows = [];
+    for (const label of ["eligible", "paused", "unapproved", "future", "expired"]) {
+      const row = await first.campaign.create({data:{
+        name:"Sync fixture "+label,advertiser:"Fixture",advertiserId,
+        status:"ACTIVE",active:true,targetAll:true,
+        startDate:new Date(clock-3600000),endDate:new Date(clock+3600000),
+      }});
+      await first.video.create({data:{campaignId:row.id,title:label,
+        url:"https://media.example.invalid/"+label+".mp4",duration:30,hashMd5:label}});
+      activeRows.push(row);
+    }
+    await sql("CREATE MATERIALIZED VIEW public.mv_active_campaigns AS SELECT id AS campaign_id, active, start_date, end_date, target_all, target_city, target_cities, '[]'::jsonb AS assigned_device_uuids, '[]'::jsonb AS assigned_hw_ids, '[]'::jsonb AS assigned_driver_ids FROM public.campaigns WHERE status = 'ACTIVE' AND active = true");
+    assert.equal(await sql("SELECT count(*) FROM public.mv_active_campaigns"),"5");
+    for (const [index,data] of [
+      [1,{active:false}],
+      [2,{status:"PENDING_PAYMENT"}],
+      [3,{startDate:new Date(clock+1800000)}],
+      [4,{endDate:new Date(clock-1800000)}],
+    ]) await first.campaign.update({where:{id:activeRows[index].id},data});
+    assert.equal(await sql("SELECT count(*) FROM public.mv_active_campaigns"),"5");
+    const deviceFixture={id:randomUUID(),deviceId:"TAD-SYNC-FIXTURE",city:"Santiago",
+      status:BUSINESS_RULES.STATUS.DEVICE.ACTIVE,driverId:"fixture-driver",
+      driver:{id:"fixture-driver",status:BUSINESS_RULES.STATUS.DRIVER.ACTIVE,
+        subscriptionPaid:true,subscriptionEnd:new Date(clock+3600000)}};
+    const syncDb={device:{findFirst:async()=>deviceFixture,findUnique:async()=>deviceFixture},
+      campaign:second.campaign,$queryRaw:second.$queryRaw.bind(second)};
+    const legacyReader=new CampaignService(syncDb,{},{},{});
+    const manifestReader=Object.create(SyncService.prototype);
+    Object.assign(manifestReader,{prisma:syncDb,notifications:{},JWT_SECRET:"fixture-only-signing-material",
+      logger:{log(){},warn(){},error(){}}});
+    const legacySync=await legacyReader.getActiveSyncVideos(deviceFixture.deviceId);
+    const currentManifest=await manifestReader.getDeviceManifest(deviceFixture.deviceId);
+    assert.deepEqual(legacySync.media_assets.map(x=>x.campaignId),[activeRows[0].id]);
+    assert.deepEqual(currentManifest.playlist.map(x=>x.campaignId),[activeRows[0].id]);
+    await first.campaign.update({where:{id:activeRows[0].id},data:{active:false}});
+    assert.equal(await sql("SELECT count(*) FROM public.mv_active_campaigns"),"5");
+    assert.deepEqual(await legacyReader.getActiveSyncVideos(deviceFixture.deviceId),
+      {version:0,sync_hash:"empty",media_assets:[]});
+    const emptyManifest=await manifestReader.getDeviceManifest(deviceFixture.deviceId);
+    assert.equal(emptyManifest.count,0);
+    assert.deepEqual(emptyManifest.playlist,[]);
+    assert.equal(typeof emptyManifest.licenseToken,"string");
+    assert.notEqual(emptyManifest.etag,currentManifest.etag);
+    assert.equal(await first.video.count({where:{campaignId:{in:activeRows.map(x=>x.id)}}}),5);
+    assert.deepEqual(await second.idempotencyKey.findUniqueOrThrow({where:{key:marker.key}}),originalReceipt);
+    console.log("PASS stale materialized view cannot publish suspended unpaid or out-of-window campaigns; empty manifest retains license and history");
+
 
 
 

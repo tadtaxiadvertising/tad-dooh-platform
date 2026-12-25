@@ -66,6 +66,10 @@ describe("Player advertiser projection compatibility", () => {
       } else {
         expect(findMany.mock.calls[0][0].where).toEqual({
           id: { in: [campaign.id] },
+          status: "ACTIVE",
+          active: true,
+          startDate: { lte: expect.any(Date) },
+          endDate: { gte: expect.any(Date) },
         });
       }
       expect(result).toEqual({

@@ -938,7 +938,15 @@ export class CampaignService {
 
       if (campaignIds.length > 0) {
         activeCampaigns = await this.prisma.campaign.findMany({
-          where: { id: { in: campaignIds } },
+          // The materialized view may lag a suspension or schedule edit.
+          // Revalidate current lifecycle state before delivering any media.
+          where: {
+            id: { in: campaignIds },
+            status: "ACTIVE",
+            active: true,
+            startDate: { lte: now },
+            endDate: { gte: now },
+          },
           include: {
             mediaAssets: { select: mediaAssetSafeSelect },
             media: { select: mediaSafeSelect },

@@ -679,6 +679,63 @@ async function verify() {
     assert.equal(proofDeletes, 0);
     console.log("PASS incompatible fresh provider proof preserves reservation without commercial side effects");
 
+    // Simulate an acknowledged provider subject but a failed durable write.
+    // The real database rejects only the AUTH_CREATED transition for this attempt.
+    const rejectedEvidenceAttempt = randomUUID();
+    const rejectedEvidenceKey = storageKey(rejectedEvidenceAttempt);
+    await sql("CREATE FUNCTION public.fixture_reject_auth_created() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.\"key\" = '"+rejectedEvidenceKey+"' AND NEW.response IS NOT NULL THEN RAISE EXCEPTION 'fixture evidence fault'; END IF; RETURN NEW; END $$; CREATE TRIGGER fixture_reject_auth_created BEFORE UPDATE ON public.idempotency_keys FOR EACH ROW EXECUTE FUNCTION public.fixture_reject_auth_created();");
+    const beforeEvidence = provisioned.length;
+    try {
+      await assert.rejects(a.onboardAdvertiser({
+        ...request, email: "evidence-fault@example.invalid",
+      }, rejectedEvidenceAttempt), error => error.getStatus() === 409);
+      const row = await second.idempotencyKey.findUniqueOrThrow({where:{key:rejectedEvidenceKey}});
+      assert.equal(row.isLocked,true);
+      assert.equal(row.response,null);
+      assert.equal(await first.advertiser.count(),beforeProof);
+      assert.equal(await first.campaign.count(),beforeProofCampaigns);
+      assert.equal(provisioned.length,beforeEvidence+1);
+      assert.equal(deleted.length,0);
+      await assert.rejects(b.onboardAdvertiser({
+        ...request, email: "evidence-fault@example.invalid",
+      }, rejectedEvidenceAttempt), error => error.getStatus() === 409);
+      assert.equal(provisioned.length,beforeEvidence+1);
+    } finally {
+      await sql("DROP TRIGGER fixture_reject_auth_created ON public.idempotency_keys; DROP FUNCTION public.fixture_reject_auth_created()");
+    }
+
+    // A lost acknowledgement after an actual committed AUTH_CREATED write
+    // must stop this invocation, while preserving the exact recoverable subject.
+    const ackAttempt = randomUUID();
+    const ackKey = storageKey(ackAttempt);
+    const beforeAck = provisioned.length;
+    let transactionCalls = 0;
+    const lostEvidenceDb = {
+      advertiser:first.advertiser, driver:first.driver,
+      idempotencyKey:{
+        create:args=>first.idempotencyKey.create(args),
+        updateMany:async args=>{
+          const result=await first.idempotencyKey.updateMany(args);
+          assert.equal(result.count,1);
+          throw new Error("fixture evidence acknowledgement lost");
+        },
+      },
+      $transaction:async()=>{transactionCalls++;throw new Error("unexpected commercial transaction");},
+    };
+    const lostEvidence = new OnboardingService(lostEvidenceDb,auth);
+    await assert.rejects(lostEvidence.onboardAdvertiser({
+      ...request,email:"evidence-ack@example.invalid",
+    },ackAttempt),error=>error.getStatus()===409);
+    const ackRow=await second.idempotencyKey.findUniqueOrThrow({where:{key:ackKey}});
+    assert.equal(ackRow.isLocked,true);
+    assert.deepEqual(JSON.parse(ackRow.response),{state:"AUTH_CREATED",authUserId:provisioned[beforeAck]});
+    assert.equal(transactionCalls,0);
+    assert.equal(await first.advertiser.count(),beforeProof);
+    assert.equal(await first.campaign.count(),beforeProofCampaigns);
+    assert.equal(deleted.length,0);
+    console.log("PASS durable advertiser evidence write failure and lost acknowledgement preserve recovery without commercial rows");
+
+
 
   } finally {
     const disconnected = await Promise.allSettled(clients.map(client => client.$disconnect()));

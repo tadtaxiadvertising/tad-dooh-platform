@@ -38,20 +38,23 @@ describe("Current campaign eligibility after materialized view lookup", () => {
     ].map((change) => ({
       ...base,
       ...change,
-      mediaAssets: [{
-        id: change.id + "-asset",
-        filename: change.id + ".mp4",
-        url: "https://media.example.invalid/" + change.id + ".mp4",
-        checksum: change.id,
-      }],
+      mediaAssets: [
+        {
+          id: change.id + "-asset",
+          filename: change.id + ".mp4",
+          url: "https://media.example.invalid/" + change.id + ".mp4",
+          checksum: change.id,
+        },
+      ],
     }));
     const findMany = jest.fn(async ({ where }) =>
-      rows.filter((row) =>
-        (!where.id || where.id.in.includes(row.id)) &&
-        (where.status === undefined || where.status === row.status) &&
-        (where.active === undefined || where.active === row.active) &&
-        (!where.startDate || row.startDate <= where.startDate.lte) &&
-        (!where.endDate || row.endDate >= where.endDate.gte),
+      rows.filter(
+        (row) =>
+          (!where.id || where.id.in.includes(row.id)) &&
+          (where.status === undefined || where.status === row.status) &&
+          (where.active === undefined || where.active === row.active) &&
+          (!where.startDate || row.startDate <= where.startDate.lte) &&
+          (!where.endDate || row.endDate >= where.endDate.gte),
       ),
     );
     const device = {
@@ -73,12 +76,17 @@ describe("Current campaign eligibility after materialized view lookup", () => {
         findUnique: jest.fn().mockResolvedValue(device),
       },
       campaign: { findMany },
-      $queryRaw: jest.fn().mockResolvedValue(rows.map((row) => ({
-        campaign_id: row.id,
-      }))),
+      $queryRaw: jest.fn().mockResolvedValue(
+        rows.map((row) => ({
+          campaign_id: row.id,
+        })),
+      ),
     };
     const legacy = new CampaignService(
-      prisma as never, {} as never, {} as never, {} as never,
+      prisma as never,
+      {} as never,
+      {} as never,
+      {} as never,
     );
     const manifest = Object.create(SyncService.prototype) as SyncService;
     Object.assign(manifest, {
@@ -94,34 +102,49 @@ describe("Current campaign eligibility after materialized view lookup", () => {
     "does not deliver stale suspended, unpaid or out-of-window content through %s",
     async (route) => {
       const f = fixture();
-      const ids = route === "legacy"
-        ? (await f.legacy.getActiveSyncVideos("TAD-FIXTURE")).media_assets.map((asset) => asset.campaignId)
-        : (await f.manifest.getDeviceManifest("TAD-FIXTURE")).playlist.map((asset) => asset.campaignId);
+      const ids =
+        route === "legacy"
+          ? (
+              await f.legacy.getActiveSyncVideos("TAD-FIXTURE")
+            ).media_assets.map((asset) => asset.campaignId)
+          : (await f.manifest.getDeviceManifest("TAD-FIXTURE")).playlist.map(
+              (asset) => asset.campaignId,
+            );
       expect(ids).toEqual(["eligible"]);
-      expect(f.findMany).toHaveBeenCalledWith(expect.objectContaining({
-        where: expect.objectContaining({
-          id: { in: f.rows.map((row) => row.id) },
-          status: "ACTIVE",
-          active: true,
-          startDate: { lte: now },
-          endDate: { gte: now },
+      expect(f.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            id: { in: f.rows.map((row) => row.id) },
+            status: "ACTIVE",
+            active: true,
+            startDate: { lte: now },
+            endDate: { gte: now },
+          }),
         }),
-      }));
+      );
     },
   );
 
   it("preserves the existing conservative fallback when the view is unavailable", async () => {
     const f = fixture();
-    f.prisma.$queryRaw.mockRejectedValueOnce(new Error("fixture view unavailable"));
+    f.prisma.$queryRaw.mockRejectedValueOnce(
+      new Error("fixture view unavailable"),
+    );
     const result = await f.legacy.getActiveSyncVideos("TAD-FIXTURE");
-    expect(result.media_assets.map((asset) => asset.campaignId)).toEqual(["eligible"]);
+    expect(result.media_assets.map((asset) => asset.campaignId)).toEqual([
+      "eligible",
+    ]);
   });
 
   it("returns an empty current manifest with a renewed offline license when every cached candidate is suspended", async () => {
     const f = fixture();
     f.rows[0].active = false;
     const legacy = await f.legacy.getActiveSyncVideos("TAD-FIXTURE");
-    expect(legacy).toEqual({ version: 0, sync_hash: "empty", media_assets: [] });
+    expect(legacy).toEqual({
+      version: 0,
+      sync_hash: "empty",
+      media_assets: [],
+    });
     const manifest = await f.manifest.getDeviceManifest("TAD-FIXTURE");
     expect(manifest.playlist).toEqual([]);
     expect(manifest.count).toBe(0);

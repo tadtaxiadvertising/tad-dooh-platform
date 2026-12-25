@@ -1,0 +1,174 @@
+name: OPS-002 Prisma engine comparison after Tests prefix
+# Temporary diagnostic only; never a required gate or a deployment workflow.
+# Exact failing #1068 source plus this file only. Node is pinned to the
+# observed failure runtime; both arms install and regenerate the locked client.
+# Keep the Tests prefix and payment -> settlement -> generation order unchanged.
+on:
+  push:
+    branches: [validation/dot-ops002-full-prefix-engines-20261225]
+permissions:
+  contents: read
+env:
+  PNPM_VERSION: "10.34.9"
+jobs:
+  compare:
+    name: Tests prefix and financial contracts (${{ matrix.engine }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [library, binary]
+    env:
+      PRISMA_CLIENT_ENGINE_TYPE: ${{ matrix.engine }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v3
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.5"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        id: install
+        run: pnpm install --frozen-lockfile
+
+      - name: Regenerate the exact locked Prisma client for the selected engine
+        id: generate
+        run: |
+          set -euo pipefail
+          pnpm --filter api exec prisma generate --schema prisma/schema.prisma
+          node --version
+          pnpm --version
+          getconf GNU_LIBC_VERSION
+          openssl version
+          sha256sum pnpm-lock.yaml apps/api/prisma/schema.prisma
+      - name: Verify generated engine choice before any fixture
+        id: verify_engine
+        working-directory: apps/api
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const assert = require("node:assert/strict");
+          const { PrismaClient, Prisma } = require("@prisma/client");
+          const fixture = new PrismaClient({datasources:{db:{url:"postgresql://postgres@localhost/tad_engine_diagnostic?host=%2Fnonexistent-tad-diagnostic&sslmode=disable"}}});
+          // Prisma 5.22 minifies class names. Verify the generated runtime
+          // module actually loaded by the client, not a constructor name.
+          const expected = process.env.PRISMA_CLIENT_ENGINE_TYPE;
+          const loaded = Object.keys(require.cache)
+            .filter(p => p.includes("/@prisma/client/runtime/"))
+            .map(p => p.split("/").at(-1))
+            .filter(p => p === "binary.js" || p === "library.js");
+          const actual = [...new Set(loaded)].sort();
+          const configured = fixture._engineConfig?.generator?.config?.engineType;
+          console.log("TAD_OPS002_ENGINE " + JSON.stringify({actual,expected,configured,version:Prisma.prismaVersion,node:process.version,openssl:process.versions.openssl}));
+          assert.ok(expected === "library" || expected === "binary");
+          assert.deepEqual(actual,[expected + ".js"]);
+          assert.ok(fixture._engine);
+          if (configured !== undefined) assert.equal(configured,expected);
+          assert.equal(Prisma.prismaVersion.client,"5.22.0");
+          NODE
+      - name: Build shared impact calculator before consumer checks
+        id: impact_build
+        run: |
+          set -euo pipefail
+          pnpm --filter @tad/impact-calculator run build
+
+      - name: Verify built impact calculator public contract
+        id: impact_contract
+        run: |
+          set -euo pipefail
+          node --test scripts/impact-calculator-build-contract.test.cjs
+
+      - name: Verify retired legacy Auth sync cannot access credentials or services
+        id: retired_auth
+        run: node --test apps/api/scripts/sync-auth-users.contract.test.cjs
+
+      - name: Private invoice download candidate (offline)
+        id: private_invoice
+        run: |
+          set -euo pipefail
+          cd apps/api/scripts/private-invoice
+          pnpm exec tsc --strict --target ES2022 --module commonjs --outDir build private-invoice-contract.ts
+          node --test private-invoice-contract.test.cjs
+
+      - name: Run API tests
+        id: api_tests
+        run: |
+          set -euo pipefail
+          pnpm --filter api test --runInBand
+
+      - name: Advertiser registration PostgreSQL isolation contract
+        id: registration
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          node scripts/advertiser-registration-postgres.cjs --isolated-docker
+
+      - name: Advertiser onboarding Prisma integration
+        id: onboarding
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          node apps/api/scripts/advertiser-onboarding-prisma.cjs --isolated-docker
+
+      - name: Payment evidence PostgreSQL concurrency and rollback
+        id: payment
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          node apps/api/scripts/payment-evidence-prisma.cjs --isolated-docker
+
+      - name: Payroll settlement PostgreSQL concurrency and ledger integrity
+        id: settlement
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          node apps/api/scripts/finance-payroll-prisma.cjs --isolated-docker
+
+      - name: Payroll generation PostgreSQL recovery and concurrency
+        id: generation
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          node apps/api/scripts/finance-payroll-generation-prisma.cjs --isolated-docker
+
+      - name: Diagnostic stage outcomes (never overrides a failed gate)
+        if: always()
+        env:
+          INSTALL: ${{ steps.install.conclusion }}
+          GENERATE: ${{ steps.generate.conclusion }}
+          VERIFY_ENGINE: ${{ steps.verify_engine.conclusion }}
+          IMPACT_BUILD: ${{ steps.impact_build.conclusion }}
+          IMPACT_CONTRACT: ${{ steps.impact_contract.conclusion }}
+          RETIRED_AUTH: ${{ steps.retired_auth.conclusion }}
+          PRIVATE_INVOICE: ${{ steps.private_invoice.conclusion }}
+          API_TESTS: ${{ steps.api_tests.conclusion }}
+          REGISTRATION: ${{ steps.registration.conclusion }}
+          ONBOARDING: ${{ steps.onboarding.conclusion }}
+          PAYMENT: ${{ steps.payment.conclusion }}
+          SETTLEMENT: ${{ steps.settlement.conclusion }}
+          GENERATION: ${{ steps.generation.conclusion }}
+        run: |
+          set -euo pipefail
+          # Report only bounded conclusions; a skipped stage is not a pass.
+          printf 'TAD_OPS002_PREFIX_OUTCOME engine=%s install=%s generate=%s engine_verified=%s impact_build=%s impact_contract=%s retired_auth=%s private_invoice=%s api_tests=%s registration=%s onboarding=%s payment=%s settlement=%s generation=%s\n' \
+            "$PRISMA_CLIENT_ENGINE_TYPE" "$INSTALL" "$GENERATE" "$VERIFY_ENGINE" \
+            "$IMPACT_BUILD" "$IMPACT_CONTRACT" "$RETIRED_AUTH" "$PRIVATE_INVOICE" \
+            "$API_TESTS" "$REGISTRATION" "$ONBOARDING" "$PAYMENT" "$SETTLEMENT" "$GENERATION"
+          # Inspect only a locally present fixture image; do not pre-pull or retry.
+          if digest="$(docker image inspect postgres:16 --format '{{index .RepoDigests 0}}' 2>/dev/null)"; then
+            printf 'TAD_OPS002_POSTGRES_IMAGE=%s\n' "$digest"
+          else
+            echo "TAD_OPS002_POSTGRES_IMAGE=unavailable"
+          fi

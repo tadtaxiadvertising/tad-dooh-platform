@@ -753,8 +753,8 @@ async function verify() {
       const campaign=await first.campaign.create({data:{advertiserId:advertiser.id,
         name:"Fixture classified campaign",advertiser:"Fixture company",startDate:new Date(),
         endDate:new Date(Date.now()+60000),status:"PENDING_PAYMENT",active:false}});
-      await first.$executeRaw`INSERT INTO public.auth_subject_registry(auth_subject,origin,state,entity_id,registration_correlation)
-        VALUES(CAST(${subject} AS uuid),'ADVERTISER','BOUND',${advertiser.id},${correlation})`;
+      await first.$executeRaw`INSERT INTO public.auth_subject_registry(auth_subject,origin,state,entity_id,registration_correlation,original_campaign_id)
+        VALUES(CAST(${subject} AS uuid),'ADVERTISER','BOUND',${advertiser.id},${correlation},CAST(${campaign.id} AS uuid))`;
       const p=writerProof(subject,{...target,tad_onboarding_reservation:correlation});
       assert.deepEqual(await p.check(target),{kind:"denied"});
       const receipt=await first.idempotencyKey.create({data:{
@@ -789,8 +789,8 @@ async function verify() {
       const campaign=await first.campaign.create({data:{advertiserId:advertiser.id,
         name:"Fixture classified campaign",advertiser:"Fixture company",startDate:new Date(),
         endDate:new Date(Date.now()+60000),status:"PENDING_PAYMENT",active:false}});
-      await first.$executeRaw`INSERT INTO public.auth_subject_registry(auth_subject,origin,state,entity_id,registration_correlation)
-        VALUES(CAST(${subject} AS uuid),'ADVERTISER','BOUND',${advertiser.id},${correlation})`;
+      await first.$executeRaw`INSERT INTO public.auth_subject_registry(auth_subject,origin,state,entity_id,registration_correlation,original_campaign_id)
+        VALUES(CAST(${subject} AS uuid),'ADVERTISER','BOUND',${advertiser.id},${correlation},CAST(${campaign.id} AS uuid))`;
       assert.deepEqual(await admission(subject,meta)(),{kind:"denied"});
       await first.idempotencyKey.create({data:{key:correlation,driverId:"public-advertiser-onboarding:single-use:v1",
         path:"/onboarding/advertiser",method:"POST",requestHash:createHash("sha256").update("public-advertiser-onboarding:single-use:v1").digest("hex"),
@@ -1056,6 +1056,45 @@ async function verify() {
       assert.deepEqual(await writer.check(target,second),{kind:"eligible",...target});
       await revoke(f.subject);
       assert.deepEqual(await admitSession(second),{kind:"denied"});
+      assert.deepEqual(await writer.check(target,second),{kind:"denied"});
+      assert.equal(writer.writes.length,0);
+    });
+
+    await test("AUTH015 original campaign evidence rejects substitution and separates identity from resource lifecycle",async()=>{
+      const f=await enrollment(undefined,true,"v2:fixture-key:"+"a".repeat(64));
+      await f.create();
+      await first.advertiser.update({where:{id:f.input.advertiserId},data:{status:"ACTIVE"}});
+      const target={role:"ADVERTISER",entityId:f.input.advertiserId};
+      const meta={...target,tad_onboarding_reservation:f.input.correlation};
+      const admit=admission(f.subject,meta),writer=writerProof(f.subject,meta);
+      const authorized={kind:"authorized",authUserId:f.subject,...target};
+      const eligible={kind:"eligible",...target};
+      const originalId=f.input.campaignId;
+      const receipt=await f.receipt();
+      const alternate=await first.campaign.create({data:{advertiserId:target.entityId,
+        name:"Same owner alternate",advertiser:"Fixture",startDate:new Date(),
+        endDate:new Date(Date.now()+60000),status:"PENDING_PAYMENT",active:false}});
+      assert.deepEqual(await admit(),authorized);
+      await first.idempotencyKey.update({where:{key:f.input.correlation},data:{
+        response:JSON.stringify({...JSON.parse(receipt.response),campaignId:alternate.id})}});
+      assert.deepEqual(await admit(second),{kind:"denied"});
+      assert.deepEqual(await writer.check(target,second),{kind:"denied"});
+      assert.deepEqual(await registryResolve(f),{kind:"denied"});
+      f.input.campaignId=alternate.id;
+      await assert.rejects(f.replay());
+      f.input.campaignId=originalId;
+      await first.idempotencyKey.update({where:{key:f.input.correlation},data:{response:receipt.response}});
+      await first.campaign.update({where:{id:originalId},data:{status:"EXPIRED",active:false}});
+      assert.deepEqual(await admit(second),authorized);
+      assert.deepEqual(await writer.check(target,second),eligible);
+      // Simulate historical resource loss via fixture-only direct SQL. No API
+      // deletion path is being enabled. Financial resolution must still deny.
+      await first.campaign.delete({where:{id:originalId}});
+      assert.deepEqual(await registryResolve(f),{kind:"denied"});
+      assert.deepEqual(await admit(second),authorized);
+      assert.deepEqual(await writer.check(target,second),eligible);
+      await revoke(f.subject);
+      assert.deepEqual(await admit(second),{kind:"denied"});
       assert.deepEqual(await writer.check(target,second),{kind:"denied"});
       assert.equal(writer.writes.length,0);
     });

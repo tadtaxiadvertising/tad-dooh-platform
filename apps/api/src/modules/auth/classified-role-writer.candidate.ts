@@ -2,7 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 import type { SupabaseService } from "../supabase/supabase.service";
 import { ForbiddenException } from "@nestjs/common";
 import { BUSINESS_RULES } from "../../common/constants/business-rules";
-import { resolveFinancialAdvertiserLink } from "./financial-advertiser-link";
+import { resolveHistoricalAdvertiserLink } from "./financial-advertiser-link";
 import { createRegistryAdvertiserLinkAuthority } from "./registry-advertiser-link-authority.candidate";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -104,7 +104,7 @@ export async function checkClassifiedRoleWrite(
             return { kind: "denied" };
           }
           if (row.registration_correlation !== null) {
-            const link = await resolveFinancialAdvertiserLink(
+            const link = await resolveHistoricalAdvertiserLink(
               tx,
               createRegistryAdvertiserLinkAuthority(tx),
               subject,

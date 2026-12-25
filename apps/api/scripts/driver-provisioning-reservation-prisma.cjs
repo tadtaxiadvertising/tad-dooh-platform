@@ -808,13 +808,13 @@ async function verify() {
       require("../src/modules/auth/advertiser-classified-commit.candidate.ts");
     const advertiserNamespace="public-advertiser-onboarding:single-use:v1";
     const advertiserHash=createHash("sha256").update(advertiserNamespace).digest("hex");
-    async function enrollment(correlation=createHash("sha256").update(randomUUID()).digest("hex"), reserve=true) {
+    async function enrollment(correlation=createHash("sha256").update(randomUUID()).digest("hex"), reserve=true, reviewedRequestHash=undefined) {
       const subject=randomUUID(),email=randomUUID()+"@example.invalid";
       const proof={id:subject,email,is_anonymous:false,app_metadata:{role:"ADVERTISER",tad_onboarding_reservation:correlation}};
-      const input={correlation,advertiserId:randomUUID(),campaignId:randomUUID()};
+      const input={correlation,advertiserId:randomUUID(),campaignId:randomUUID(),reviewedRequestHash};
       const createdReceipt=JSON.stringify({state:"AUTH_CREATED",authUserId:subject});
       if(reserve) await first.idempotencyKey.create({data:{key:correlation,driverId:advertiserNamespace,
-        path:"/onboarding/advertiser",method:"POST",requestHash:advertiserHash,isLocked:true,
+        path:"/onboarding/advertiser",method:"POST",requestHash:reviewedRequestHash??advertiserHash,isLocked:true,
         expiresAt:new Date(Date.now()+60000),response:createdReceipt}});
       const receipt=()=>second.idempotencyKey.findUniqueOrThrow({where:{key:correlation}});
       const rows=async()=>({
@@ -929,6 +929,43 @@ async function verify() {
       await f.replay(second);
       await assert.rejects(f.replay(second,{...f.proof,id:randomUUID()}));
       assert.equal(JSON.parse((await f.receipt()).response).authUserId,f.subject);
+    });
+
+    await test("AUTH015 classified advertiser accepts exact reviewed v2 binding only",async()=>{
+      const hash="v2:fixture-key:"+"a".repeat(64);
+      const f=await enrollment(undefined,true,hash);
+      const before=await f.receipt();
+      for(const reviewed of [undefined,"v2:fixture-key:"+"b".repeat(64),"v2:fixture-key:invalid",null,advertiserHash]){
+        f.input.reviewedRequestHash=reviewed;
+        await assert.rejects(f.create());
+        assert.deepEqual(await f.rows(),{advertiser:0,campaign:0,classification:null});
+        assert.deepEqual(await f.receipt(),before);
+      }
+      f.input.reviewedRequestHash=hash;
+      await f.create();
+      const committed=await f.receipt();
+      assert.equal(committed.requestHash,hash);
+      assert.equal(committed.isLocked,false);
+      assert.equal((await f.rows()).classification.state,"BOUND");
+      await f.replay();
+      f.input.reviewedRequestHash=undefined;
+      await assert.rejects(f.replay());
+      f.input.reviewedRequestHash=hash;
+      await first.idempotencyKey.update({where:{key:f.input.correlation},data:{requestHash:advertiserHash}});
+      await assert.rejects(f.replay());
+      await first.idempotencyKey.update({where:{key:f.input.correlation},data:{requestHash:hash}});
+      await f.replay();
+      assert.deepEqual(await f.receipt(),committed);
+    });
+    await test("AUTH015 classified advertiser cannot upgrade legacy receipt by supplying v2 proof",async()=>{
+      const f=await enrollment();
+      f.input.reviewedRequestHash="v2:fixture-key:"+"a".repeat(64);
+      await assert.rejects(f.create());
+      assert.deepEqual(await f.rows(),{advertiser:0,campaign:0,classification:null});
+      assert.equal((await f.receipt()).requestHash,advertiserHash);
+      f.input.reviewedRequestHash=undefined;
+      await f.create();
+      assert.equal((await f.receipt()).isLocked,false);
     });
     assert.equal(await first.wallet.count(),0);
     assert.equal(await first.financialTransaction.count(),0);

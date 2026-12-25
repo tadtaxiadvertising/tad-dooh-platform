@@ -5,7 +5,8 @@ db=tad_device_credential_fixture
 sql() { docker exec "$name" psql -X -v ON_ERROR_STOP=1 -U postgres -d "$db" "$@"; }
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-call="SELECT public.fixture_rotate_authority('10000000-0000-4000-8000-000000000004','00000000-0000-4000-8000-000000000001','fixture-driver-a',repeat('d',64));"
+# Match the five-argument contract, including the approved actor.
+call="SELECT public.fixture_rotate_authority('10000000-0000-4000-8000-000000000004'::uuid,'00000000-0000-4000-8000-000000000001'::uuid,'fixture-driver-a'::text,'fixture-actor'::text,repeat('d',64));"
 sql -Atc "BEGIN; $call SELECT pg_sleep(4); COMMIT;" > "$tmp/first" &
 first=$!
 observed=0

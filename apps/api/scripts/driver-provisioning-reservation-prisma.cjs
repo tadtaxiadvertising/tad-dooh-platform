@@ -1060,6 +1060,45 @@ async function verify() {
       assert.equal(writer.writes.length,0);
     });
 
+    await test("AUTH015 original campaign evidence rejects substitution and separates identity from resource lifecycle",async()=>{
+      const f=await enrollment(undefined,true,"v2:fixture-key:"+"a".repeat(64));
+      await f.create();
+      await first.advertiser.update({where:{id:f.input.advertiserId},data:{status:"ACTIVE"}});
+      const target={role:"ADVERTISER",entityId:f.input.advertiserId};
+      const meta={...target,tad_onboarding_reservation:f.input.correlation};
+      const admit=admission(f.subject,meta),writer=writerProof(f.subject,meta);
+      const authorized={kind:"authorized",authUserId:f.subject,...target};
+      const eligible={kind:"eligible",...target};
+      const originalId=f.input.campaignId;
+      const receipt=await f.receipt();
+      const alternate=await first.campaign.create({data:{advertiserId:target.entityId,
+        name:"Same owner alternate",advertiser:"Fixture",startDate:new Date(),
+        endDate:new Date(Date.now()+60000),status:"PENDING_PAYMENT",active:false}});
+      assert.deepEqual(await admit(),authorized);
+      await first.idempotencyKey.update({where:{key:f.input.correlation},data:{
+        response:JSON.stringify({...JSON.parse(receipt.response),campaignId:alternate.id})}});
+      assert.deepEqual(await admit(second),{kind:"denied"});
+      assert.deepEqual(await writer.check(target,second),{kind:"denied"});
+      assert.deepEqual(await registryResolve(f),{kind:"denied"});
+      f.input.campaignId=alternate.id;
+      await assert.rejects(f.replay());
+      f.input.campaignId=originalId;
+      await first.idempotencyKey.update({where:{key:f.input.correlation},data:{response:receipt.response}});
+      await first.campaign.update({where:{id:originalId},data:{status:"EXPIRED",active:false}});
+      assert.deepEqual(await admit(second),authorized);
+      assert.deepEqual(await writer.check(target,second),eligible);
+      // Simulate historical resource loss via fixture-only direct SQL. No API
+      // deletion path is being enabled. Financial resolution must still deny.
+      await first.campaign.delete({where:{id:originalId}});
+      assert.deepEqual(await registryResolve(f),{kind:"denied"});
+      assert.deepEqual(await admit(second),authorized);
+      assert.deepEqual(await writer.check(target,second),eligible);
+      await revoke(f.subject);
+      assert.deepEqual(await admit(second),{kind:"denied"});
+      assert.deepEqual(await writer.check(target,second),{kind:"denied"});
+      assert.equal(writer.writes.length,0);
+    });
+
     const {buildAdvertiserRecoveryBinding:bindAdvertiser,reserveBoundAdvertiserRegistration:reserveAdvertiser} =
       require("../src/modules/auth/advertiser-recovery-binding.candidate.ts");
     const {recoverAdvertiserProvisioningReceipt:recoverAdvertiser} =

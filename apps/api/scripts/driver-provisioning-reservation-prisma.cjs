@@ -753,8 +753,8 @@ async function verify() {
       const campaign=await first.campaign.create({data:{advertiserId:advertiser.id,
         name:"Fixture classified campaign",advertiser:"Fixture company",startDate:new Date(),
         endDate:new Date(Date.now()+60000),status:"PENDING_PAYMENT",active:false}});
-      await first.$executeRaw`INSERT INTO public.auth_subject_registry(auth_subject,origin,state,entity_id,registration_correlation)
-        VALUES(CAST(${subject} AS uuid),'ADVERTISER','BOUND',${advertiser.id},${correlation})`;
+      await first.$executeRaw`INSERT INTO public.auth_subject_registry(auth_subject,origin,state,entity_id,registration_correlation,original_campaign_id)
+        VALUES(CAST(${subject} AS uuid),'ADVERTISER','BOUND',${advertiser.id},${correlation},CAST(${campaign.id} AS uuid))`;
       const p=writerProof(subject,{...target,tad_onboarding_reservation:correlation});
       assert.deepEqual(await p.check(target),{kind:"denied"});
       const receipt=await first.idempotencyKey.create({data:{
@@ -789,8 +789,8 @@ async function verify() {
       const campaign=await first.campaign.create({data:{advertiserId:advertiser.id,
         name:"Fixture classified campaign",advertiser:"Fixture company",startDate:new Date(),
         endDate:new Date(Date.now()+60000),status:"PENDING_PAYMENT",active:false}});
-      await first.$executeRaw`INSERT INTO public.auth_subject_registry(auth_subject,origin,state,entity_id,registration_correlation)
-        VALUES(CAST(${subject} AS uuid),'ADVERTISER','BOUND',${advertiser.id},${correlation})`;
+      await first.$executeRaw`INSERT INTO public.auth_subject_registry(auth_subject,origin,state,entity_id,registration_correlation,original_campaign_id)
+        VALUES(CAST(${subject} AS uuid),'ADVERTISER','BOUND',${advertiser.id},${correlation},CAST(${campaign.id} AS uuid))`;
       assert.deepEqual(await admission(subject,meta)(),{kind:"denied"});
       await first.idempotencyKey.create({data:{key:correlation,driverId:"public-advertiser-onboarding:single-use:v1",
         path:"/onboarding/advertiser",method:"POST",requestHash:createHash("sha256").update("public-advertiser-onboarding:single-use:v1").digest("hex"),

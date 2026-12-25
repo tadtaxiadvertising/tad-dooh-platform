@@ -28,6 +28,7 @@ describe("DeviceTokenGuard device ownership", () => {
         "x-device-token": jwt.sign(
           { deviceId: "TAD-A", type: "DEVICE_AUTH" },
           signingKey,
+          { expiresIn: "5m" },
         ),
         ...(overrides.headers as Record<string, unknown> | undefined),
       },
@@ -109,6 +110,57 @@ describe("DeviceTokenGuard device ownership", () => {
     );
     expect(findUnique).not.toHaveBeenCalled();
   });
+
+  it("rejects a signed DEVICE_AUTH credential without expiration", async () => {
+    const token = jwt.sign(
+      { deviceId: "TAD-A", type: "DEVICE_AUTH" },
+      signingKey,
+    );
+    const { context, request } = contextFor({
+      headers: { "x-device-token": token },
+    });
+    await expect(guard.canActivate(context)).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(findUnique).not.toHaveBeenCalled();
+    expect(request).not.toHaveProperty("authenticatedDeviceId");
+  });
+
+  const futureFractionalExpiry = Math.floor(Date.now() / 1000) + 600.5;
+  it.each([0, futureFractionalExpiry, Number.MAX_SAFE_INTEGER + 1])(
+    "rejects an invalid expiration claim (%s)",
+    async (exp) => {
+      const token = jwt.sign(
+        { deviceId: "TAD-A", type: "DEVICE_AUTH", exp },
+        signingKey,
+      );
+      const { context, request } = contextFor({
+        headers: { "x-device-token": token },
+      });
+      await expect(guard.canActivate(context)).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
+      expect(findUnique).not.toHaveBeenCalled();
+      expect(request).not.toHaveProperty("authenticatedDeviceId");
+    },
+  );
+
+  it.each([null, 123, {}, [], "   "])(
+    "rejects a malformed device identity (%s) before DB access",
+    async (deviceId) => {
+      const payload = { deviceId, type: "DEVICE_AUTH" };
+      const token = jwt.sign(payload, signingKey, { expiresIn: "5m" });
+      const { context, request } = contextFor({
+        headers: { "x-device-token": token },
+        body: {},
+      });
+      await expect(guard.canActivate(context)).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
+      expect(findUnique).not.toHaveBeenCalled();
+      expect(request).not.toHaveProperty("authenticatedDeviceId");
+    },
+  );
 
   it("authorizes a device requesting only its own resources", async () => {
     const { context, request } = contextFor();

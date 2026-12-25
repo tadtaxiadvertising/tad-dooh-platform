@@ -37,7 +37,7 @@ describe("External GPS device possession gate", () => {
     }) as unknown as ExecutionContext;
 
   const deviceToken = (deviceId: string, type = "DEVICE_AUTH") =>
-    jwt.sign({ deviceId, type }, key);
+    jwt.sign({ deviceId, type }, key, { expiresIn: "5m" });
 
   it("installs the purpose-bound guard on the route even when portal JWT is skipped", () => {
     expect(Reflect.getMetadata(IS_PUBLIC_KEY, handler)).toBe(true);

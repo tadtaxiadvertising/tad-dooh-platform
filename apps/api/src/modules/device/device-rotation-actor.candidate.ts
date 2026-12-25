@@ -53,9 +53,9 @@ export async function verifyDeviceRotationActor(
   ) {
     return { kind: "denied" };
   }
-  const match = /^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/.exec(
-    authorization,
-  );
+  const bearerPattern =
+    /^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/;
+  const match = bearerPattern.exec(authorization);
   if (!match || match[0] !== authorization) return { kind: "denied" };
 
   try {
@@ -72,7 +72,11 @@ export async function verifyDeviceRotationActor(
     ) {
       return { kind: "denied" };
     }
-    return { kind: "identity-verified", authUserId: id, adminEntityId: entityId };
+    return {
+      kind: "identity-verified",
+      authUserId: id,
+      adminEntityId: entityId,
+    };
   } catch {
     return { kind: "unavailable" };
   }

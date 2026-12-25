@@ -36,7 +36,9 @@ describe("unwired classified rotation actor candidate", () => {
   });
 
   it("delegates fresh classified admission and returns identity only", async () => {
-    expect(await verifyDeviceRotationActor(request(), provider, prisma)).toEqual({
+    expect(
+      await verifyDeviceRotationActor(request(), provider, prisma),
+    ).toEqual({
       kind: "identity-verified",
       authUserId: A,
       adminEntityId: B,
@@ -56,7 +58,9 @@ describe("unwired classified rotation actor candidate", () => {
       kind: "denied",
     });
     process.env.ALLOW_DEV_BYPASS = "true";
-    expect(await verifyDeviceRotationActor(request(), provider, prisma)).toEqual({
+    expect(
+      await verifyDeviceRotationActor(request(), provider, prisma),
+    ).toEqual({
       kind: "denied",
     });
     expect(admit).not.toHaveBeenCalled();
@@ -81,7 +85,9 @@ describe("unwired classified rotation actor candidate", () => {
     { role: "ADVERTISER" as const, authUserId: A, entityId: B },
   ])("rejects a classified principal mismatch (%s)", async (decision) => {
     admit.mockResolvedValue({ kind: "authorized", ...decision });
-    expect(await verifyDeviceRotationActor(request(), provider, prisma)).toEqual({
+    expect(
+      await verifyDeviceRotationActor(request(), provider, prisma),
+    ).toEqual({
       kind: "denied",
     });
   });
@@ -100,11 +106,15 @@ describe("unwired classified rotation actor candidate", () => {
 
   it("fails closed when the admission authority is unavailable", async () => {
     admit.mockResolvedValue({ kind: "unavailable" });
-    expect(await verifyDeviceRotationActor(request(), provider, prisma)).toEqual({
+    expect(
+      await verifyDeviceRotationActor(request(), provider, prisma),
+    ).toEqual({
       kind: "unavailable",
     });
     admit.mockRejectedValue(new Error("synthetic private failure"));
-    expect(await verifyDeviceRotationActor(request(), provider, prisma)).toEqual({
+    expect(
+      await verifyDeviceRotationActor(request(), provider, prisma),
+    ).toEqual({
       kind: "unavailable",
     });
   });

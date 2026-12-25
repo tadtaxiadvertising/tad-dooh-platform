@@ -812,9 +812,10 @@ async function verify() {
       const subject=randomUUID(),email=randomUUID()+"@example.invalid";
       const proof={id:subject,email,is_anonymous:false,app_metadata:{role:"ADVERTISER",tad_onboarding_reservation:correlation}};
       const input={correlation,advertiserId:randomUUID(),campaignId:randomUUID()};
+      const createdReceipt=JSON.stringify({state:"AUTH_CREATED",authUserId:subject});
       if(reserve) await first.idempotencyKey.create({data:{key:correlation,driverId:advertiserNamespace,
         path:"/onboarding/advertiser",method:"POST",requestHash:advertiserHash,isLocked:true,
-        expiresAt:new Date(Date.now()+60000)}});
+        expiresAt:new Date(Date.now()+60000),response:createdReceipt}});
       const receipt=()=>second.idempotencyKey.findUniqueOrThrow({where:{key:correlation}});
       const rows=async()=>({
         advertiser:await second.advertiser.count({where:{id:input.advertiserId}}),
@@ -830,7 +831,7 @@ async function verify() {
         await commitAdvertiser(tx,p,input);
       });
       const replay=(db=second,p=proof)=>db.$transaction(tx=>commitAdvertiser(tx,p,input));
-      return {subject,email,proof,input,receipt,rows,create,replay};
+      return {subject,email,proof,input,receipt,rows,create,replay,createdReceipt};
     }
     await test("AUTH015 atomic advertiser commit and exact internal replay",async()=>{
       const f=await enrollment();
@@ -855,9 +856,22 @@ async function verify() {
         {app_metadata:{...f.proof.app_metadata,tad_driver_activation:"b".repeat(64)}}]){
         await assert.rejects(f.create(first,{...f.proof,...change}));
         assert.deepEqual(await f.rows(),{advertiser:0,campaign:0,classification:null});
-        assert.equal((await f.receipt()).response,null);
+        assert.equal((await f.receipt()).response,f.createdReceipt);
         assert.equal((await f.receipt()).isLocked,true);
       }
+    });
+    await test("AUTH015 atomic advertiser rejects empty or different durable subject evidence",async()=>{
+      const f=await enrollment();
+      for(const response of [null,JSON.stringify({state:"AUTH_CREATED",authUserId:randomUUID()})]){
+        await first.idempotencyKey.update({where:{key:f.input.correlation},data:{response}});
+        await assert.rejects(f.create());
+        assert.deepEqual(await f.rows(),{advertiser:0,campaign:0,classification:null});
+        assert.equal((await f.receipt()).response,response);
+        assert.equal((await f.receipt()).isLocked,true);
+      }
+      await first.idempotencyKey.update({where:{key:f.input.correlation},data:{response:f.createdReceipt}});
+      await f.create();
+      assert.equal((await f.rows()).classification.state,"BOUND");
     });
     await test("AUTH015 atomic advertiser requires exact reservation scope",async()=>{
       const f=await enrollment();
@@ -873,7 +887,7 @@ async function verify() {
       const before=await classification(f.subject);
       await assert.rejects(f.create());
       assert.deepEqual(await f.rows(),{advertiser:0,campaign:0,classification:before});
-      assert.equal((await f.receipt()).response,null);
+      assert.equal((await f.receipt()).response,f.createdReceipt);
       const g=await enrollment();
       await first.$executeRaw`INSERT INTO public.auth_subject_registry(auth_subject,origin,registration_correlation)
         VALUES(CAST(${randomUUID()} AS uuid),'DRIVER_REGISTRATION',${g.input.correlation})`;
@@ -887,7 +901,7 @@ async function verify() {
       try {
         await assert.rejects(f.create());
         assert.deepEqual(await f.rows(),{advertiser:0,campaign:0,classification:null});
-        assert.equal((await f.receipt()).response,null);
+        assert.equal((await f.receipt()).response,f.createdReceipt);
         assert.equal((await f.receipt()).isLocked,true);
       } finally {
         await sql("DROP TRIGGER fixture_reject_advertiser_commit ON public.idempotency_keys; DROP FUNCTION public.fixture_reject_advertiser_commit()");
@@ -899,7 +913,8 @@ async function verify() {
       const f=await enrollment(),g=await enrollment(f.input.correlation,false);
       const result=await Promise.allSettled([f.create(first),g.create(second)]);
       assert.equal(result.filter(x=>x.status==="fulfilled").length,1);
-      const winner=result[0].status==="fulfilled"?f:g,loser=winner===f?g:f;
+      assert.equal(result[0].status,"fulfilled");
+      const winner=f,loser=g;
       assert.equal((await winner.rows()).classification.state,"BOUND");
       assert.deepEqual(await loser.rows(),{advertiser:0,campaign:0,classification:null});
       assert.equal(JSON.parse((await winner.receipt()).response).authUserId,winner.subject);

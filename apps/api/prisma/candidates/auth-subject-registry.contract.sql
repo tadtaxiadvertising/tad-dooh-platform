@@ -194,4 +194,30 @@ SELECT pg_temp.expect_failure(
     WHERE auth_subject='00000000-0000-4000-8000-000000000033'$$,'23514');
 ROLLBACK;
 \echo PASS AUTH015 advertiser immutable correlation and legacy separation
+-- New binding is immutable even if a receipt is later replaced.
+BEGIN;
+INSERT INTO public.auth_subject_registry(auth_subject,origin,registration_correlation,state,entity_id,reviewed_request_hash)
+VALUES ('00000000-0000-4000-8000-000000000041','ADVERTISER',repeat('1',64),'BOUND','v2-advertiser','v2:fixture:'||repeat('b',64));
+SELECT pg_temp.expect_failure(
+  $$UPDATE public.auth_subject_registry SET reviewed_request_hash=NULL
+    WHERE auth_subject='00000000-0000-4000-8000-000000000041'$$,'23514');
+SELECT pg_temp.expect_failure(
+  $$UPDATE public.auth_subject_registry SET reviewed_request_hash='v2:fixture:'||repeat('c',64)
+    WHERE auth_subject='00000000-0000-4000-8000-000000000041'$$,'23514');
+INSERT INTO public.auth_subject_registry(auth_subject,origin,registration_correlation,state,entity_id)
+VALUES ('00000000-0000-4000-8000-000000000042','ADVERTISER',repeat('d',64),'BOUND','v1-advertiser');
+SELECT pg_temp.expect_failure(
+  $$UPDATE public.auth_subject_registry SET reviewed_request_hash='v2:fixture:'||repeat('b',64)
+    WHERE auth_subject='00000000-0000-4000-8000-000000000042'$$,'23514');
+SELECT pg_temp.expect_failure(
+  $$INSERT INTO public.auth_subject_registry(auth_subject,origin,registration_correlation,reviewed_request_hash)
+    VALUES ('00000000-0000-4000-8000-000000000043','DRIVER_REGISTRATION',repeat('e',64),'v2:fixture:'||repeat('b',64))$$,'23514');
+SELECT pg_temp.expect_failure(
+  $$INSERT INTO public.auth_subject_registry(auth_subject,origin,reviewed_request_hash)
+    VALUES ('00000000-0000-4000-8000-000000000043','ADVERTISER','v2:fixture:'||repeat('b',64))$$,'23514');
+SELECT pg_temp.expect_failure(
+  $$INSERT INTO public.auth_subject_registry(auth_subject,origin,registration_correlation,reviewed_request_hash)
+    VALUES ('00000000-0000-4000-8000-000000000043','ADVERTISER',repeat('e',64),'v2:fixture:invalid')$$,'23514');
+ROLLBACK;
+\echo PASS AUTH015 reviewed binding immutable and restricted to correlated advertisers
 \echo TAD_AUTH011_REGISTRY_SQL_PASS

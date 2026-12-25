@@ -968,6 +968,57 @@ async function verify() {
       assert.equal((await f.receipt()).isLocked,false);
     });
 
+    const {createRegistryAdvertiserLinkAuthority:registryAuthority} =
+      require("../src/modules/auth/registry-advertiser-link-authority.candidate.ts");
+    const {resolveFinancialAdvertiserLink:resolveRegistryLink} =
+      require("../src/modules/auth/financial-advertiser-link.ts");
+    function registryResolve(f, db=second, subject=f.subject, entity=f.input.advertiserId, correlation=f.input.correlation) {
+      return db.$transaction(tx=>resolveRegistryLink(tx,registryAuthority(tx),subject,entity,correlation),
+        {isolationLevel:"RepeatableRead"});
+    }
+    await test("AUTH015 durable advertiser authority rejects receipt and caller downgrade",async()=>{
+      const hash="v2:fixture-key:"+"a".repeat(64),other="v2:fixture-key:"+"b".repeat(64);
+      const f=await enrollment(undefined,true,hash);
+      assert.deepEqual(await registryResolve(f),{kind:"denied"});
+      await f.create();
+      const expected={kind:"advertiser-committed-link",authUserId:f.subject,entityId:f.input.advertiserId,correlation:f.input.correlation};
+      assert.deepEqual(await registryResolve(f),expected);
+      const rows=await second.$queryRaw`SELECT reviewed_request_hash FROM public.auth_subject_registry WHERE auth_subject=CAST(${f.subject} AS uuid)`;
+      assert.deepEqual(rows,[{reviewed_request_hash:hash}]);
+      for(const changed of [advertiserHash,other]){
+        await first.idempotencyKey.update({where:{key:f.input.correlation},data:{requestHash:changed}});
+        assert.deepEqual(await registryResolve(f),{kind:"denied"});
+        f.input.reviewedRequestHash=changed===advertiserHash?undefined:changed;
+        await assert.rejects(f.replay());
+      }
+      await first.idempotencyKey.update({where:{key:f.input.correlation},data:{requestHash:hash}});
+      f.input.reviewedRequestHash=hash;
+      await f.replay();
+      assert.deepEqual(await registryResolve(f),expected);
+      await assert.rejects(first.$executeRaw`UPDATE public.auth_subject_registry SET reviewed_request_hash=NULL WHERE auth_subject=CAST(${f.subject} AS uuid)`);
+      for(const args of [[randomUUID(),f.input.advertiserId,f.input.correlation],[f.subject,randomUUID(),f.input.correlation],[f.subject,f.input.advertiserId,"f".repeat(64)]]){
+        assert.deepEqual(await registryResolve(f,second,...args),{kind:"denied"});
+      }
+      await revoke(f.subject);
+      assert.deepEqual(await registryResolve(f),{kind:"denied"});
+      await assert.rejects(f.replay());
+    });
+    await test("AUTH015 legacy registry authority cannot silently upgrade to v2",async()=>{
+      const f=await enrollment();
+      await f.create();
+      assert.equal((await registryResolve(f)).kind,"advertiser-committed-link");
+      const hash="v2:fixture-key:"+"a".repeat(64);
+      await first.idempotencyKey.update({where:{key:f.input.correlation},data:{requestHash:hash}});
+      assert.deepEqual(await registryResolve(f),{kind:"denied"});
+      f.input.reviewedRequestHash=hash;
+      await assert.rejects(f.replay());
+      await assert.rejects(first.$executeRaw`UPDATE public.auth_subject_registry SET reviewed_request_hash=${hash} WHERE auth_subject=CAST(${f.subject} AS uuid)`);
+      await first.idempotencyKey.update({where:{key:f.input.correlation},data:{requestHash:advertiserHash}});
+      f.input.reviewedRequestHash=undefined;
+      await f.replay();
+      assert.equal((await registryResolve(f)).kind,"advertiser-committed-link");
+    });
+
     const {buildAdvertiserRecoveryBinding:bindAdvertiser,reserveBoundAdvertiserRegistration:reserveAdvertiser} =
       require("../src/modules/auth/advertiser-recovery-binding.candidate.ts");
     const {recoverAdvertiserProvisioningReceipt:recoverAdvertiser} =

@@ -15,14 +15,15 @@ export type AdvertiserLinkDecision =
   | ({ kind: "advertiser-committed-link" } & CommittedLink)
   | { kind: "denied" | "unavailable" };
 
+type ReviewedLink = CommittedLink & {
+  reviewedRequestHash?: string;
+  originalCampaignId?: string;
+};
+
 export interface AdvertiserLinkAuthority {
   // Independently reviewed, uniquely bound subject/entity/correlation.
   // A receipt lookup alone cannot implement this port.
-  readUniqueLink(
-    expected: CommittedLink,
-  ): Promise<
-    (CommittedLink & { reviewedRequestHash?: string; originalCampaignId?: string }) | null
-  >;
+  readUniqueLink(expected: CommittedLink): Promise<ReviewedLink | null>;
 }
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -58,11 +59,13 @@ async function resolveCommittedAdvertiserEvidence(
       link.authUserId !== authUserId ||
       link.entityId !== entityId ||
       link.correlation !== correlation ||
-      ((requireOriginalCampaign || isBoundAdvertiserRequestHash(link.reviewedRequestHash)) &&
+      ((requireOriginalCampaign ||
+        isBoundAdvertiserRequestHash(link.reviewedRequestHash)) &&
         !isUuid(link.originalCampaignId)) ||
       (link.originalCampaignId !== undefined && !isUuid(link.originalCampaignId))
-    )
+    ) {
       return { kind: "denied" };
+    }
 
     const row = await prisma.idempotencyKey.findUnique({
       where: { key: correlation },
@@ -110,11 +113,17 @@ async function resolveCommittedAdvertiserEvidence(
       receipt.advertiserId !== entityId ||
       !("campaignId" in receipt) ||
       !isUuid(receipt.campaignId) ||
-      (link.originalCampaignId !== undefined && receipt.campaignId !== link.originalCampaignId)
-    )
+      (link.originalCampaignId !== undefined &&
+        receipt.campaignId !== link.originalCampaignId)
+    ) {
       return { kind: "denied" };
+    }
 
-    return { kind: "advertiser-committed-link", ...expected, campaignId: receipt.campaignId };
+    return {
+      kind: "advertiser-committed-link",
+      ...expected,
+      campaignId: receipt.campaignId,
+    };
   } catch {
     return { kind: "unavailable" };
   }
@@ -129,10 +138,20 @@ export async function resolveHistoricalAdvertiserLink(
   correlation: unknown,
 ): Promise<AdvertiserLinkDecision> {
   const evidence = await resolveCommittedAdvertiserEvidence(
-    prisma, authority, authUserId, entityId, correlation, true,
+    prisma,
+    authority,
+    authUserId,
+    entityId,
+    correlation,
+    true,
   );
   if (evidence.kind !== "advertiser-committed-link") return evidence;
-  return { kind: evidence.kind, authUserId, entityId, correlation: evidence.correlation };
+  return {
+    kind: evidence.kind,
+    authUserId,
+    entityId,
+    correlation: evidence.correlation,
+  };
 }
 
 /** #627 candidate only; no provider, route, or financial permission. */
@@ -144,7 +163,12 @@ export async function resolveFinancialAdvertiserLink(
   correlation: unknown,
 ): Promise<AdvertiserLinkDecision> {
   const evidence = await resolveCommittedAdvertiserEvidence(
-    prisma, authority, authUserId, entityId, correlation, false,
+    prisma,
+    authority,
+    authUserId,
+    entityId,
+    correlation,
+    false,
   );
   if (evidence.kind !== "advertiser-committed-link") return evidence;
   try {
@@ -161,7 +185,12 @@ export async function resolveFinancialAdvertiserLink(
       campaign.advertiserRef?.id !== entityId
     )
       return { kind: "denied" };
-    return { kind: evidence.kind, authUserId, entityId, correlation: evidence.correlation };
+    return {
+      kind: evidence.kind,
+      authUserId,
+      entityId,
+      correlation: evidence.correlation,
+    };
   } catch {
     return { kind: "unavailable" };
   }

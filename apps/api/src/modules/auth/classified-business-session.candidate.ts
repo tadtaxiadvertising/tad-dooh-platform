@@ -3,7 +3,8 @@ import { ForbiddenException, UnauthorizedException } from "@nestjs/common";
 import * as jwt from "jsonwebtoken";
 import type { SupabaseService } from "../supabase/supabase.service";
 import { assertCommittedDriverSession } from "./committed-driver-session";
-import { assertCommittedAdvertiserRegistration } from "./committed-advertiser-registration";
+import { resolveHistoricalAdvertiserLink } from "./financial-advertiser-link";
+import { createRegistryAdvertiserLinkAuthority } from "./registry-advertiser-link-authority.candidate";
 import { BUSINESS_RULES } from "../../common/constants/business-rules";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -136,12 +137,18 @@ export async function verifyClassifiedBusinessSession(
             });
             if (admin?.role !== "ADMIN") return { kind: "denied" };
           } else {
-            await assertCommittedAdvertiserRegistration(
-              tx,
-              correlation,
-              user.id,
-              entityId,
-            );
+            if (correlation !== undefined) {
+              const link = await resolveHistoricalAdvertiserLink(
+                tx,
+                createRegistryAdvertiserLinkAuthority(tx),
+                user.id,
+                entityId,
+                correlation,
+              );
+              if (link.kind !== "advertiser-committed-link") {
+                return { kind: link.kind };
+              }
+            }
             const advertiser = await tx.advertiser.findUnique({
               where: { id: entityId },
               select: { status: true },

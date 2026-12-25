@@ -5,6 +5,7 @@ import {
   Injectable,
   BadRequestException,
   NotFoundException,
+  ConflictException,
   Logger,
 } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
@@ -19,7 +20,7 @@ import {
   ImpactOutput,
 } from "@tad/impact-calculator";
 import { ReferralService } from "../referral/referral.service";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import {
   deviceIdentityWhere,
   deviceIdentityWhereMany,
@@ -116,10 +117,21 @@ export class CampaignService {
       advertiser_id?: string;
     },
   ) {
+    // Ownership is historical commercial evidence. An echoed owner is a
+    // write precondition, never a transfer/adoption request.
+    const expectedOwner = dto.advertiser_id;
+    if (
+      expectedOwner !== undefined &&
+      (typeof expectedOwner !== "string" ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+          expectedOwner,
+        ))
+    ) {
+      throw new BadRequestException("Identificador de anunciante inválido.");
+    }
     const data: Record<string, unknown> = {};
     if (dto.name) data.name = dto.name;
     if (dto.advertiser) data.advertiser = dto.advertiser;
-    if (dto.advertiser_id) data.advertiserId = dto.advertiser_id;
     if (dto.start_date) data.startDate = new Date(dto.start_date);
     if (dto.end_date) data.endDate = new Date(dto.end_date);
     if (dto.active !== undefined) data.active = dto.active;
@@ -139,10 +151,26 @@ export class CampaignService {
     if (dto.pedidosYaUrl !== undefined) data.pedidosYaUrl = dto.pedidosYaUrl;
     if (dto.uberEatsUrl !== undefined) data.uberEatsUrl = dto.uberEatsUrl;
 
-    const campaign = await this.prisma.campaign.update({
-      where: { id },
-      data,
-    });
+    const campaign = await this.prisma.campaign
+      .update({
+        where: {
+          id,
+          ...(expectedOwner !== undefined
+            ? { advertiserId: expectedOwner }
+            : {}),
+        },
+        data,
+      })
+      .catch((error: unknown) => {
+        if (
+          expectedOwner !== undefined &&
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === "P2025"
+        ) {
+          throw new ConflictException("CAMPAIGN_OWNER_CHANGE_NOT_ALLOWED");
+        }
+        throw error;
+      });
 
     if (dto.target_devices) {
       await this.assignCampaignToDevices(id, dto.target_devices);
@@ -910,7 +938,15 @@ export class CampaignService {
 
       if (campaignIds.length > 0) {
         activeCampaigns = await this.prisma.campaign.findMany({
-          where: { id: { in: campaignIds } },
+          // The materialized view may lag a suspension or schedule edit.
+          // Revalidate current lifecycle state before delivering any media.
+          where: {
+            id: { in: campaignIds },
+            status: "ACTIVE",
+            active: true,
+            startDate: { lte: now },
+            endDate: { gte: now },
+          },
           include: {
             mediaAssets: { select: mediaAssetSafeSelect },
             media: { select: mediaSafeSelect },

@@ -49,7 +49,7 @@ function selectFixtureDDL(full) {
     part.split("\n").filter(line => !line.trim().startsWith("--")).join("\n").trim()
   ).filter(Boolean);
   const selected = [];
-  for (const table of ["advertisers", "campaigns", "videos"]) {
+  for (const table of ["advertisers", "campaigns", "videos", "media", "media_assets"]) {
     const matches = statements.filter(s => s.startsWith('CREATE TABLE "' + table + '" ('));
     assert.equal(matches.length, 1, "Missing generated table " + table);
     selected.push(matches[0]);
@@ -361,7 +361,7 @@ async function verify() {
     const reviewedHash = "v2:fixture-key:" + "a".repeat(64);
     const otherHash = "v2:fixture-key:" + "b".repeat(64);
     await assert.rejects(first.$transaction(async tx => {
-      const resolveReviewed = hash => resolveFinancialAdvertiserLink(tx, {
+      const resolveReviewed = (hash, originalCampaignId = campaign.id) => resolveFinancialAdvertiserLink(tx, {
         async readUniqueLink(link) {
           const rows = await tx.$queryRaw`
             SELECT auth_user_id AS "authUserId", advertiser_id AS "entityId", correlation
@@ -370,7 +370,7 @@ async function verify() {
                OR advertiser_id = ${link.entityId}::uuid OR correlation = ${link.correlation}
             LIMIT 2
           `;
-          return rows.length === 1 ? { ...rows[0], reviewedRequestHash: hash } : null;
+          return rows.length === 1 ? { ...rows[0], reviewedRequestHash: hash, originalCampaignId } : null;
         },
       }, subject, advertiserId, correlation);
       // A v2-reviewed identity cannot silently fall back to the v1 sentinel.
@@ -379,6 +379,8 @@ async function verify() {
       assert.deepEqual(await resolve(tx), denied);
       assert.deepEqual(await resolveReviewed(reviewedHash), linked);
       assert.deepEqual(await resolveReviewed(otherHash), denied);
+      assert.deepEqual(await resolveReviewed(reviewedHash, null), denied);
+      assert.deepEqual(await resolveReviewed(reviewedHash, randomUUID()), denied);
       for (const hash of ["v2:fixture-key:bad", "v2:FIXTURE:"+"a".repeat(64), null, "a".repeat(64)]) {
         assert.deepEqual(await resolveReviewed(hash), denied);
       }
@@ -779,6 +781,98 @@ async function verify() {
     assert.equal(await first.campaign.count(),beforeProofCampaigns);
     assert.equal(deleted.length,0);
     console.log("PASS durable advertiser evidence write failure and lost acknowledgement preserve recovery without commercial rows");
+
+    // Exercise the actual CampaignService and generated extended unique
+    // predicate against PostgreSQL. Fake only the device assignment effect.
+    const { CampaignService } = require("../src/modules/campaign/campaign.service.ts");
+    const campaignService = new CampaignService(first, {}, {}, {});
+    let assignmentCalls = 0;
+    campaignService.assignCampaignToDevices = async () => { assignmentCalls++; };
+    const ownedBefore = await first.campaign.findUniqueOrThrow({where:{id:campaign.id}});
+    const originalReceipt = await first.idempotencyKey.findUniqueOrThrow({where:{key:marker.key}});
+    const foreign = await first.advertiser.create({data:{
+      email:randomUUID()+"@example.invalid",companyName:"Foreign fixture",contactName:"Fixture",
+    }});
+    await assert.rejects(campaignService.updateCampaign(campaign.id,{
+      advertiser_id:foreign.id,name:"Unexpected transfer",budget:1,target_devices:[],
+    }),error=>error.getStatus()===409);
+    assert.deepEqual(await second.campaign.findUniqueOrThrow({where:{id:campaign.id}}),ownedBefore);
+    assert.equal(assignmentCalls,0);
+
+    // A legitimate edit with an echoed owner remains compatible.
+    const edited = await campaignService.updateCampaign(campaign.id,{
+      advertiser_id:advertiserId,name:"Updated fixture",target_devices:[],
+    });
+    assert.equal(edited.advertiserId,advertiserId);
+    assert.equal(edited.name,"Updated fixture");
+    assert.equal(assignmentCalls,1);
+
+    // A legacy unowned campaign is not silently adopted.
+    const orphan = await first.campaign.create({data:{
+      name:"Orphan fixture",advertiser:"Unlinked fixture",active:false,status:"PENDING_PAYMENT",
+      startDate:new Date(),endDate:new Date(Date.now()+60000),
+    }});
+    await assert.rejects(campaignService.updateCampaign(orphan.id,{
+      advertiser_id:advertiserId,name:"Unexpected adoption",target_devices:[],
+    }),error=>error.getStatus()===409);
+    assert.deepEqual(await second.campaign.findUniqueOrThrow({where:{id:orphan.id}}),orphan);
+    assert.equal(assignmentCalls,1);
+    assert.deepEqual(await second.idempotencyKey.findUniqueOrThrow({where:{key:marker.key}}),originalReceipt);
+    console.log("PASS campaign owner write precondition rejects transfer/adoption and preserves original receipt");
+
+    // Build an actual disposable MV snapshot before changing lifecycle state.
+    // Device identity is synthetic; all campaign/media queries use real Prisma.
+    const { SyncService } = require("../src/modules/sync/sync.service.ts");
+    const { BUSINESS_RULES } = require("../src/common/constants/business-rules.ts");
+    const clock = Date.now();
+    const activeRows = [];
+    for (const label of ["eligible", "paused", "unapproved", "future", "expired"]) {
+      const row = await first.campaign.create({data:{
+        name:"Sync fixture "+label,advertiser:"Fixture",advertiserId,
+        status:"ACTIVE",active:true,targetAll:true,
+        startDate:new Date(clock-3600000),endDate:new Date(clock+3600000),
+      }});
+      await first.video.create({data:{campaignId:row.id,title:label,
+        url:"https://media.example.invalid/"+label+".mp4",duration:30,hashMd5:label}});
+      activeRows.push(row);
+    }
+    await sql("CREATE MATERIALIZED VIEW public.mv_active_campaigns AS SELECT id AS campaign_id, active, start_date, end_date, target_all, target_city, target_cities, '[]'::jsonb AS assigned_device_uuids, '[]'::jsonb AS assigned_hw_ids, '[]'::jsonb AS assigned_driver_ids FROM public.campaigns WHERE status = 'ACTIVE' AND active = true");
+    assert.equal(await sql("SELECT count(*) FROM public.mv_active_campaigns"),"5");
+    for (const [index,data] of [
+      [1,{active:false}],
+      [2,{status:"PENDING_PAYMENT"}],
+      [3,{startDate:new Date(clock+1800000)}],
+      [4,{endDate:new Date(clock-1800000)}],
+    ]) await first.campaign.update({where:{id:activeRows[index].id},data});
+    assert.equal(await sql("SELECT count(*) FROM public.mv_active_campaigns"),"5");
+    const deviceFixture={id:randomUUID(),deviceId:"TAD-SYNC-FIXTURE",city:"Santiago",
+      status:BUSINESS_RULES.STATUS.DEVICE.ACTIVE,driverId:"fixture-driver",
+      driver:{id:"fixture-driver",status:BUSINESS_RULES.STATUS.DRIVER.ACTIVE,
+        subscriptionPaid:true,subscriptionEnd:new Date(clock+3600000)}};
+    const syncDb={device:{findFirst:async()=>deviceFixture,findUnique:async()=>deviceFixture},
+      campaign:second.campaign,$queryRaw:second.$queryRaw.bind(second)};
+    const legacyReader=new CampaignService(syncDb,{},{},{});
+    const manifestReader=Object.create(SyncService.prototype);
+    Object.assign(manifestReader,{prisma:syncDb,notifications:{},JWT_SECRET:"fixture-only-signing-material",
+      logger:{log(){},warn(){},error(){}}});
+    const legacySync=await legacyReader.getActiveSyncVideos(deviceFixture.deviceId);
+    const currentManifest=await manifestReader.getDeviceManifest(deviceFixture.deviceId);
+    assert.deepEqual(legacySync.media_assets.map(x=>x.campaignId),[activeRows[0].id]);
+    assert.deepEqual(currentManifest.playlist.map(x=>x.campaignId),[activeRows[0].id]);
+    await first.campaign.update({where:{id:activeRows[0].id},data:{active:false}});
+    assert.equal(await sql("SELECT count(*) FROM public.mv_active_campaigns"),"5");
+    assert.deepEqual(await legacyReader.getActiveSyncVideos(deviceFixture.deviceId),
+      {version:0,sync_hash:"empty",media_assets:[]});
+    const emptyManifest=await manifestReader.getDeviceManifest(deviceFixture.deviceId);
+    assert.equal(emptyManifest.count,0);
+    assert.deepEqual(emptyManifest.playlist,[]);
+    assert.equal(typeof emptyManifest.licenseToken,"string");
+    assert.notEqual(emptyManifest.etag,currentManifest.etag);
+    assert.equal(await first.video.count({where:{campaignId:{in:activeRows.map(x=>x.id)}}}),5);
+    assert.deepEqual(await second.idempotencyKey.findUniqueOrThrow({where:{key:marker.key}}),originalReceipt);
+    console.log("PASS stale materialized view cannot publish suspended unpaid or out-of-window campaigns; empty manifest retains license and history");
+
+
 
 
 

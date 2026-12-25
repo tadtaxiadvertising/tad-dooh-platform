@@ -239,26 +239,12 @@ export default function CampaignDetailPage() {
             />
           </button>
           <button
-            onClick={async () => {
-              if (
-                !confirm(
-                  `¿Eliminar la campaña "${campaign.name}"? Esta acción no se puede deshacer.`,
-                )
-              )
-                return;
-              try {
-                await (
-                  await import("@tad/services")
-                ).deleteCampaign(campaign.id);
-                toast.success(`Campaña "${campaign.name}" eliminada`);
-                router.push("/admin/campaigns");
-              } catch (err: unknown) {
-                toast.error("Error: " + (err as Error).message);
-              }
-            }}
-            className="px-6 py-2.5 bg-gray-900 border border-gray-700 hover:bg-rose-500 text-gray-400 hover:text-white rounded-xl text-xs font-bold uppercase tracking-wider transition-all"
+            type="button"
+            disabled
+            title="Eliminación física deshabilitada para conservar el historial"
+            className="px-6 py-2.5 bg-gray-900 border border-gray-700 text-gray-500 cursor-not-allowed rounded-xl text-xs font-bold uppercase tracking-wider"
           >
-            Eliminar
+            Eliminar (deshabilitado)
           </button>
           <button
             onClick={() => router.push(`/campaigns/${campaign.id}/report`)}

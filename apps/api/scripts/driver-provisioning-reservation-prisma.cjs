@@ -750,22 +750,25 @@ async function verify() {
         email:randomUUID()+"@example.invalid",companyName:"Fixture company",contactName:"Fixture contact"}});
       const target={role:"ADVERTISER",entityId:advertiser.id};
       const correlation="e".repeat(64);
-      await first.$executeRaw`INSERT INTO public.auth_subject_registry(auth_subject,origin,state,entity_id,registration_correlation)
-        VALUES(CAST(${subject} AS uuid),'ADVERTISER','BOUND',${advertiser.id},${correlation})`;
+      const campaign=await first.campaign.create({data:{advertiserId:advertiser.id,
+        name:"Fixture classified campaign",advertiser:"Fixture company",startDate:new Date(),
+        endDate:new Date(Date.now()+60000),status:"PENDING_PAYMENT",active:false}});
+      await first.$executeRaw`INSERT INTO public.auth_subject_registry(auth_subject,origin,state,entity_id,registration_correlation,original_campaign_id)
+        VALUES(CAST(${subject} AS uuid),'ADVERTISER','BOUND',${advertiser.id},${correlation},CAST(${campaign.id} AS uuid))`;
       const p=writerProof(subject,{...target,tad_onboarding_reservation:correlation});
       assert.deepEqual(await p.check(target),{kind:"denied"});
       const receipt=await first.idempotencyKey.create({data:{
         key:correlation,driverId:"public-advertiser-onboarding:single-use:v1",
-        path:"/onboarding/advertiser",method:"POST",requestHash:"f".repeat(64),
+        path:"/onboarding/advertiser",method:"POST",requestHash:createHash("sha256").update("public-advertiser-onboarding:single-use:v1").digest("hex"),
         isLocked:false,expiresAt:new Date(Date.now()+60000),
-        response:JSON.stringify({state:"COMMITTED",authUserId:subject,advertiserId:advertiser.id})
+        response:JSON.stringify({state:"COMMITTED",authUserId:subject,advertiserId:advertiser.id,campaignId:campaign.id})
       }});
       assert.deepEqual(await p.check(target),{kind:"eligible",...target});
       assert.deepEqual(await writerProof(subject,target).check(target),{kind:"denied"});
       assert.deepEqual(await writerProof(subject,{...target,tad_onboarding_reservation:"d".repeat(64)}).check(target),{kind:"denied"});
       assert.deepEqual(await admission(subject,{...target,tad_onboarding_reservation:correlation})(),{kind:"authorized",authUserId:subject,...target});
       await first.idempotencyKey.update({where:{key:receipt.key},data:{response:JSON.stringify({
-        state:"COMMITTED",authUserId:randomUUID(),advertiserId:advertiser.id})}});
+        state:"COMMITTED",authUserId:randomUUID(),advertiserId:advertiser.id,campaignId:campaign.id})}});
       assert.deepEqual(await p.check(target),{kind:"denied"});
       assert.equal(p.writes.length,0);
     });
@@ -783,12 +786,15 @@ async function verify() {
       const correlation="c".repeat(64);
       const target={role:"ADVERTISER",entityId:advertiser.id};
       const meta={...target,tad_onboarding_reservation:correlation};
-      await first.$executeRaw`INSERT INTO public.auth_subject_registry(auth_subject,origin,state,entity_id,registration_correlation)
-        VALUES(CAST(${subject} AS uuid),'ADVERTISER','BOUND',${advertiser.id},${correlation})`;
+      const campaign=await first.campaign.create({data:{advertiserId:advertiser.id,
+        name:"Fixture classified campaign",advertiser:"Fixture company",startDate:new Date(),
+        endDate:new Date(Date.now()+60000),status:"PENDING_PAYMENT",active:false}});
+      await first.$executeRaw`INSERT INTO public.auth_subject_registry(auth_subject,origin,state,entity_id,registration_correlation,original_campaign_id)
+        VALUES(CAST(${subject} AS uuid),'ADVERTISER','BOUND',${advertiser.id},${correlation},CAST(${campaign.id} AS uuid))`;
       assert.deepEqual(await admission(subject,meta)(),{kind:"denied"});
       await first.idempotencyKey.create({data:{key:correlation,driverId:"public-advertiser-onboarding:single-use:v1",
-        path:"/onboarding/advertiser",method:"POST",requestHash:"f".repeat(64),
-        isLocked:false,expiresAt:new Date(Date.now()+60000),response:JSON.stringify({state:"COMMITTED",authUserId:subject,advertiserId:advertiser.id})}});
+        path:"/onboarding/advertiser",method:"POST",requestHash:createHash("sha256").update("public-advertiser-onboarding:single-use:v1").digest("hex"),
+        isLocked:false,expiresAt:new Date(Date.now()+60000),response:JSON.stringify({state:"COMMITTED",authUserId:subject,advertiserId:advertiser.id,campaignId:campaign.id})}});
       const expected={kind:"authorized",authUserId:subject,...target};
       assert.deepEqual(await admission(subject,meta)(),expected);
       for(const [provider,token] of [[target,target],[meta,target],[target,meta],[{...target,tad_onboarding_reservation:"d".repeat(64)},meta]]){
@@ -796,9 +802,9 @@ async function verify() {
       }
       await first.idempotencyKey.update({where:{key:correlation},data:{isLocked:true}});
       assert.deepEqual(await admission(subject,meta)(),{kind:"denied"});
-      await first.idempotencyKey.update({where:{key:correlation},data:{isLocked:false,response:JSON.stringify({state:"COMMITTED",authUserId:randomUUID(),advertiserId:advertiser.id})}});
+      await first.idempotencyKey.update({where:{key:correlation},data:{isLocked:false,response:JSON.stringify({state:"COMMITTED",authUserId:randomUUID(),advertiserId:advertiser.id,campaignId:campaign.id})}});
       assert.deepEqual(await admission(subject,meta)(),{kind:"denied"});
-      await first.idempotencyKey.update({where:{key:correlation},data:{response:JSON.stringify({state:"COMMITTED",authUserId:subject,advertiserId:advertiser.id})}});
+      await first.idempotencyKey.update({where:{key:correlation},data:{response:JSON.stringify({state:"COMMITTED",authUserId:subject,advertiserId:advertiser.id,campaignId:campaign.id})}});
       await revoke(subject);
       assert.deepEqual(await admission(subject,meta)(second),{kind:"denied"});
       assert.deepEqual(await writerProof(subject,meta).check(target,second),{kind:"denied"});
@@ -966,6 +972,131 @@ async function verify() {
       f.input.reviewedRequestHash=undefined;
       await f.create();
       assert.equal((await f.receipt()).isLocked,false);
+    });
+
+    const {createRegistryAdvertiserLinkAuthority:registryAuthority} =
+      require("../src/modules/auth/registry-advertiser-link-authority.candidate.ts");
+    const {resolveFinancialAdvertiserLink:resolveRegistryLink} =
+      require("../src/modules/auth/financial-advertiser-link.ts");
+    function registryResolve(f, db=second, subject=f.subject, entity=f.input.advertiserId, correlation=f.input.correlation) {
+      return db.$transaction(tx=>resolveRegistryLink(tx,registryAuthority(tx),subject,entity,correlation),
+        {isolationLevel:"RepeatableRead"});
+    }
+    await test("AUTH015 durable advertiser authority rejects receipt and caller downgrade",async()=>{
+      const hash="v2:fixture-key:"+"a".repeat(64),other="v2:fixture-key:"+"b".repeat(64);
+      const f=await enrollment(undefined,true,hash);
+      assert.deepEqual(await registryResolve(f),{kind:"denied"});
+      await f.create();
+      const expected={kind:"advertiser-committed-link",authUserId:f.subject,entityId:f.input.advertiserId,correlation:f.input.correlation};
+      assert.deepEqual(await registryResolve(f),expected);
+      const rows=await second.$queryRaw`SELECT reviewed_request_hash FROM public.auth_subject_registry WHERE auth_subject=CAST(${f.subject} AS uuid)`;
+      assert.deepEqual(rows,[{reviewed_request_hash:hash}]);
+      for(const changed of [advertiserHash,other]){
+        await first.idempotencyKey.update({where:{key:f.input.correlation},data:{requestHash:changed}});
+        assert.deepEqual(await registryResolve(f),{kind:"denied"});
+        f.input.reviewedRequestHash=changed===advertiserHash?undefined:changed;
+        await assert.rejects(f.replay());
+      }
+      await first.idempotencyKey.update({where:{key:f.input.correlation},data:{requestHash:hash}});
+      f.input.reviewedRequestHash=hash;
+      await f.replay();
+      assert.deepEqual(await registryResolve(f),expected);
+      await assert.rejects(first.$executeRaw`UPDATE public.auth_subject_registry SET reviewed_request_hash=NULL WHERE auth_subject=CAST(${f.subject} AS uuid)`);
+      for(const args of [[randomUUID(),f.input.advertiserId,f.input.correlation],[f.subject,randomUUID(),f.input.correlation],[f.subject,f.input.advertiserId,"f".repeat(64)]]){
+        assert.deepEqual(await registryResolve(f,second,...args),{kind:"denied"});
+      }
+      await revoke(f.subject);
+      assert.deepEqual(await registryResolve(f),{kind:"denied"});
+      await assert.rejects(f.replay());
+    });
+    await test("AUTH015 legacy registry authority cannot silently upgrade to v2",async()=>{
+      const f=await enrollment();
+      await f.create();
+      assert.equal((await registryResolve(f)).kind,"advertiser-committed-link");
+      const hash="v2:fixture-key:"+"a".repeat(64);
+      await first.idempotencyKey.update({where:{key:f.input.correlation},data:{requestHash:hash}});
+      assert.deepEqual(await registryResolve(f),{kind:"denied"});
+      f.input.reviewedRequestHash=hash;
+      await assert.rejects(f.replay());
+      await assert.rejects(first.$executeRaw`UPDATE public.auth_subject_registry SET reviewed_request_hash=${hash} WHERE auth_subject=CAST(${f.subject} AS uuid)`);
+      await first.idempotencyKey.update({where:{key:f.input.correlation},data:{requestHash:advertiserHash}});
+      f.input.reviewedRequestHash=undefined;
+      await f.replay();
+      assert.equal((await registryResolve(f)).kind,"advertiser-committed-link");
+    });
+
+    await test("AUTH015 classified admission and writer deny versioned receipt substitution",async()=>{
+      const hash="v2:fixture-key:"+"a".repeat(64);
+      const f=await enrollment(undefined,true,hash);
+      await f.create();
+      await first.advertiser.update({where:{id:f.input.advertiserId},data:{status:"ACTIVE"}});
+      const target={role:"ADVERTISER",entityId:f.input.advertiserId};
+      const meta={...target,tad_onboarding_reservation:f.input.correlation};
+      const admitSession=admission(f.subject,meta);
+      const writer=writerProof(f.subject,meta);
+      const expected={kind:"authorized",authUserId:f.subject,...target};
+      assert.deepEqual(await admitSession(),expected);
+      assert.deepEqual(await writer.check(target),{kind:"eligible",...target});
+      const receipt=await f.receipt();
+      for(const data of [
+        {requestHash:advertiserHash},
+        {requestHash:"v2:fixture-key:"+"b".repeat(64)},
+        {responseHeaders:"unexpected"},
+        {isLocked:true},
+        {response:JSON.stringify({state:"AUTH_CREATED",authUserId:f.subject})},
+        {response:JSON.stringify({...JSON.parse(receipt.response),campaignId:randomUUID()})},
+      ]){
+        await first.idempotencyKey.update({where:{key:f.input.correlation},data});
+        assert.deepEqual(await admitSession(second),{kind:"denied"});
+        assert.deepEqual(await writer.check(target,second),{kind:"denied"});
+        await first.idempotencyKey.update({where:{key:f.input.correlation},data:{
+          requestHash:hash,responseHeaders:null,isLocked:false,response:receipt.response}});
+      }
+      assert.deepEqual(await admitSession(second),expected);
+      assert.deepEqual(await writer.check(target,second),{kind:"eligible",...target});
+      await revoke(f.subject);
+      assert.deepEqual(await admitSession(second),{kind:"denied"});
+      assert.deepEqual(await writer.check(target,second),{kind:"denied"});
+      assert.equal(writer.writes.length,0);
+    });
+
+    await test("AUTH015 original campaign evidence rejects substitution and separates identity from resource lifecycle",async()=>{
+      const f=await enrollment(undefined,true,"v2:fixture-key:"+"a".repeat(64));
+      await f.create();
+      await first.advertiser.update({where:{id:f.input.advertiserId},data:{status:"ACTIVE"}});
+      const target={role:"ADVERTISER",entityId:f.input.advertiserId};
+      const meta={...target,tad_onboarding_reservation:f.input.correlation};
+      const admit=admission(f.subject,meta),writer=writerProof(f.subject,meta);
+      const authorized={kind:"authorized",authUserId:f.subject,...target};
+      const eligible={kind:"eligible",...target};
+      const originalId=f.input.campaignId;
+      const receipt=await f.receipt();
+      const alternate=await first.campaign.create({data:{advertiserId:target.entityId,
+        name:"Same owner alternate",advertiser:"Fixture",startDate:new Date(),
+        endDate:new Date(Date.now()+60000),status:"PENDING_PAYMENT",active:false}});
+      assert.deepEqual(await admit(),authorized);
+      await first.idempotencyKey.update({where:{key:f.input.correlation},data:{
+        response:JSON.stringify({...JSON.parse(receipt.response),campaignId:alternate.id})}});
+      assert.deepEqual(await admit(second),{kind:"denied"});
+      assert.deepEqual(await writer.check(target,second),{kind:"denied"});
+      assert.deepEqual(await registryResolve(f),{kind:"denied"});
+      f.input.campaignId=alternate.id;
+      await assert.rejects(f.replay());
+      f.input.campaignId=originalId;
+      await first.idempotencyKey.update({where:{key:f.input.correlation},data:{response:receipt.response}});
+      await first.campaign.update({where:{id:originalId},data:{status:"EXPIRED",active:false}});
+      assert.deepEqual(await admit(second),authorized);
+      assert.deepEqual(await writer.check(target,second),eligible);
+      // Simulate historical resource loss via fixture-only direct SQL. No API
+      // deletion path is being enabled. Financial resolution must still deny.
+      await first.campaign.delete({where:{id:originalId}});
+      assert.deepEqual(await registryResolve(f),{kind:"denied"});
+      assert.deepEqual(await admit(second),authorized);
+      assert.deepEqual(await writer.check(target,second),eligible);
+      await revoke(f.subject);
+      assert.deepEqual(await admit(second),{kind:"denied"});
+      assert.deepEqual(await writer.check(target,second),{kind:"denied"});
+      assert.equal(writer.writes.length,0);
     });
 
     const {buildAdvertiserRecoveryBinding:bindAdvertiser,reserveBoundAdvertiserRegistration:reserveAdvertiser} =

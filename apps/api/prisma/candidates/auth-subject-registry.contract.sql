@@ -176,8 +176,8 @@ $test$;
 -- Correlated advertiser classification must be immutable, globally unique
 -- and distinguishable from explicitly reconciled legacy enrollment.
 BEGIN;
-INSERT INTO public.auth_subject_registry(auth_subject,origin,registration_correlation,state,entity_id)
-VALUES ('00000000-0000-4000-8000-000000000031','ADVERTISER',repeat('d',64),'BOUND','fixture-advertiser');
+INSERT INTO public.auth_subject_registry(auth_subject,origin,registration_correlation,state,entity_id,original_campaign_id)
+VALUES ('00000000-0000-4000-8000-000000000031','ADVERTISER',repeat('d',64),'BOUND','fixture-advertiser','00000000-0000-4000-8000-000000000051');
 SELECT pg_temp.expect_failure(
   $$UPDATE public.auth_subject_registry SET registration_correlation=NULL
     WHERE auth_subject='00000000-0000-4000-8000-000000000031'$$,'23514');
@@ -194,4 +194,58 @@ SELECT pg_temp.expect_failure(
     WHERE auth_subject='00000000-0000-4000-8000-000000000033'$$,'23514');
 ROLLBACK;
 \echo PASS AUTH015 advertiser immutable correlation and legacy separation
+-- New binding is immutable even if a receipt is later replaced.
+BEGIN;
+INSERT INTO public.auth_subject_registry(auth_subject,origin,registration_correlation,state,entity_id,reviewed_request_hash,original_campaign_id)
+VALUES ('00000000-0000-4000-8000-000000000041','ADVERTISER',repeat('1',64),'BOUND','v2-advertiser','v2:fixture:'||repeat('b',64),'00000000-0000-4000-8000-000000000052');
+SELECT pg_temp.expect_failure(
+  $$UPDATE public.auth_subject_registry SET reviewed_request_hash=NULL
+    WHERE auth_subject='00000000-0000-4000-8000-000000000041'$$,'23514');
+SELECT pg_temp.expect_failure(
+  $$UPDATE public.auth_subject_registry SET reviewed_request_hash='v2:fixture:'||repeat('c',64)
+    WHERE auth_subject='00000000-0000-4000-8000-000000000041'$$,'23514');
+INSERT INTO public.auth_subject_registry(auth_subject,origin,registration_correlation,state,entity_id,original_campaign_id)
+VALUES ('00000000-0000-4000-8000-000000000042','ADVERTISER',repeat('d',64),'BOUND','v1-advertiser','00000000-0000-4000-8000-000000000053');
+SELECT pg_temp.expect_failure(
+  $$UPDATE public.auth_subject_registry SET reviewed_request_hash='v2:fixture:'||repeat('b',64)
+    WHERE auth_subject='00000000-0000-4000-8000-000000000042'$$,'23514');
+SELECT pg_temp.expect_failure(
+  $$INSERT INTO public.auth_subject_registry(auth_subject,origin,registration_correlation,reviewed_request_hash)
+    VALUES ('00000000-0000-4000-8000-000000000043','DRIVER_REGISTRATION',repeat('e',64),'v2:fixture:'||repeat('b',64))$$,'23514');
+SELECT pg_temp.expect_failure(
+  $$INSERT INTO public.auth_subject_registry(auth_subject,origin,reviewed_request_hash)
+    VALUES ('00000000-0000-4000-8000-000000000043','ADVERTISER','v2:fixture:'||repeat('b',64))$$,'23514');
+SELECT pg_temp.expect_failure(
+  $$INSERT INTO public.auth_subject_registry(auth_subject,origin,registration_correlation,reviewed_request_hash)
+    VALUES ('00000000-0000-4000-8000-000000000043','ADVERTISER',repeat('e',64),'v2:fixture:invalid')$$,'23514');
+ROLLBACK;
+\echo PASS AUTH015 reviewed binding immutable and restricted to correlated advertisers
+BEGIN;
+INSERT INTO public.auth_subject_registry(auth_subject,origin,registration_correlation,state,entity_id,original_campaign_id)
+VALUES ('00000000-0000-4000-8000-000000000061','ADVERTISER',repeat('2',64),'BOUND','historical-advertiser','00000000-0000-4000-8000-000000000071');
+SELECT pg_temp.expect_failure(
+  $$UPDATE public.auth_subject_registry SET original_campaign_id=NULL
+    WHERE auth_subject='00000000-0000-4000-8000-000000000061'$$,'23514');
+SELECT pg_temp.expect_failure(
+  $$UPDATE public.auth_subject_registry SET original_campaign_id='00000000-0000-4000-8000-000000000072'
+    WHERE auth_subject='00000000-0000-4000-8000-000000000061'$$,'23514');
+SELECT pg_temp.expect_failure(
+  $$INSERT INTO public.auth_subject_registry(auth_subject,origin,registration_correlation,state,entity_id)
+    VALUES ('00000000-0000-4000-8000-000000000062','ADVERTISER',repeat('3',64),'BOUND','missing-campaign')$$,'23514');
+SELECT pg_temp.expect_failure(
+  $$INSERT INTO public.auth_subject_registry(auth_subject,origin,registration_correlation,state,entity_id,original_campaign_id)
+    VALUES ('00000000-0000-4000-8000-000000000062','ADVERTISER',repeat('3',64),'BOUND','duplicate-campaign','00000000-0000-4000-8000-000000000071')$$,'23505');
+SELECT pg_temp.expect_failure(
+  $$INSERT INTO public.auth_subject_registry(auth_subject,origin,state,entity_id,original_campaign_id)
+    VALUES ('00000000-0000-4000-8000-000000000062','ADMIN','BOUND','fixture-admin','00000000-0000-4000-8000-000000000072')$$,'23514');
+SELECT pg_temp.expect_failure(
+  $$INSERT INTO public.auth_subject_registry(auth_subject,origin,state,entity_id,original_campaign_id)
+    VALUES ('00000000-0000-4000-8000-000000000062','ADVERTISER','BOUND','legacy-fixture','00000000-0000-4000-8000-000000000072')$$,'23514');
+UPDATE public.auth_subject_registry SET state='REVOKED'
+WHERE auth_subject='00000000-0000-4000-8000-000000000061';
+SELECT pg_temp.expect_failure(
+  $$UPDATE public.auth_subject_registry SET original_campaign_id=NULL
+    WHERE auth_subject='00000000-0000-4000-8000-000000000061'$$,'23514');
+ROLLBACK;
+\echo PASS AUTH015 immutable unique original campaign evidence retained after revocation
 \echo TAD_AUTH011_REGISTRY_SQL_PASS

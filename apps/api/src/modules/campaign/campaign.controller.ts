@@ -11,6 +11,7 @@ import {
   Logger,
   Req,
   ForbiddenException,
+  ConflictException,
 } from "@nestjs/common";
 
 import { CampaignService } from "./campaign.service";
@@ -750,41 +751,15 @@ export class CampaignController {
     return { success: true };
   }
 
-  // 6. Delete a campaign
+  // Retain the route contract, but prohibit destructive commercial history
+  // deletion until an audited archival workflow exists.
   @Delete(":id")
   @Roles(UserRole.ADMIN, UserRole.ADVERTISER)
   async deleteCampaign(
-    @Param("id") id: string,
-    @Req() req: AuthenticatedRequest,
+    @Param("id") _id: string,
+    @Req() _req: AuthenticatedRequest,
   ) {
-    const role = req.user?.role;
-    const entityId = req.user?.entityId;
-    const campaign = await this.prisma.campaign.findUnique({ where: { id } });
-    if (!campaign) throw new NotFoundException("Campaña no encontrada");
-
-    if (role === "ADVERTISER" && campaign.advertiserId !== entityId) {
-      throw new ForbiddenException(
-        "No tienes permisos para eliminar esta campaña",
-      );
-    }
-
-    // M6: borrado atómico — envolver TODOS los deletes en una $transaction.
-    // Antes cada deleteMany corría por separado: un fallo a mitad de camino
-    // dejaba registros huérfanos referenciando una campaña inexistente.
-    return this.prisma.$transaction(async (tx) => {
-      // Delete related records first
-      await tx.mediaAsset.deleteMany({ where: { campaignId: id } });
-      await tx.video.deleteMany({ where: { campaignId: id } });
-      await tx.deviceCampaign.deleteMany({ where: { campaign_id: id } });
-      await tx.playlistItem.deleteMany({ where: { campaignId: id } });
-      await tx.playlist.deleteMany({ where: { campaignId: id } });
-      await tx.campaignMetric.deleteMany({ where: { campaignId: id } });
-      await tx.media.updateMany({
-        where: { campaign_id: id },
-        data: { campaign_id: null },
-      });
-      return tx.campaign.delete({ where: { id } });
-    });
+    throw new ConflictException("CAMPAIGN_DELETE_NOT_ALLOWED");
   }
 
   @Get("reports/summary")

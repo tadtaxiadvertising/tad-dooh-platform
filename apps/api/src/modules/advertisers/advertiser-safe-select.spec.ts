@@ -51,6 +51,15 @@ describe("Advertiser commercial response projection", () => {
     },
   );
 
+  it("refuses destructive deletion without touching either commercial table", async () => {
+    await expect(service.remove(row.id)).rejects.toMatchObject({
+      status: 409,
+      message: "ADVERTISER_DELETE_NOT_ALLOWED",
+    });
+    expect(deleteMany).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+  });
+
   it("keeps business fields and excludes the credential from commercial results", async () => {
     const responses = [
       ...(await service.findAll()),
@@ -62,7 +71,6 @@ describe("Advertiser commercial response projection", () => {
         email: row.email,
       }),
       await service.update(row.id, { companyName: row.companyName }),
-      await service.remove(row.id),
     ];
     for (const response of responses) {
       expect(response).toMatchObject({

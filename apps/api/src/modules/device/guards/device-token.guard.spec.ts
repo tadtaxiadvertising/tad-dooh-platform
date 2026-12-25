@@ -126,7 +126,8 @@ describe("DeviceTokenGuard device ownership", () => {
     expect(request).not.toHaveProperty("authenticatedDeviceId");
   });
 
-  it.each([0, Math.floor(Date.now() / 1000) + 600.5, Number.MAX_SAFE_INTEGER + 1])(
+  const futureFractionalExpiry = Math.floor(Date.now() / 1000) + 600.5;
+  it.each([0, futureFractionalExpiry, Number.MAX_SAFE_INTEGER + 1])(
     "rejects an invalid expiration claim (%s)",
     async (exp) => {
       const token = jwt.sign(
@@ -147,11 +148,8 @@ describe("DeviceTokenGuard device ownership", () => {
   it.each([null, 123, {}, [], "   "])(
     "rejects a malformed device identity (%s) before DB access",
     async (deviceId) => {
-      const token = jwt.sign(
-        { deviceId, type: "DEVICE_AUTH" },
-        signingKey,
-        { expiresIn: "5m" },
-      );
+      const payload = { deviceId, type: "DEVICE_AUTH" };
+      const token = jwt.sign(payload, signingKey, { expiresIn: "5m" });
       const { context, request } = contextFor({
         headers: { "x-device-token": token },
         body: {},

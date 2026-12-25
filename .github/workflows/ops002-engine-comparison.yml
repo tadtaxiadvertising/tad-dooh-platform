@@ -49,10 +49,21 @@ jobs:
           const assert = require("node:assert/strict");
           const { PrismaClient, Prisma } = require("@prisma/client");
           const fixture = new PrismaClient({datasources:{db:{url:"postgresql://postgres@localhost/tad_engine_diagnostic?host=%2Fnonexistent-tad-diagnostic&sslmode=disable"}}});
-          const actual = fixture._engine?.constructor?.name;
-          const expected = process.env.PRISMA_CLIENT_ENGINE_TYPE === "binary" ? "BinaryEngine" : "LibraryEngine";
-          console.log("TAD_OPS002_ENGINE " + JSON.stringify({actual,expected,version:Prisma.prismaVersion,node:process.version,openssl:process.versions.openssl}));
-          assert.equal(actual,expected);
+          // Prisma 5.22 minifies class names. Verify the generated runtime
+          // module actually loaded by the client, not a constructor name.
+          const expected = process.env.PRISMA_CLIENT_ENGINE_TYPE;
+          const loaded = Object.keys(require.cache)
+            .filter(p => p.includes("/@prisma/client/runtime/"))
+            .map(p => p.split("/").at(-1))
+            .filter(p => p === "binary.js" || p === "library.js");
+          const actual = [...new Set(loaded)].sort();
+          const configured = fixture._engineConfig?.generator?.config?.engineType;
+          console.log("TAD_OPS002_ENGINE " + JSON.stringify({actual,expected,configured,version:Prisma.prismaVersion,node:process.version,openssl:process.versions.openssl}));
+          assert.ok(expected === "library" || expected === "binary");
+          assert.deepEqual(actual,[expected + ".js"]);
+          assert.ok(fixture._engine);
+          if (configured !== undefined) assert.equal(configured,expected);
+          assert.equal(Prisma.prismaVersion.client,"5.22.0");
           NODE
       - name: Unchanged financial contracts (all trials required)
         shell: bash

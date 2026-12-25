@@ -33,20 +33,3 @@ jobs:
       - name: Exact source formatting
         id: format
         run: pnpm dlx prettier@3.9.10 --check apps/api/src/modules/campaign/campaign-owner-containment.spec.ts apps/api/src/modules/campaign/campaign.service.ts
-      - name: Capture exact formatting patch
-        if: failure() && steps.format.conclusion == 'failure'
-        shell: bash
-        run: |
-          set -euo pipefail
-          files=(apps/api/src/modules/campaign/campaign-owner-containment.spec.ts apps/api/src/modules/campaign/campaign.service.ts)
-          pnpm dlx prettier@3.9.10 --write "${files[@]}"
-          pnpm dlx prettier@3.9.10 --check "${files[@]}"
-          git diff --check
-          git diff --binary -- "${files[@]}" > "$RUNNER_TEMP/owner-format.patch"
-          node <<'NODE'
-          const fs = require("node:fs");
-          const patch = fs.readFileSync(process.env.RUNNER_TEMP + "/owner-format.patch", "utf8");
-          require("node:assert/strict").ok(patch.length < 16000);
-          require("node:assert/strict").doesNotMatch(patch, /https?:\/\/[^\s\/]+@|-----BEGIN .*PRIVATE KEY-----|_authToken/i);
-          console.log("TAD_OWNER_FORMAT_JSON " + JSON.stringify(patch));
-          NODE

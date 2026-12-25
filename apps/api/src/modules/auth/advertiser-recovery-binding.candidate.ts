@@ -58,7 +58,9 @@ export function buildAdvertiserRecoveryBinding(
     key.secret.length < 32 ||
     !form ||
     typeof form.attemptId !== "string" ||
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(form.attemptId) ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      form.attemptId,
+    ) ||
     !bounded(form.email, 254) ||
     !bounded(form.name, 200) ||
     !bounded(form.companyName, 300) ||
@@ -78,8 +80,7 @@ export function buildAdvertiserRecoveryBinding(
     !offer ||
     !Number.isSafeInteger(offer.subtotalMinor) ||
     offer.subtotalMinor <= 0 ||
-    (offer.referrerId !== null &&
-      !bounded(offer.referrerId, 128)) ||
+    (offer.referrerId !== null && !bounded(offer.referrerId, 128)) ||
     Boolean(form.referralCode) !== (offer.referrerId !== null)
   ) {
     return null;
@@ -100,27 +101,34 @@ export function buildAdvertiserRecoveryBinding(
   }
 
   const correlation = createHash("sha256")
-    .update(JSON.stringify([advertiserReservationNamespace, form.attemptId.toLowerCase()]))
+    .update(
+      JSON.stringify([
+        advertiserReservationNamespace,
+        form.attemptId.toLowerCase(),
+      ]),
+    )
     .digest("hex");
   const mac = createHmac("sha256", key.secret)
-    .update(JSON.stringify([
-      "advertiser-form-binding:v2",
-      key.id,
-      advertiserReservationNamespace,
-      correlation,
-      email,
-      form.name,
-      form.companyName,
-      form.phone,
-      form.targetCity,
-      form.expectedScreens,
-      form.campaignMonths ?? 1,
-      form.includeProduction ?? false,
-      form.referralCode ?? null,
-      file ? [file.name, file.size, file.type] : null,
-      offer.referrerId,
-      offer.subtotalMinor,
-    ]))
+    .update(
+      JSON.stringify([
+        "advertiser-form-binding:v2",
+        key.id,
+        advertiserReservationNamespace,
+        correlation,
+        email,
+        form.name,
+        form.companyName,
+        form.phone,
+        form.targetCity,
+        form.expectedScreens,
+        form.campaignMonths ?? 1,
+        form.includeProduction ?? false,
+        form.referralCode ?? null,
+        file ? [file.name, file.size, file.type] : null,
+        offer.referrerId,
+        offer.subtotalMinor,
+      ]),
+    )
     .digest("hex");
   return { correlation, requestHash: `v2:${key.id}:${mac}`, email };
 }

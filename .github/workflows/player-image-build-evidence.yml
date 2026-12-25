@@ -1,0 +1,54 @@
+name: Player image build evidence rehearsal
+on:
+  push:
+    branches: [validation/player-image-build-evidence-20261225]
+permissions:
+  contents: read
+jobs:
+  evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify receipt contract
+        run: node --test scripts/player-image-build-evidence.test.cjs
+      - name: Build immutable tracked source with fixture public configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          test "$sha" = "$GITHUB_SHA"
+          node scripts/player-pop-rollback-preflight.cjs "$sha"
+          tmp="$(mktemp -d)"
+          mkdir "$tmp/context" "$tmp/html"
+          git archive --format=tar "$sha" | tar -xf - -C "$tmp/context"
+          docker build --file "$tmp/context/Dockerfile.player" \
+            --label "org.opencontainers.image.source=https://github.com/tadtaxiadvertising/tad-dooh-platform" \
+            --label "org.opencontainers.image.revision=$sha" \
+            --build-arg VITE_API_URL=http://127.0.0.1:5999/api/v1 \
+            --build-arg VITE_SUPABASE_URL=https://fixture.supabase.invalid \
+            --build-arg VITE_SUPABASE_ANON_KEY=fixture-anon-key \
+            --iidfile "$tmp/image.id" "$tmp/context"
+          iid="$(cat "$tmp/image.id")"
+          [[ "$iid" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker image inspect --format '{"id":{{json .Id}},"source":{{json (index .Config.Labels "org.opencontainers.image.source")}},"revision":{{json (index .Config.Labels "org.opencontainers.image.revision")}}}' "$iid" > "$tmp/metadata.json"
+          container="$(docker create --pull=never --network none "$iid")"
+          [[ "$container" =~ ^[0-9a-f]{64}$ ]]
+          trap 'docker rm -v "$container" >/dev/null' EXIT
+          # Never start the container. Copy only its built static files.
+          docker cp "$container:/usr/share/nginx/html/." "$tmp/html"
+          node scripts/player-image-build-evidence.cjs "$sha" "$tmp/image.id" "$tmp/metadata.json" "$tmp/html" > "$RUNNER_TEMP/player-build-evidence.json"
+          cat "$RUNNER_TEMP/player-build-evidence.json"
+          echo TAD_PLAYER_ISOLATED_BUILD_EVIDENCE_PASS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: player-isolated-build-evidence
+          path: ${{ runner.temp }}/player-build-evidence.json
+          if-no-files-found: error
+          retention-days: 14

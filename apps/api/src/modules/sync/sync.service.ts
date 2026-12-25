@@ -209,7 +209,12 @@ export class SyncService {
 
     const activeCampaigns = await this.prisma.campaign.findMany({
       where: {
+        // A stale materialized view is not authorization to serve creative.
         id: { in: campaignIds },
+        status: "ACTIVE",
+        active: true,
+        startDate: { lte: now },
+        endDate: { gte: now },
       },
       include: {
         media: true,

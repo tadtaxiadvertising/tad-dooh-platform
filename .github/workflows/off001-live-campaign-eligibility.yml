@@ -35,4 +35,21 @@ jobs:
       - name: Real PostgreSQL stale view contracts
         run: node apps/api/scripts/advertiser-onboarding-prisma.cjs --isolated-docker
       - name: Exact source format
+        id: format
         run: pnpm dlx prettier@3.9.10 --check apps/api/src/modules/campaign/campaign-sync-eligibility.spec.ts apps/api/src/modules/campaign/campaign-sync-projection.spec.ts apps/api/src/modules/campaign/campaign.service.ts apps/api/src/modules/sync/sync.service.ts
+      - name: Capture exact fixture format patch
+        if: failure() && steps.format.conclusion == 'failure'
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=apps/api/src/modules/campaign/campaign-sync-eligibility.spec.ts
+          pnpm dlx prettier@3.9.10 --write "$file"
+          git diff --check
+          git diff --binary -- "$file" > "$RUNNER_TEMP/sync-format.patch"
+          node <<'NODE'
+          const fs = require("node:fs");
+          const patch = fs.readFileSync(process.env.RUNNER_TEMP + "/sync-format.patch", "utf8");
+          require("node:assert/strict").ok(patch.length < 16000);
+          require("node:assert/strict").doesNotMatch(patch, /https?:\/\/[^\s\/]+@|-----BEGIN .*PRIVATE KEY-----|_authToken/i);
+          console.log("TAD_SYNC_ELIGIBILITY_FORMAT_JSON " + JSON.stringify(patch));
+          NODE

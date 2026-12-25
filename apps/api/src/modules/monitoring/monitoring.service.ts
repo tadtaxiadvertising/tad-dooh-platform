@@ -5,7 +5,6 @@ import { NotificationsService } from "../notifications/notifications.service";
 import { WhatsAppService } from "../notifications/whatsapp.service";
 import { GpsBatchDto } from "./monitoring.dto";
 import { throttledMap } from "../../utils/throttler.util";
-import { BUSINESS_RULES } from "../../common/constants/business-rules";
 
 // Los 10 dispositivos del Piloto de Santiago (Fase 1)
 const PILOT_DEVICE_IDS = [
@@ -232,8 +231,9 @@ export class MonitoringService {
           isOnline: true,
         },
         data: {
+          // Connectivity is not administrative authorization. A normal
+          // outage must not block the device credential on reconnection.
           isOnline: false,
-          status: BUSINESS_RULES.STATUS.DEVICE.SUSPENDED,
         },
       });
 
@@ -285,7 +285,7 @@ export class MonitoringService {
         where: {
           deviceId: { in: PILOT_DEVICE_IDS },
           lastSeen: { lt: offlineThreshold },
-          status: BUSINESS_RULES.STATUS.DEVICE.SUSPENDED,
+          isOnline: false,
         },
         select: { deviceId: true, taxiNumber: true, lastSeen: true },
       });

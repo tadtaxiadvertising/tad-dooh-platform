@@ -361,7 +361,7 @@ async function verify() {
     const reviewedHash = "v2:fixture-key:" + "a".repeat(64);
     const otherHash = "v2:fixture-key:" + "b".repeat(64);
     await assert.rejects(first.$transaction(async tx => {
-      const resolveReviewed = hash => resolveFinancialAdvertiserLink(tx, {
+      const resolveReviewed = (hash, originalCampaignId = campaign.id) => resolveFinancialAdvertiserLink(tx, {
         async readUniqueLink(link) {
           const rows = await tx.$queryRaw`
             SELECT auth_user_id AS "authUserId", advertiser_id AS "entityId", correlation
@@ -370,7 +370,7 @@ async function verify() {
                OR advertiser_id = ${link.entityId}::uuid OR correlation = ${link.correlation}
             LIMIT 2
           `;
-          return rows.length === 1 ? { ...rows[0], reviewedRequestHash: hash } : null;
+          return rows.length === 1 ? { ...rows[0], reviewedRequestHash: hash, originalCampaignId } : null;
         },
       }, subject, advertiserId, correlation);
       // A v2-reviewed identity cannot silently fall back to the v1 sentinel.
@@ -379,6 +379,8 @@ async function verify() {
       assert.deepEqual(await resolve(tx), denied);
       assert.deepEqual(await resolveReviewed(reviewedHash), linked);
       assert.deepEqual(await resolveReviewed(otherHash), denied);
+      assert.deepEqual(await resolveReviewed(reviewedHash, null), denied);
+      assert.deepEqual(await resolveReviewed(reviewedHash, randomUUID()), denied);
       for (const hash of ["v2:fixture-key:bad", "v2:FIXTURE:"+"a".repeat(64), null, "a".repeat(64)]) {
         assert.deepEqual(await resolveReviewed(hash), denied);
       }

@@ -1,0 +1,25 @@
+name: Player storage version compatibility rehearsal
+on:
+  push:
+    branches: [validation/pop-storage-version-compat-20261225]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter driver exec playwright install --with-deps chromium
+      - run: node scripts/pop-storage-version-rehearsal.cjs

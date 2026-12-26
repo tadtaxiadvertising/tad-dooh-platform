@@ -101,12 +101,9 @@ describe("unwired device possession proof candidate", () => {
 
   it("rejects malformed encodings and unapproved fingerprints", () => {
     expect(check(challenge, "0".repeat(64))).toBe(false);
-    expect(
-      check(challenge, fingerprint, der.toString("base64url") + "="),
-    ).toBe(false);
-    expect(
-      check(challenge, fingerprint, der.toString("base64url"), "bad"),
-    ).toBe(false);
+    const paddedKey = der.toString("base64url") + "=";
+    expect(check(challenge, fingerprint, paddedKey)).toBe(false);
+    expect(check(challenge, fingerprint, undefined, "bad")).toBe(false);
     expect(check({ ...challenge, nonce: "bad" })).toBe(false);
     expect(check({ ...challenge, generation: "042" })).toBe(false);
   });

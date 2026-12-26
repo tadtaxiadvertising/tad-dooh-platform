@@ -121,11 +121,24 @@ async function main() {
     assert.equal(await sql("SELECT count(*) FROM playback_events WHERE verified AND event_type='play_confirm'"),"1");
     await assert.rejects(service.recordPlaybackBatch([event],"fixture-key"),denied);
     assert.equal(await sql("SELECT count(*) FROM playback_events"),"1");
-    console.log("TAD_POP_TRANSACTIONAL_ADMISSION_PASS");
   } finally {
-    await Promise.allSettled(clients.map(client=>client.$disconnect()));
-    await docker(["rm","-f",container]).catch(()=>{});
-    fs.rmSync(dir,{recursive:true,force:true});
+    const disconnected=await Promise.allSettled(clients.map(client=>client.$disconnect()));
+    // Let PostgreSQL unlink its own Unix socket before removing the
+    // dedicated bind mount. Never recurse through a live socket directory.
+    try {
+      await docker(["stop","--time","10",container],20000);
+    } catch(error) {
+      if (!error.stderr?.includes("No such container")) {
+        await docker(["rm","-f",container]);
+        throw error;
+      }
+    }
+    fs.rmdirSync(socket);
+    fs.rmdirSync(dir);
+    for(const result of disconnected) {
+      if(result.status==="rejected") throw result.reason;
+    }
   }
+  console.log("TAD_POP_TRANSACTIONAL_ADMISSION_PASS");
 }
 main().catch(error=>{console.error("Disposable PoP authority contract failed:",error.message);process.exitCode=1;});

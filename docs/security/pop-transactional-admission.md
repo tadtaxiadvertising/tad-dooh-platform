@@ -27,3 +27,13 @@ establish physical possession, certify assignment/simulation eligibility,
 or make historical events billable. No schema, production grants or
 deployment. Per-event receipts, device generation and real runtime
 principal remain P0/P1 release gates.
+
+## Isolated concurrency evidence
+
+Run 51985885632 reached the transactional admission assertions marker,
+but failed cleanup with ENOTDIR on the PostgreSQL Unix socket. It is not
+an approved run. The fixture now disconnects, gracefully stops PostgreSQL
+and removes only empty fixture directories, using the established payroll
+fixture pattern. The PASS marker is emitted only after successful cleanup.
+A fresh full run is required. The test exercises the actual service with
+Prisma and a reduced synthetic schema, not the live deployment or grants.

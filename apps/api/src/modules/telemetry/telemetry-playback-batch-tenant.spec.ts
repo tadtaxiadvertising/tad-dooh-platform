@@ -98,7 +98,7 @@ describe("Telemetry playback PoP — device and event-type isolation", () => {
     expect(validateTabletKey).toHaveBeenCalledWith(owner.deviceId, "valid-key");
     expect(validateVideo).toHaveBeenCalledWith(owner.videoId);
     expect(checkPlaybackRateLimit).toHaveBeenCalledWith(owner.deviceId, 2);
-    expect(recordPlaybackBatch).toHaveBeenCalledWith(payload);
+    expect(recordPlaybackBatch).toHaveBeenCalledWith(payload, "valid-key");
   });
 
   it("rejects a single-event PoP when async quota resolves false", async () => {

@@ -44,9 +44,9 @@ describe("PoP batch size: fail closed before any database writes", () => {
       playbackEvent: { create },
     } as never);
 
-    await expect(service.recordPlaybackBatch(oversized())).rejects.toThrow(
-      "PLAYBACK_BATCH_TOO_LARGE",
-    );
+    await expect(
+      service.recordPlaybackBatch(oversized(), "valid-key"),
+    ).rejects.toThrow("PLAYBACK_BATCH_TOO_LARGE");
     expect(execute).not.toHaveBeenCalled();
     expect(create).not.toHaveBeenCalled();
   });
@@ -57,9 +57,9 @@ describe("PoP batch size: fail closed before any database writes", () => {
       $executeRawUnsafe: execute,
       playbackEvent: { create: jest.fn() },
     } as never);
-    await expect(service.recordPlaybackBatch([])).rejects.toThrow(
-      "EMPTY_PAYLOAD",
-    );
+    await expect(
+      service.recordPlaybackBatch([], "valid-key"),
+    ).rejects.toThrow("EMPTY_PAYLOAD");
     expect(execute).not.toHaveBeenCalled();
   });
 });

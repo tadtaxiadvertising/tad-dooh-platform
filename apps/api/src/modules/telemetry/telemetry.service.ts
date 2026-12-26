@@ -1,4 +1,10 @@
-import { BadRequestException, Injectable, Logger } from "@nestjs/common";
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+} from "@nestjs/common";
+import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 
 /**
@@ -206,16 +212,67 @@ export class TelemetryService {
     }
   }
 
+  // Recheck the current legacy authority under locks in the same
+  // transaction as the canonical write. Never log the stored tablet key.
+  private async lockPlaybackAuthority(
+    tx: Prisma.TransactionClient,
+    deviceId: string,
+    tabletKey: string,
+    videoIds: string[],
+  ): Promise<void> {
+    if (typeof tabletKey !== "string" || !tabletKey) {
+      throw new ForbiddenException("PLAYBACK_AUTHORITY_CHANGED");
+    }
+    const devices = await tx.$queryRaw<Array<{ authToken: string | null }>>`
+      SELECT auth_token AS "authToken"
+      FROM public.devices
+      WHERE device_id = ${deviceId} AND status_enum_217 = 'OPERATIVO'
+      FOR SHARE
+    `;
+    if (devices.length !== 1 || devices[0].authToken !== tabletKey) {
+      throw new ForbiddenException("PLAYBACK_AUTHORITY_CHANGED");
+    }
+
+    const uniqueIds = [...new Set(videoIds)].sort();
+    const videos = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT v.id
+      FROM public.videos v
+      JOIN public.campaigns c ON c.id = v.campaign_id
+      WHERE v.id IN (${Prisma.join(uniqueIds)})
+        AND c.active = true AND c.status = 'ACTIVE'
+      ORDER BY v.id
+      FOR SHARE OF v, c
+    `;
+    if (videos.length !== uniqueIds.length) {
+      throw new ForbiddenException("PLAYBACK_AUTHORITY_CHANGED");
+    }
+  }
+
   // --- Single Playback Event ---
-  async recordPlayback(data: {
-    deviceId: string;
-    videoId: string;
-    eventType: "START" | "END" | "ERROR";
-    lat?: number;
-    lng?: number;
-    verified?: boolean;
-    clientTimestamp?: string;
-  }) {
+  async recordPlayback(
+    data: {
+      deviceId: string;
+      videoId: string;
+      eventType: "START" | "END" | "ERROR";
+      lat?: number;
+      lng?: number;
+      verified?: boolean;
+      clientTimestamp?: string;
+    },
+    tabletKey: string,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockPlaybackAuthority(tx, data.deviceId, tabletKey, [
+        data.videoId,
+      ]);
+      return this.writePlayback(tx, data);
+    });
+  }
+
+  private async writePlayback(
+    tx: Prisma.TransactionClient,
+    data: Parameters<TelemetryService["recordPlayback"]>[0],
+  ) {
     const eventType =
       data.eventType === "END" ? "play_confirm" : data.eventType;
     try {
@@ -226,7 +283,7 @@ export class TelemetryService {
         : new Date();
       // Persist authenticated playback completion in the canonical form
       // queried by finance, verified metrics and advertiser reports.
-      const result = await this.prisma.$executeRawUnsafe(
+      const result = await tx.$executeRawUnsafe(
         `INSERT INTO playback_events (id, device_id, event_type, video_id, lat, lng, timestamp, is_simulated, verified)
          VALUES (gen_random_uuid(), $1, $2, $3, $4, $5,
                  date_trunc('minute', $6::timestamp),
@@ -266,6 +323,7 @@ export class TelemetryService {
   // --- Bulk Playback Events ---
   async recordPlaybackBatch(
     events: Array<Parameters<TelemetryService["recordPlayback"]>[0]>,
+    tabletKey: string,
   ): Promise<{ processed: number; rejected: number }> {
     // A partially persisted batch must never receive a success-shaped ACK.
     // Reject before any database call; callers can split and retry safely.
@@ -276,6 +334,25 @@ export class TelemetryService {
       throw new BadRequestException("PLAYBACK_BATCH_TOO_LARGE");
     }
 
+    const deviceId = events[0]?.deviceId;
+    if (!deviceId || events.some((event) => event.deviceId !== deviceId)) {
+      throw new BadRequestException("DEVICE_MISMATCH");
+    }
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockPlaybackAuthority(
+        tx,
+        deviceId,
+        tabletKey,
+        events.map((event) => event.videoId),
+      );
+      return this.writePlaybackBatch(tx, events);
+    });
+  }
+
+  private async writePlaybackBatch(
+    tx: Prisma.TransactionClient,
+    events: Array<Parameters<TelemetryService["recordPlayback"]>[0]>,
+  ): Promise<{ processed: number; rejected: number }> {
     // At most 200 events * 7 parameters. One bounded SQL statement is
     // atomic and avoids partial commits or duplicate writes on fallback.
     // Preserve the existing minute-slot billing policy; this is not an
@@ -329,7 +406,7 @@ export class TelemetryService {
     }
 
     try {
-      await this.prisma.$executeRawUnsafe(
+      await tx.$executeRawUnsafe(
         `INSERT INTO playback_events (id, device_id, event_type, video_id, lat, lng, timestamp, is_simulated, verified)
          VALUES ${values.join(", ")}
          ON CONFLICT (device_id, video_id, timestamp)

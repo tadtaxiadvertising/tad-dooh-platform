@@ -1,7 +1,7 @@
 name: Player image build evidence rehearsal
 on:
   push:
-    branches: [validation/player-image-build-evidence-20261225]
+    branches: [validation/player-image-build-evidence-20261225, validation/player-pop-reviewed-recovery-20261226]
 permissions:
   contents: read
 jobs:

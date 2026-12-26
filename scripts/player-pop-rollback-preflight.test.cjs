@@ -8,7 +8,7 @@ const storage = "apps/player/src/playback-queue-storage.ts";
 const queue = "apps/player/src/playback-queue.ts";
 const baseline = {
   [storage]: "f31e8f6fc946d555cf9ed717df0c7669c26b8509",
-  [queue]: "356f14dd3a8ffd4ad363e05d8f05e91e724d8d5a",
+  [queue]: "f12ccc729f7ea6bf432c0de6abce50e5c2ddd87e",
 };
 const run = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
 
@@ -23,8 +23,15 @@ test("known legacy revision is blocked using actual Git objects", () => {
   assert.equal(result.status, 1, result.stderr);
   assert.equal(JSON.parse(result.stdout).result, "BLOCK_LEGACY_STORAGE");
 });
-test("reviewed main revision matches but never grants deployment authority", () => {
+test("retired queue with known read failure is blocked using actual Git objects", () => {
   const result = run("3a86eb0cf116c5580e55ec5656ae0dcb1b99b1e3");
+  assert.equal(result.status, 1, result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.result, "BLOCK_RETIRED_READ_FAILURE_QUEUE");
+  assert.equal(report.deploymentAuthorized, false);
+});
+test("reviewed recovery revision matches but never grants deployment authority", () => {
+  const result = run("7c8793561f6ba50c178871b6666613ae0e1414c2");
   assert.equal(result.status, 0, result.stderr);
   const report = JSON.parse(result.stdout);
   assert.deepEqual(report.blobs, baseline);

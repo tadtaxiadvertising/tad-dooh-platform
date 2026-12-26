@@ -107,7 +107,8 @@ export class SignedPlaybackReceiptCandidate {
         key.asymmetricKeyType !== "ec" ||
         key.asymmetricKeyDetails?.namedCurve !== "prime256v1" ||
         !key.export({ format: "der", type: "spki" }).equals(der) ||
-        createHash("sha256").update(der).digest("hex") !== binding.fingerprint ||
+        createHash("sha256").update(der).digest("hex") !==
+          binding.fingerprint ||
         !verify(
           "sha256",
           signedPlaybackBytes(bound, body),
@@ -118,7 +119,9 @@ export class SignedPlaybackReceiptCandidate {
       ) {
         return deny();
       }
-      events = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+      events = JSON.parse(
+        new TextDecoder("utf-8", { fatal: true }).decode(body),
+      );
     } catch {
       return deny();
     }

@@ -321,7 +321,9 @@ export async function acknowledgeIndividualPlayback(
               : "POP_INDIVIDUAL_ACK_WRITE_FAILED",
           ),
         );
-      tx.onerror = () => reject(new Error("POP_INDIVIDUAL_ACK_WRITE_FAILED"));
+      // Pending requests can emit errors during an explicit abort, before
+      // onabort. Let the default error action abort the transaction; settle
+      // only on its terminal event so a conflict cannot be masked.
 
       for (const event of accepted.values()) {
         const key = [event.deviceRowId, event.eventId];

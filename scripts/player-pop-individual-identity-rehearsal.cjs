@@ -152,7 +152,7 @@ async function main(){
     };
     try{return await window.candidate.acknowledgeIndividualPlayback(scope,events,response);}
     finally{IDBObjectStore.prototype.delete=original;}
-  },{scope,events:oldGeneration,response:envelope(receipt(a))}),/POP_INDIVIDUAL_ACK_WRITE_FAILED/);
+  },{scope,events:oldGeneration,response:envelope(receipt(a),receipt(b))}),/POP_INDIVIDUAL_ACK_WRITE_FAILED/);
   assert.deepEqual(await read(),oldGeneration);
   // Simulate a corrupt/reused row directly in the disposable candidate DB.
   const rewrite=event=>page.evaluate(event=>new Promise((resolve,reject)=>{

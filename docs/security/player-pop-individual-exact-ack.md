@@ -32,3 +32,13 @@ rollback, replay, restart and concurrent cleanup, plus isolation from
 another generation and legacy queue. All records and receipts are synthetic.
 At 10x the client processes at most 200 events/receipts per transaction;
 measure backlog, contention and real-device storage. No production change.
+
+## Transaction terminal-event regression
+
+Run 51992833175 reached the persisted identity marker, then failed because
+an explicit conflict abort generated a request error before the terminal
+transaction abort. Rejecting in tx.onerror masked the specific conflict.
+Cleanup now settles only on transaction complete/abort; default IndexedDB
+error handling is not suppressed. The abort-after-delete test includes two
+receipts, and the changed-row test still requires the exact conflict code
+and equality of all retained rows. A fresh full browser run is required.

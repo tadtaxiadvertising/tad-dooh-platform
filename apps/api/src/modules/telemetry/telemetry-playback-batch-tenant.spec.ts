@@ -107,7 +107,8 @@ describe("Telemetry playback PoP — device and event-type isolation", () => {
       makeController().recordPlayback(owner, "valid-key"),
     ).resolves.toMatchObject({ success: false, reason: "RATE_LIMITED" });
     expect(checkPlaybackRateLimit).toHaveBeenCalledWith(owner.deviceId);
-    expect(validateDevice).not.toHaveBeenCalled();
+    expect(validateDevice).toHaveBeenCalledWith(owner.deviceId);
+    expect(validateTabletKey).toHaveBeenCalledWith(owner.deviceId, "valid-key");
     expect(recordPlayback).not.toHaveBeenCalled();
   });
 
@@ -128,6 +129,7 @@ describe("Telemetry playback PoP — device and event-type isolation", () => {
         "valid-key",
       ),
     ).resolves.toMatchObject({ success: false, reason: "TIMESTAMP_INVALID" });
+    expect(checkPlaybackRateLimit).not.toHaveBeenCalled();
     expect(recordPlayback).not.toHaveBeenCalled();
   });
 
@@ -138,6 +140,7 @@ describe("Telemetry playback PoP — device and event-type isolation", () => {
         "valid-key",
       ),
     ).resolves.toMatchObject({ success: false, reason: "TIMESTAMP_INVALID" });
+    expect(checkPlaybackRateLimit).not.toHaveBeenCalled();
     expect(recordPlaybackBatch).not.toHaveBeenCalled();
   });
 
@@ -147,5 +150,50 @@ describe("Telemetry playback PoP — device and event-type isolation", () => {
       makeController().recordPlaybackBatch([owner], "bad-key"),
     ).resolves.toMatchObject({ success: false, reason: "TABLET_KEY_INVALID" });
     expect(recordPlaybackBatch).not.toHaveBeenCalled();
+  });
+
+  it("does not charge a tablet quota for an invalid single-event key", async () => {
+    validateTabletKey.mockResolvedValueOnce(false);
+    const result = await makeController().recordPlayback(owner, "bad-key");
+    expect(result).toMatchObject({
+      success: false,
+      reason: "TABLET_KEY_INVALID",
+    });
+    expect(checkPlaybackRateLimit).not.toHaveBeenCalled();
+    expect(recordPlayback).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid identifiers before database access", async () => {
+    for (const videoId of [null, "", " ", 123, "x".repeat(257)]) {
+      const event = { ...owner, videoId } as never;
+      const single = await makeController().recordPlayback(event, "valid-key");
+      const batch = await makeController().recordPlaybackBatch(
+        [event],
+        "valid-key",
+      );
+      expect(single).toMatchObject({
+        success: false,
+        reason: "PLAYBACK_IDENTIFIER_INVALID",
+      });
+      expect(batch).toMatchObject({
+        success: false,
+        reason: "PLAYBACK_IDENTIFIER_INVALID",
+      });
+    }
+    expect(validateDevice).not.toHaveBeenCalled();
+    expect(validateTabletKey).not.toHaveBeenCalled();
+    expect(validateVideo).not.toHaveBeenCalled();
+    expect(checkPlaybackRateLimit).not.toHaveBeenCalled();
+    expect(recordPlayback).not.toHaveBeenCalled();
+    expect(recordPlaybackBatch).not.toHaveBeenCalled();
+  });
+
+  it("charges a valid single event only after key validation", async () => {
+    await makeController().recordPlayback(owner, "valid-key");
+    const keyCall = validateTabletKey.mock.invocationCallOrder[0];
+    const quotaCall = checkPlaybackRateLimit.mock.invocationCallOrder[0];
+    const writeCall = recordPlayback.mock.invocationCallOrder[0];
+    expect(keyCall).toBeLessThan(quotaCall);
+    expect(quotaCall).toBeLessThan(writeCall);
   });
 });

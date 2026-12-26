@@ -119,9 +119,79 @@ async function main(){
   assert.deepEqual(await page.evaluate(()=>window.readLegacy()),[]);
   assert.deepEqual(await read(),oldGeneration);
   assert.deepEqual(await read(nextScope),[next]);
+  console.log("TAD_POP_INDIVIDUAL_IDENTITY_PERSISTENCE_PASS");
+  const ack=(sent,response,s=scope)=>page.evaluate(({sent,response,s})=>window.candidate.acknowledgeIndividualPlayback(s,sent,response),{sent,response,s});
+  const receipt=(event,status="RECEIVED_NEW")=>({event,status});
+  const envelope=(...receipts)=>({protocol:"TAD-POP-RECEIPT-V1",receipts});
+  for(const response of [
+    {success:true,processed:3,rejected:0},
+    envelope(receipt({...a,generation:"2"})),
+    envelope(receipt({...a,deviceRowId:nextScope.deviceRowId.replace(/1$/,"2")})),
+    envelope(receipt({...a,lat:20})),
+    envelope(receipt({...a,occurredAtMs:a.occurredAtMs+1})),
+    envelope(receipt({...a,deviceId:"wrong-hardware"})),
+    envelope(receipt({...a,eventType:"START"})),
+    envelope(receipt({...a,eventId:crypto.randomUUID()})),
+    envelope(receipt(a),receipt(a)),
+    envelope(receipt(a),receipt(b,"DENIED")),
+    envelope(receipt(next)),
+    envelope(null),
+  ]) {
+    await assert.rejects(ack(oldGeneration,response),/POP_INDIVIDUAL_ACK_INVALID/);
+    assert.deepEqual(await read(),oldGeneration);
+  }
+  await assert.rejects(ack([a,a],envelope(receipt(a))),/POP_INDIVIDUAL_ACK_INVALID/);
+  assert.equal(await ack(oldGeneration,envelope()),0);
+  // Abort after a real delete request succeeds: transaction rollback retains all.
+  await assert.rejects(page.evaluate(async({scope,events,response})=>{
+    const original=IDBObjectStore.prototype.delete;
+    IDBObjectStore.prototype.delete=function(...args){
+      const request=original.apply(this,args);
+      request.addEventListener("success",()=>this.transaction.abort(),{once:true});
+      return request;
+    };
+    try{return await window.candidate.acknowledgeIndividualPlayback(scope,events,response);}
+    finally{IDBObjectStore.prototype.delete=original;}
+  },{scope,events:oldGeneration,response:envelope(receipt(a),receipt(b))}),/POP_INDIVIDUAL_ACK_WRITE_FAILED/);
+  assert.deepEqual(await read(),oldGeneration);
+  // Simulate a corrupt/reused row directly in the disposable candidate DB.
+  const rewrite=event=>page.evaluate(event=>new Promise((resolve,reject)=>{
+    const open=indexedDB.open("tad_pop_individual_candidate_v1",1);
+    open.onerror=()=>reject(open.error);
+    open.onsuccess=()=>{
+      const db=open.result;
+      const tx=db.transaction("events","readwrite");
+      tx.objectStore("events").put(event);
+      tx.oncomplete=()=>{db.close();resolve();};
+      tx.onabort=()=>{db.close();reject(tx.error);};
+    };
+  }),event);
+  await rewrite({...b,videoId:"corrupted-fixture"});
+  const corrupted=await read();
+  await assert.rejects(ack(oldGeneration,envelope(receipt(a),receipt(b))),/POP_INDIVIDUAL_ACK_CONFLICT/);
+  assert.deepEqual(await read(),corrupted);
+  await rewrite(b);
+  // An exact partial receipt removes only its covered event.
+  assert.equal(await ack(oldGeneration,envelope(receipt(a))),1);
+  const remaining=oldGeneration.filter(event=>event.eventId!==a.eventId);
+  assert.deepEqual(await read(),remaining);
+  assert.equal(await ack(oldGeneration,envelope(receipt(a,"RECEIVED_REPLAY"))),0);
   await context.close();
   context=undefined;
-  console.log("TAD_POP_INDIVIDUAL_IDENTITY_PERSISTENCE_PASS");
+  page=await launch();
+  assert.deepEqual(await read(),remaining);
+  assert.deepEqual(await read(nextScope),[next]);
+  const results=await Promise.all([
+    ack(remaining,envelope(receipt(b,"RECEIVED_REPLAY"))),
+    ack(remaining,envelope(receipt(b,"RECEIVED_REPLAY"))),
+  ]);
+  assert.equal(results.reduce((sum,n)=>sum+n,0),1);
+  assert.deepEqual(await read(),remaining.filter(event=>event.eventId!==b.eventId));
+  assert.deepEqual(await read(nextScope),[next]);
+  assert.deepEqual(await page.evaluate(()=>window.readLegacy()),[]);
+  await context.close();
+  context=undefined;
+  console.log("TAD_POP_INDIVIDUAL_EXACT_ACK_PASS");
 }
 main().catch(error=>{console.error(error.message);process.exitCode=1;}).finally(async()=>{
   try{if(context)await context.close();}

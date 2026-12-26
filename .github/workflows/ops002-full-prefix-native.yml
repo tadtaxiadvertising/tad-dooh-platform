@@ -1,0 +1,95 @@
+name: OPS-002 full-prefix native characterization
+on:
+  push:
+    branches: [validation/ops002-full-prefix-native-20261226]
+permissions:
+  contents: read
+jobs:
+  characterize:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [plain, minimal, traced]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: "10.34.9"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.5"
+          cache: pnpm
+      - name: Verify exact failing revision financial sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code 1938045aa5212c536e389bd55672865a215ce4b2 HEAD -- pnpm-lock.yaml apps/api/prisma/schema.prisma apps/api/scripts/finance-payroll-generation-prisma.cjs apps/api/scripts/finance-payroll-prisma.cjs apps/api/scripts/payment-evidence-prisma.cjs apps/api/src/modules/finance .github/workflows/ci.yml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @tad/impact-calculator run build
+      - name: Record bounded provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          openssl version
+          getconf GNU_LIBC_VERSION
+          echo "Runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+          sha256sum pnpm-lock.yaml apps/api/prisma/schema.prisma
+          find node_modules/.pnpm -name 'libquery_engine-*.so.node' -type f -exec sha256sum {} \;
+          docker pull postgres:16
+          docker image inspect postgres:16 --format '{{.Id}} {{index .RepoDigests 0}}'
+          docker image inspect postgres:16 --format '{{.Id}}' > "$RUNNER_TEMP/ops002-image"
+      - name: Install debugger for traced arm
+        if: matrix.mode == 'traced'
+        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends gdb
+      - name: Complete preceding CI sequence without retries
+        shell: bash
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          node --test scripts/impact-calculator-build-contract.test.cjs
+          node --test apps/api/scripts/sync-auth-users.contract.test.cjs
+          (cd apps/api/scripts/private-invoice && pnpm exec tsc --strict --target ES2022 --module commonjs --outDir build private-invoice-contract.ts && node --test private-invoice-contract.test.cjs)
+          pnpm --filter api test --runInBand
+          node scripts/advertiser-registration-postgres.cjs --isolated-docker
+          node apps/api/scripts/advertiser-onboarding-prisma.cjs --isolated-docker
+          node apps/api/scripts/payment-evidence-prisma.cjs --isolated-docker
+          node apps/api/scripts/finance-payroll-prisma.cjs --isolated-docker
+          echo TAD_OPS002_PREFIX_PASS
+      - name: Generation contract in selected environment
+        timeout-minutes: 6
+        shell: bash
+        env:
+          DIAGNOSTIC_MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          test "$(docker image inspect postgres:16 --format '{{.Id}}')" = "$(cat "$RUNNER_TEMP/ops002-image")"
+          node_path="$(command -v node)"
+          fixture=apps/api/scripts/finance-payroll-generation-prisma.cjs
+          echo "TAD_OPS002_PREFIX_GENERATION_START mode=$DIAGNOSTIC_MODE"
+          set +e
+          case "$DIAGNOSTIC_MODE" in
+            plain) timeout 240s "$node_path" "$fixture" --isolated-docker ;;
+            minimal) timeout 240s env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 "$node_path" "$fixture" --isolated-docker ;;
+            traced) timeout 240s env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 gdb -nx -nh -batch --return-child-result -x scripts/ops002-native-stack.gdb --args "$node_path" "$fixture" --isolated-docker ;;
+            *) exit 2 ;;
+          esac
+          rc=$?
+          set -e
+          echo "TAD_OPS002_PREFIX_GENERATION_END mode=$DIAGNOSTIC_MODE exit=$rc"
+          test "$rc" = 0
+      - name: Cleanup only disposable fixture containers
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          while IFS= read -r name; do
+            [[ "$name" =~ ^tad-(payment-prisma|finance-payroll|fin003-generation)-[a-f0-9-]{36}$ ]] || continue
+            docker rm -f "$name"
+          done < <(docker ps -a --format '{{.Names}}')

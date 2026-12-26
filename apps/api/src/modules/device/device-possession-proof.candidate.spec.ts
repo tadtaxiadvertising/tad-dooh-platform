@@ -65,14 +65,9 @@ describe("unwired device possession proof candidate", () => {
       ),
     );
     expect(pair.privateKey.extractable).toBe(false);
-    expect(
-      check(
-        bound,
-        expected,
-        publicDer.toString("base64url"),
-        proof.toString("base64url"),
-      ),
-    ).toBe(true);
+    const spki = publicDer.toString("base64url");
+    const encoded = proof.toString("base64url");
+    expect(check(bound, expected, spki, encoded)).toBe(true);
   });
 
   it.each([
@@ -94,9 +89,8 @@ describe("unwired device possession proof candidate", () => {
       key: other.privateKey,
       dsaEncoding: "ieee-p1363",
     }).toString("base64url");
-    expect(
-      check(challenge, fingerprint, otherDer.toString("base64url"), proof),
-    ).toBe(false);
+    const otherSpki = otherDer.toString("base64url");
+    expect(check(challenge, fingerprint, otherSpki, proof)).toBe(false);
   });
 
   it("rejects malformed encodings and unapproved fingerprints", () => {
@@ -109,21 +103,17 @@ describe("unwired device possession proof candidate", () => {
   });
 
   it("rejects expired, future-issued and oversized challenges", () => {
-    expect(
-      check(challenge, fingerprint, undefined, signature, challenge.expiresAtMs),
-    ).toBe(false);
+    const expiry = challenge.expiresAtMs;
+    const accepted = check(challenge, fingerprint, undefined, signature, expiry);
+    expect(accepted).toBe(false);
     expect(check({ ...challenge, issuedAtMs: now + 1 })).toBe(false);
     expect(check({ ...challenge, expiresAtMs: now + 600_000 })).toBe(false);
   });
 
   it("rejects a DER-encoded signature instead of the fixed P1363 format", () => {
-    const proof = sign(
-      "sha256",
-      possessionChallengeBytes(challenge),
-      key.privateKey,
-    );
-    expect(
-      check(challenge, fingerprint, undefined, proof.toString("base64url")),
-    ).toBe(false);
+    const bytes = possessionChallengeBytes(challenge);
+    const proof = sign("sha256", bytes, key.privateKey);
+    const encoded = proof.toString("base64url");
+    expect(check(challenge, fingerprint, undefined, encoded)).toBe(false);
   });
 });

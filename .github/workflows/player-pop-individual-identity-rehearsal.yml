@@ -1,7 +1,7 @@
 name: Player individual playback identity rehearsal
 on:
   push:
-    branches: [validation/pop-individual-event-identity-20261226]
+    branches: [validation/pop-individual-event-identity-20261226, validation/pop-individual-receipt-ack-20261226]
 permissions:
   contents: read
 jobs:

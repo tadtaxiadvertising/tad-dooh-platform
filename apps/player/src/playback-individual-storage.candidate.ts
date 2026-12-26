@@ -75,7 +75,12 @@ function valid(event: IndividualPlaybackEvent): boolean {
   );
 }
 
-function same(a: IndividualPlaybackEvent, b: IndividualPlaybackEvent): boolean {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function same(a: IndividualPlaybackEvent, b: unknown): boolean {
+  if (!isRecord(b)) return false;
   return (
     a.deviceRowId === b.deviceRowId &&
     a.generation === b.generation &&
@@ -174,7 +179,7 @@ export async function persistIndividualPlayback(
         const existing = request.result as IndividualPlaybackEvent | undefined;
         if (existing === undefined) {
           store.add(stored);
-        } else if (!same(existing, stored)) {
+        } else if (!same(stored, existing)) {
           conflict = true;
           tx.abort();
         }
@@ -233,4 +238,111 @@ export async function readIndividualPlayback(
     db.close();
   }
 }
-// Deliberately no deletion, aggregate ACK, HTTP transport or legacy migration.
+export const INDIVIDUAL_RECEIPT_PROTOCOL = "TAD-POP-RECEIPT-V1";
+
+/**
+ * Candidate cleanup only. The caller must obtain response from an authenticated
+ * successful HTTP exchange with the durable receipt writer, after server commit.
+ * Exact echo validation alone is not authentication or proof of commit.
+ * Missing receipts retain their events; any malformed or conflicting receipt
+ * invalidates the entire response before any local deletion.
+ */
+export async function acknowledgeIndividualPlayback(
+  scope: PlaybackReceiptScope,
+  sent: readonly IndividualPlaybackEvent[],
+  response: unknown,
+): Promise<number> {
+  const bound = { ...scope };
+  if (
+    !validScope(bound) ||
+    !Array.isArray(sent) ||
+    sent.length < 1 ||
+    sent.length > 200
+  ) {
+    throw new Error("POP_INDIVIDUAL_ACK_INVALID");
+  }
+  const expected = new Map<string, IndividualPlaybackEvent>();
+  for (const original of sent) {
+    const event = { ...original };
+    if (
+      !valid(event) ||
+      event.deviceRowId !== bound.deviceRowId ||
+      event.generation !== bound.generation ||
+      event.deviceId !== bound.deviceId ||
+      expected.has(event.eventId)
+    ) {
+      throw new Error("POP_INDIVIDUAL_ACK_INVALID");
+    }
+    expected.set(event.eventId, event);
+  }
+  if (
+    !isRecord(response) ||
+    response.protocol !== INDIVIDUAL_RECEIPT_PROTOCOL ||
+    !Array.isArray(response.receipts) ||
+    response.receipts.length > expected.size
+  ) {
+    throw new Error("POP_INDIVIDUAL_ACK_INVALID");
+  }
+
+  // Only local snapshots, not untrusted server objects, reach IndexedDB.
+  const accepted = new Map<string, IndividualPlaybackEvent>();
+  for (const receipt of response.receipts as unknown[]) {
+    if (
+      !isRecord(receipt) ||
+      (receipt.status !== "RECEIVED_NEW" &&
+        receipt.status !== "RECEIVED_REPLAY") ||
+      !isRecord(receipt.event) ||
+      typeof receipt.event.eventId !== "string"
+    ) {
+      throw new Error("POP_INDIVIDUAL_ACK_INVALID");
+    }
+    const eventId = receipt.event.eventId;
+    const event = expected.get(eventId);
+    if (!event || accepted.has(eventId) || !same(event, receipt.event)) {
+      throw new Error("POP_INDIVIDUAL_ACK_INVALID");
+    }
+    accepted.set(eventId, event);
+  }
+  if (accepted.size === 0) return 0;
+
+  const db = await openQueue();
+  try {
+    return await new Promise<number>((resolve, reject) => {
+      const tx = db.transaction(storeName, "readwrite");
+      const store = tx.objectStore(storeName);
+      let removed = 0;
+      let conflict = false;
+      tx.oncomplete = () => resolve(removed);
+      tx.onabort = () =>
+        reject(
+          new Error(
+            conflict
+              ? "POP_INDIVIDUAL_ACK_CONFLICT"
+              : "POP_INDIVIDUAL_ACK_WRITE_FAILED",
+          ),
+        );
+      tx.onerror = () => reject(new Error("POP_INDIVIDUAL_ACK_WRITE_FAILED"));
+
+      for (const event of accepted.values()) {
+        const key = [event.deviceRowId, event.eventId];
+        const request = store.get(key);
+        request.onsuccess = () => {
+          // Another tab may already have removed this exact committed event.
+          if (request.result === undefined) return;
+          if (!same(event, request.result)) {
+            conflict = true;
+            tx.abort();
+            return;
+          }
+          const deletion = store.delete(key);
+          deletion.onsuccess = () => {
+            removed++;
+          };
+        };
+      }
+    });
+  } finally {
+    db.close();
+  }
+}
+// No aggregate ACK, HTTP transport, production capture or legacy migration.

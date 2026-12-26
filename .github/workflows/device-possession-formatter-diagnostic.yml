@@ -1,0 +1,30 @@
+name: Isolated device possession formatter diagnostic
+on:
+  push:
+    branches: [validation/device-possession-formatter-diagnostic-20261225]
+permissions:
+  contents: read
+jobs:
+  format:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact CI formatter diff for synthetic spec only
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=apps/api/src/modules/device/device-possession-proof.candidate.spec.ts
+          cp "$file" /tmp/original-possession.spec.ts
+          pnpm dlx prettier@3.9.10 --write "$file"
+          pnpm dlx prettier@3.9.10 --check "$file"
+          diff -u /tmp/original-possession.spec.ts "$file" || test "$?" -eq 1
+          echo TAD_POSSESSION_FORMAT_DIAGNOSTIC_PASS

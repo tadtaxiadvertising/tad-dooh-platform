@@ -237,11 +237,14 @@ export class TelemetryController {
       };
     }
 
-    return this.telemetryService.recordPlayback({
-      ...payload,
-      verified: true,
-      clientTimestamp: payload.clientTimestamp,
-    });
+    return this.telemetryService.recordPlayback(
+      {
+        ...payload,
+        verified: true,
+        clientTimestamp: payload.clientTimestamp,
+      },
+      tabletKey,
+    );
   }
 
   /**
@@ -379,7 +382,10 @@ export class TelemetryController {
       };
     }
 
-    const result = await this.telemetryService.recordPlaybackBatch(payload);
+    const result = await this.telemetryService.recordPlaybackBatch(
+      payload,
+      tabletKey,
+    );
     return {
       success: true,
       processed: result.processed,

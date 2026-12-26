@@ -3,15 +3,37 @@ import { TelemetryService } from "./telemetry.service";
 describe("TelemetryService canonical verified Proof of Play", () => {
   const execute = jest.fn();
   const create = jest.fn();
-  const makeService = () =>
-    new TelemetryService({
+  const query = jest.fn();
+  const transaction = jest.fn();
+  const makeService = () => {
+    const service = new TelemetryService({
+      $transaction: transaction,
       $executeRawUnsafe: execute,
       playbackEvent: { create },
     } as never);
+    return {
+      recordPlayback: (
+        data: Parameters<TelemetryService["recordPlayback"]>[0],
+      ) => service.recordPlayback(data, "valid-key"),
+      recordPlaybackBatch: (
+        data: Parameters<TelemetryService["recordPlaybackBatch"]>[0],
+      ) => service.recordPlaybackBatch(data, "valid-key"),
+    };
+  };
 
   beforeEach(() => {
     jest.resetAllMocks();
     execute.mockResolvedValue(1);
+    query.mockImplementation(async (parts: TemplateStringsArray) => {
+      const sql = parts.join("?");
+      return sql.includes("public.devices")
+        ? [{ authToken: "valid-key" }]
+        : [{ id: "VIDEO-1" }];
+    });
+    transaction.mockImplementation(
+      async (callback: (tx: unknown) => Promise<unknown>) =>
+        callback({ $queryRaw: query, $executeRawUnsafe: execute }),
+    );
   });
 
   it("persists validated END as the canonical verified play_confirm", async () => {
@@ -213,5 +235,50 @@ describe("TelemetryService canonical verified Proof of Play", () => {
     expect(execute).toHaveBeenCalledTimes(1);
     expect(execute.mock.calls[0].slice(1)).toHaveLength(700);
     expect(execute.mock.calls[0][2]).toBe("play_confirm");
+  });
+
+  it("rejects a changed device credential before any canonical write", async () => {
+    query.mockResolvedValueOnce([{ authToken: "rotated-key" }]);
+    const event = {
+      deviceId: "TAD-DEVICE",
+      videoId: "VIDEO-1",
+      eventType: "END" as const,
+      verified: true,
+    };
+    await expect(makeService().recordPlayback(event)).rejects.toThrow(
+      "PLAYBACK_AUTHORITY_CHANGED",
+    );
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it("rejects a campaign that is no longer active inside the transaction", async () => {
+    query.mockResolvedValueOnce([{ authToken: "valid-key" }]);
+    query.mockResolvedValueOnce([]);
+    const event = {
+      deviceId: "TAD-DEVICE",
+      videoId: "VIDEO-1",
+      eventType: "END" as const,
+    };
+    await expect(makeService().recordPlaybackBatch([event])).rejects.toThrow(
+      "PLAYBACK_AUTHORITY_CHANGED",
+    );
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it("locks device then video and campaign before the canonical write", async () => {
+    const event = {
+      deviceId: "TAD-DEVICE",
+      videoId: "VIDEO-1",
+      eventType: "END" as const,
+    };
+    await makeService().recordPlaybackBatch([event]);
+    expect(transaction).toHaveBeenCalledTimes(1);
+    expect(query.mock.calls[0][0].join("?")).toContain("FOR SHARE");
+    expect(query.mock.calls[1][0].join("?")).toContain("FOR SHARE OF v, c");
+    expect(query.mock.invocationCallOrder[1]).toBeLessThan(
+      execute.mock.invocationCallOrder[0],
+    );
   });
 });

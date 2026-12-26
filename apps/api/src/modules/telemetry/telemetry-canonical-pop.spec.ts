@@ -147,47 +147,71 @@ describe("TelemetryService canonical verified Proof of Play", () => {
     expect(execute.mock.calls[0][9]).toBe("play_confirm");
   });
 
-  it("does not send a full receipt when the SQL write fails and fallback only handles one canonical slot", async () => {
-    execute.mockRejectedValueOnce(new Error("synthetic SQL error"));
-    create.mockResolvedValueOnce({ id: "event-1" });
-    const result = await makeService().recordPlaybackBatch([
+  it("rejects the whole batch on an unknown SQL outcome without fallback", async () => {
+    const failure = new Error("synthetic SQL error");
+    execute.mockRejectedValueOnce(failure);
+    const batch = [
       {
         deviceId: "TAD-DEVICE",
         videoId: "VIDEO-1",
-        eventType: "START",
+        eventType: "START" as const,
         clientTimestamp: "2026-11-19T17:00:05.000Z",
       },
       {
         deviceId: "TAD-DEVICE",
         videoId: "VIDEO-1",
-        eventType: "END",
+        eventType: "END" as const,
         clientTimestamp: "2026-11-19T17:00:35.000Z",
       },
-    ]);
-    expect(create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ eventType: "play_confirm" }),
-    });
-    expect(result.processed).toBe(1);
-    // The player must retain the original 2 events until full receipt.
-    expect(result.processed).not.toBe(2);
+    ];
+    const pending = makeService().recordPlaybackBatch(batch);
+    await expect(pending).rejects.toBe(failure);
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(create).not.toHaveBeenCalled();
   });
 
-  it("preserves the canonical type in the ORM fallback when raw SQL fails", async () => {
-    execute.mockRejectedValueOnce(new Error("synthetic DB SQL failure"));
-    create.mockResolvedValueOnce({ id: "event-1" });
-
-    await makeService().recordPlayback({
+  it("does not fall back to a different timestamp on single-event failure", async () => {
+    const failure = new Error("synthetic DB SQL failure");
+    execute.mockRejectedValueOnce(failure);
+    const event = {
       deviceId: "TAD-DEVICE",
       videoId: "VIDEO-1",
-      eventType: "END",
+      eventType: "END" as const,
       verified: true,
-    });
+    };
+    await expect(makeService().recordPlayback(event)).rejects.toBe(failure);
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(create).not.toHaveBeenCalled();
+  });
 
-    expect(create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        eventType: "play_confirm",
-        verified: true,
-      }),
-    });
+  it("uses one statement across the previous 100-event chunk boundary", async () => {
+    const start = new Date("2026-11-19T17:00:05.000Z").getTime();
+    const batch = Array.from({ length: 200 }, (_, i) => ({
+      deviceId: "TAD-DEVICE",
+      videoId: "VIDEO-1",
+      eventType: "START" as const,
+      clientTimestamp: new Date(start + i * 60_000).toISOString(),
+    }));
+    const result = await makeService().recordPlaybackBatch(batch);
+    expect(result).toEqual({ processed: 200, rejected: 0 });
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(execute.mock.calls[0].slice(1)).toHaveLength(1400);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("collapses the same slot even across the previous chunk boundary", async () => {
+    const start = new Date("2026-11-19T17:00:05.000Z").getTime();
+    const batch = Array.from({ length: 100 }, (_, i) => ({
+      deviceId: "TAD-DEVICE",
+      videoId: "VIDEO-1",
+      eventType: "START" as "START" | "END",
+      clientTimestamp: new Date(start + i * 60_000).toISOString(),
+    }));
+    batch.push({ ...batch[0], eventType: "END" });
+    const result = await makeService().recordPlaybackBatch(batch);
+    expect(result).toEqual({ processed: 101, rejected: 0 });
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(execute.mock.calls[0].slice(1)).toHaveLength(700);
+    expect(execute.mock.calls[0][2]).toBe("play_confirm");
   });
 });

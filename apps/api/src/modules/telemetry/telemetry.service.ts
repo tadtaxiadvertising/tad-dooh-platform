@@ -216,7 +216,6 @@ export class TelemetryService {
     verified?: boolean;
     clientTimestamp?: string;
   }) {
-    // The fallback catch block must use the same trusted normalization.
     const eventType =
       data.eventType === "END" ? "play_confirm" : data.eventType;
     try {
@@ -257,32 +256,10 @@ export class TelemetryService {
 
       return { success: true, verified: data.verified ?? false };
     } catch (err) {
-      this.logger.error(
-        `Failed to record playback event for device ${data.deviceId}`,
-        err,
-      );
-      // Fallback to Prisma ORM if raw SQL fails (e.g., dedup constraint not yet applied)
-      try {
-        return await this.prisma.playbackEvent.create({
-          data: {
-            deviceId: data.deviceId,
-            videoId: data.videoId,
-            eventType,
-            lat: data.lat,
-            lng: data.lng,
-            timestamp: data.clientTimestamp
-              ? new Date(data.clientTimestamp)
-              : new Date(),
-            verified: data.verified ?? false,
-          },
-        });
-      } catch (fallbackErr) {
-        this.logger.error(
-          `Fallback playback insert also failed for device ${data.deviceId}`,
-          fallbackErr,
-        );
-        throw fallbackErr;
-      }
+      // An unknown SQL outcome must not trigger a second write with a
+      // different timestamp or conflict policy. Retain the client event.
+      this.logger.error("Canonical playback write failed.");
+      throw err;
     }
   }
 
@@ -299,107 +276,78 @@ export class TelemetryService {
       throw new BadRequestException("PLAYBACK_BATCH_TOO_LARGE");
     }
 
-    let processed = 0;
-    let rejected = 0;
-
-    // Process in chunks
-    for (let offset = 0; offset < events.length; offset += CHUNK_SIZE) {
-      const chunk = events.slice(offset, offset + CHUNK_SIZE);
-
-      // PostgreSQL cannot update the same unique key twice within one
-      // INSERT ... ON CONFLICT statement. Collapse START + END in the same
-      // minute, giving authenticated END (the billable completion) priority.
-      // All original events are acknowledged when their canonical minute
-      // slot is handled or is already present (idempotent retry).
-      const canonical = new Map<
-        string,
-        { event: (typeof chunk)[number]; timestamp: Date; eventType: string }
-      >();
-      for (const event of chunk) {
-        const timestamp = event.clientTimestamp
-          ? new Date(event.clientTimestamp)
-          : new Date();
-        const eventType =
-          event.eventType === "END" ? "play_confirm" : event.eventType;
-        const minuteKey = JSON.stringify([
-          event.deviceId,
-          event.videoId,
-          Math.floor(timestamp.getTime() / 60_000),
-        ]);
-        const previous = canonical.get(minuteKey);
-        if (
-          !previous ||
-          (eventType === "play_confirm" &&
-            previous.eventType !== "play_confirm")
-        ) {
-          canonical.set(minuteKey, { event, timestamp, eventType });
-        }
-      }
-
-      const values: string[] = [];
-      const params: Array<string | number | Date | boolean | null> = [];
-      for (const { event, timestamp, eventType } of canonical.values()) {
-        const base = params.length;
-        values.push(
-          `(gen_random_uuid(), $${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5}, date_trunc('minute', $${base + 6}::timestamp), false, $${base + 7})`,
-        );
-        params.push(
-          event.deviceId,
-          eventType,
-          event.videoId,
-          event.lat ?? null,
-          event.lng ?? null,
-          timestamp,
-          true, // END is only canonicalized after the controller validates the tablet key.
-        );
-      }
-
-      try {
-        await this.prisma.$executeRawUnsafe(
-          `INSERT INTO playback_events (id, device_id, event_type, video_id, lat, lng, timestamp, is_simulated, verified)
-           VALUES ${values.join(", ")}
-           ON CONFLICT (device_id, video_id, timestamp)
-           DO UPDATE SET
-             event_type = EXCLUDED.event_type,
-             verified = EXCLUDED.verified
-           WHERE EXCLUDED.event_type = 'play_confirm'
-             AND (playback_events.event_type <> 'play_confirm'
-               OR playback_events.verified = false)`,
-          ...params,
-        );
-        // A successful statement handled every unique slot, including
-        // already-recorded duplicates. Do not leave legitimate offline
-        // retries stuck just because no new row was inserted.
-        processed += chunk.length;
-      } catch (err) {
-        this.logger.error(
-          `Batch playback chunk failed at offset ${offset}: ${err.message}`,
-        );
-        // Fallback: insert individually via Prisma ORM
-        for (const { event, timestamp, eventType } of canonical.values()) {
-          try {
-            await this.prisma.playbackEvent.create({
-              data: {
-                deviceId: event.deviceId,
-                videoId: event.videoId,
-                eventType,
-                lat: event.lat,
-                lng: event.lng,
-                timestamp,
-                verified: true,
-              },
-            });
-            processed++;
-          } catch {
-            rejected++;
-          }
-        }
+    // At most 200 events * 7 parameters. One bounded SQL statement is
+    // atomic and avoids partial commits or duplicate writes on fallback.
+    // Preserve the existing minute-slot billing policy; this is not an
+    // individual event receipt or historical eligibility decision.
+    const canonical = new Map<
+      string,
+      { event: (typeof events)[number]; timestamp: Date; eventType: string }
+    >();
+    const receivedAt = new Date();
+    for (const event of events) {
+      const timestamp = event.clientTimestamp
+        ? new Date(event.clientTimestamp)
+        : receivedAt;
+      const eventType =
+        event.eventType === "END" ? "play_confirm" : event.eventType;
+      const minuteKey = JSON.stringify([
+        event.deviceId,
+        event.videoId,
+        Math.floor(timestamp.getTime() / 60_000),
+      ]);
+      const previous = canonical.get(minuteKey);
+      if (
+        !previous ||
+        (eventType === "play_confirm" && previous.eventType !== "play_confirm")
+      ) {
+        canonical.set(minuteKey, { event, timestamp, eventType });
       }
     }
 
-    this.logger.log(
-      `✅ Playback batch: ${processed} processed, ${rejected} rejected (duplicates/errors)`,
+    const values: string[] = [];
+    const params: Array<string | number | Date | boolean | null> = [];
+    // Consistent key order reduces conflicting lock acquisition across
+    // overlapping batches. Do not change the canonical event selection.
+    const ordered = [...canonical.entries()].sort(([a], [b]) =>
+      a < b ? -1 : a > b ? 1 : 0,
     );
-    return { processed, rejected };
+    for (const [, { event, timestamp, eventType }] of ordered) {
+      const base = params.length;
+      values.push(
+        `(gen_random_uuid(), $${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5}, date_trunc('minute', $${base + 6}::timestamp), false, $${base + 7})`,
+      );
+      params.push(
+        event.deviceId,
+        eventType,
+        event.videoId,
+        event.lat ?? null,
+        event.lng ?? null,
+        timestamp,
+        true,
+      );
+    }
+
+    try {
+      await this.prisma.$executeRawUnsafe(
+        `INSERT INTO playback_events (id, device_id, event_type, video_id, lat, lng, timestamp, is_simulated, verified)
+         VALUES ${values.join(", ")}
+         ON CONFLICT (device_id, video_id, timestamp)
+         DO UPDATE SET
+           event_type = EXCLUDED.event_type,
+           verified = EXCLUDED.verified
+         WHERE EXCLUDED.event_type = 'play_confirm'
+           AND (playback_events.event_type <> 'play_confirm'
+             OR playback_events.verified = false)`,
+        ...params,
+      );
+    } catch (err) {
+      this.logger.error("Canonical playback batch write failed.");
+      throw err;
+    }
+
+    // Only a successful atomic canonical statement acknowledges the batch.
+    // Already-present minute slots remain idempotent under the legacy policy.
+    return { processed: events.length, rejected: 0 };
   }
 }

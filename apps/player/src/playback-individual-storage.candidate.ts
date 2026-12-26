@@ -57,8 +57,7 @@ function validScope(scope: PlaybackReceiptScope): boolean {
 
 function coordinate(value: number | null, max: number): boolean {
   return (
-    value === null ||
-    (Number.isFinite(value) && value >= -max && value <= max)
+    value === null || (Number.isFinite(value) && value >= -max && value <= max)
   );
 }
 
@@ -208,7 +207,10 @@ export async function readIndividualPlayback(
         const request = tx
           .objectStore(storeName)
           .index(scopeIndex)
-          .getAll(IDBKeyRange.only([bound.deviceRowId, bound.generation]), limit);
+          .getAll(
+            IDBKeyRange.only([bound.deviceRowId, bound.generation]),
+            limit,
+          );
         tx.oncomplete = () => resolve(request.result);
         tx.onabort = () => reject(new Error("POP_INDIVIDUAL_READ_FAILED"));
         tx.onerror = () => reject(new Error("POP_INDIVIDUAL_READ_FAILED"));

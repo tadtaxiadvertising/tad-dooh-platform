@@ -61,7 +61,7 @@ jobs:
               echo "TAD_OPS002_NATIVE_END mode=$mode fixture=$fixture exit=$rc"
               if [ "$rc" -ne 0 ]; then failures=$((failures+1)); fi
               while IFS= read -r name; do
-                [[ "$name" =~ ^tad-(payment-evidence|finance-payroll|fin003-generation)-[a-f0-9-]{36}$ ]] || continue
+                [[ "$name" =~ ^tad-(payment-prisma|finance-payroll|fin003-generation)-[a-f0-9-]{36}$ ]] || continue
                 docker rm -f "$name"
               done < <(docker ps -a --format '{{.Names}}')
             done

@@ -37,8 +37,8 @@ export class PlaybackQueue {
     // cae/revive con frecuencia y no debemos esperar el timer largo antes
     // de entregar los Proofs of Play pendientes.
     this.disposeOnlineListener = attachNetworkListener(window, "online", () => {
-      this.flushQueue().catch((err) => {
-        console.error("[PlaybackQueue] Flush on reconnect error:", err);
+      this.flushQueue().catch(() => {
+        console.warn("[PlaybackQueue] Flush on reconnect unavailable.");
       });
     });
   }
@@ -76,12 +76,21 @@ export class PlaybackQueue {
     // Fetch a bounded batch rather than loading or deleting the full queue.
     // The remaining events stay durably queued until a later confirmed ACK.
     const batchSize = Math.max(1, Math.floor(env.PLAYBACK_QUEUE_MAX_SIZE));
-    const events = await new Promise<PlaybackEvent[]>((resolve) => {
+    const events = await new Promise<PlaybackEvent[]>((resolve, reject) => {
       const tx = db.transaction(QUEUE_STORE, "readonly");
-      const store = tx.objectStore(QUEUE_STORE);
-      const req = store.getAll(undefined, batchSize);
-      req.onsuccess = () => resolve(req.result || []);
-      req.onerror = () => resolve([]);
+      tx.onabort = () => reject(new Error("PLAYBACK_QUEUE_READ_ABORTED"));
+      tx.onerror = () => reject(new Error("PLAYBACK_QUEUE_READ_FAILED"));
+      const req = tx.objectStore(QUEUE_STORE).getAll(undefined, batchSize);
+      req.onerror = () => reject(new Error("PLAYBACK_QUEUE_READ_FAILED"));
+      // Request success is not transaction success. A read failure is not
+      // an empty queue, and must never authorize delivery or ACK cleanup.
+      tx.oncomplete = () => {
+        if (!Array.isArray(req.result)) {
+          reject(new Error("PLAYBACK_QUEUE_READ_INVALID"));
+          return;
+        }
+        resolve(req.result);
+      };
     });
 
     if (events.length === 0) return { sent: 0, failed: 0 };
@@ -147,8 +156,8 @@ export class PlaybackQueue {
 
   private startFlushLoop(): void {
     this.flushTimer = setInterval(() => {
-      this.flushQueue().catch((err) => {
-        console.error("[PlaybackQueue] Flush error:", err);
+      this.flushQueue().catch(() => {
+        console.warn("[PlaybackQueue] Periodic flush unavailable.");
       });
     }, env.PLAYBACK_FLUSH_INTERVAL_MS);
   }

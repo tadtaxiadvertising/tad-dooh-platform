@@ -419,7 +419,9 @@ export class SyncManager {
         this.isOnline = true;
         console.log("[SyncManager] Network online — triggering immediate sync");
         this.executeFullSync();
-        this.playbackQueue.flushQueue();
+        this.playbackQueue.flushQueue().catch(() => {
+          console.warn("[SyncManager] Playback queue flush unavailable.");
+        });
       }),
       attachNetworkListener(window, "offline", () => {
         this.isOnline = false;

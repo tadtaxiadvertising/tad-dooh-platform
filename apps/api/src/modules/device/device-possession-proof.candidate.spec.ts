@@ -104,7 +104,13 @@ describe("unwired device possession proof candidate", () => {
 
   it("rejects expired, future-issued and oversized challenges", () => {
     const expiry = challenge.expiresAtMs;
-    const accepted = check(challenge, fingerprint, undefined, signature, expiry);
+    const accepted = check(
+      challenge,
+      fingerprint,
+      undefined,
+      signature,
+      expiry,
+    );
     expect(accepted).toBe(false);
     expect(check({ ...challenge, issuedAtMs: now + 1 })).toBe(false);
     expect(check({ ...challenge, expiresAtMs: now + 600_000 })).toBe(false);

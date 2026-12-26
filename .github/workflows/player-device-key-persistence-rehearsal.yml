@@ -1,0 +1,25 @@
+name: Player device key persistence rehearsal
+on:
+  push:
+    branches: [validation/player-device-key-persistence-20261225]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter tad-player exec tsc --noEmit
+      - run: pnpm --filter driver exec playwright install --with-deps chromium
+      - run: node scripts/player-device-key-persistence-rehearsal.cjs

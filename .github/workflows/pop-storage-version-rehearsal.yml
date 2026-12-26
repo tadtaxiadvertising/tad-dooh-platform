@@ -1,7 +1,7 @@
 name: Player storage version compatibility rehearsal
 on:
   push:
-    branches: [validation/pop-storage-version-compat-20261225, validation/pop-rollback-preflight-20261225]
+    branches: [validation/pop-storage-version-compat-20261225, validation/pop-rollback-preflight-20261225, validation/pop-read-failure-containment-20261226]
 permissions:
   contents: read
 jobs:
@@ -24,3 +24,4 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter driver exec playwright install --with-deps chromium
       - run: node scripts/pop-storage-version-rehearsal.cjs
+      - run: node scripts/pop-read-failure-containment-rehearsal.cjs

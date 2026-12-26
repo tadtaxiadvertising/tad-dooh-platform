@@ -188,7 +188,9 @@ async function initPlayer(): Promise<void> {
     if (!document.hidden) {
       console.log("[TAD Player] Tab visible — triggering sync");
       syncManager.executeFullSync();
-      playbackQueue.flushQueue();
+      playbackQueue.flushQueue().catch(() => {
+        console.warn("[TAD Player] Playback queue flush unavailable.");
+      });
       kioskBridge.screenOn().catch(() => {});
     }
   });

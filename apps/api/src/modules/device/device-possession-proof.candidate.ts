@@ -1,16 +1,20 @@
 import { createHash, createPublicKey, verify } from "node:crypto";
 
-export type DevicePossessionChallenge = Readonly<{
-  challengeId: string;
+type BoundChallenge = Readonly<{
   deviceRowId: string;
   authSubject: string;
   driverId: string;
-  generation: string;
   nonce: string;
   keyFingerprint: string;
   issuedAtMs: number;
   expiresAtMs: number;
 }>;
+
+export type DevicePossessionChallenge = BoundChallenge &
+  Readonly<{ challengeId: string; generation: string }>;
+
+export type DeviceFirstKeyChallenge = BoundChallenge &
+  Readonly<{ approvalId: string }>;
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const hex = /^[0-9a-f]{64}$/;
@@ -66,15 +70,89 @@ export function verifyDevicePossession(
   try {
     if (
       !isUuid(challenge.challengeId) ||
+      typeof challenge.generation !== "string" ||
+      !/^[1-9][0-9]{0,18}$/.test(challenge.generation) ||
+      BigInt(challenge.generation) > 9223372036854775807n ||
+      BigInt(challenge.generation).toString() !== challenge.generation
+    ) {
+      return false;
+    }
+    return verifyBoundSignature(
+      challenge,
+      authorizedFingerprint,
+      publicKeySpki,
+      signature,
+      nowMs,
+      possessionChallengeBytes(challenge),
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** First enrollment is not a rotation and has no existing generation. */
+export function firstKeyChallengeBytes(
+  challenge: DeviceFirstKeyChallenge,
+): Buffer {
+  return Buffer.from(
+    JSON.stringify([
+      "TAD-DEVICE-FIRST-KEY-V1",
+      challenge.approvalId,
+      challenge.deviceRowId,
+      challenge.authSubject,
+      challenge.driverId,
+      challenge.nonce,
+      challenge.keyFingerprint,
+      challenge.issuedAtMs,
+      challenge.expiresAtMs,
+    ]),
+    "utf8",
+  );
+}
+
+/**
+ * Unwired first-key proof. The expected fingerprint and immutable approval
+ * must originate in an independently authorized enrollment ceremony.
+ * Verification alone cannot authorize the first-key database mutation.
+ */
+export function verifyDeviceFirstKey(
+  challenge: DeviceFirstKeyChallenge,
+  authorizedFingerprint: string,
+  publicKeySpki: string,
+  signature: string,
+  nowMs: number,
+): boolean {
+  try {
+    if (!isUuid(challenge.approvalId)) return false;
+    return verifyBoundSignature(
+      challenge,
+      authorizedFingerprint,
+      publicKeySpki,
+      signature,
+      nowMs,
+      firstKeyChallengeBytes(challenge),
+    );
+  } catch {
+    return false;
+  }
+}
+
+function verifyBoundSignature(
+  challenge: BoundChallenge,
+  authorizedFingerprint: string,
+  publicKeySpki: string,
+  signature: string,
+  nowMs: number,
+  signedBytes: Buffer,
+): boolean {
+  try {
+    if (
       !isUuid(challenge.deviceRowId) ||
       !isUuid(challenge.authSubject) ||
       typeof challenge.driverId !== "string" ||
       challenge.driverId.length === 0 ||
       challenge.driverId.length > 128 ||
       challenge.driverId.trim() !== challenge.driverId ||
-      typeof challenge.generation !== "string" ||
-      !/^[1-9][0-9]{0,18}$/.test(challenge.generation) ||
-      BigInt(challenge.generation) > 9223372036854775807n ||
       !canonicalBytes(challenge.nonce, 32) ||
       typeof authorizedFingerprint !== "string" ||
       !hex.test(authorizedFingerprint) ||
@@ -106,7 +184,7 @@ export function verifyDevicePossession(
 
     return verify(
       "sha256",
-      possessionChallengeBytes(challenge),
+      signedBytes,
       { key, dsaEncoding: "ieee-p1363" },
       proof,
     );

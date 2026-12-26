@@ -1,0 +1,34 @@
+name: Player individual playback identity rehearsal
+on:
+  push:
+    branches: [validation/pop-individual-event-identity-20261226]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact CI format check
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=apps/player/src/playback-individual-storage.candidate.ts
+          if ! pnpm dlx prettier@3.9.10 --check "$file"; then
+            pnpm dlx prettier@3.9.10 "$file" > "$RUNNER_TEMP/formatted.ts"
+            diff -u "$file" "$RUNNER_TEMP/formatted.ts" || test "$?" -eq 1
+            exit 1
+          fi
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter tad-player exec tsc --noEmit
+      - run: pnpm --filter driver exec playwright install --with-deps chromium
+      - run: node scripts/player-pop-individual-identity-rehearsal.cjs

@@ -76,10 +76,7 @@ function valid(event: IndividualPlaybackEvent): boolean {
   );
 }
 
-function same(
-  a: IndividualPlaybackEvent,
-  b: IndividualPlaybackEvent,
-): boolean {
+function same(a: IndividualPlaybackEvent, b: IndividualPlaybackEvent): boolean {
   return (
     a.deviceRowId === b.deviceRowId &&
     a.generation === b.generation &&

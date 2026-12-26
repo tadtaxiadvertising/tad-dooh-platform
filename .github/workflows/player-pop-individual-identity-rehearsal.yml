@@ -18,6 +18,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Exact CI format check
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=apps/player/src/playback-individual-storage.candidate.ts
+          if ! pnpm dlx prettier@3.9.10 --check "$file"; then
+            pnpm dlx prettier@3.9.10 "$file" > "$RUNNER_TEMP/formatted.ts"
+            diff -u "$file" "$RUNNER_TEMP/formatted.ts" || test "$?" -eq 1
+            exit 1
+          fi
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter tad-player exec tsc --noEmit
       - run: pnpm --filter driver exec playwright install --with-deps chromium

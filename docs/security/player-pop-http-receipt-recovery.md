@@ -25,3 +25,17 @@ Fixture authentication is not real device authentication. Future adapter
 must supply scope from verified credentials and enforce request quotas.
 Conflict starvation, backlog scheduling, old generation reconciliation,
 physical Android storage and 10x load certification remain open.
+
+## Transport retry characterization
+
+Run 52019424377 passed general CI and Docker but failed the dedicated
+assertion that the last dropped response must be RECEIVED_NEW. The local
+queue and database count assertions had already passed; the last response
+was RECEIVED_REPLAY. A transparent transport retry is a hypothesis, not
+an established browser implementation detail. The fixture now records
+all committed dropped exchanges. It requires one initial NEW result,
+exact original request and receipt fields on every exchange, REPLAY on
+all subsequent exchanges, unchanged queue and exact database counts.
+Each later response fault must reach the committed adapter and return
+only replay statuses internally before local rejection is checked.
+No change to the player coordinator, API, storage or acceptance criteria.

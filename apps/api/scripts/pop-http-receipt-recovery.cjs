@@ -81,6 +81,7 @@ async function main() {
     const token=randomBytes(32).toString("hex");
     let mode="normal", requests=0;
     const statuses=[];
+    const dropped=[];
     const send=(res,status,value)=>{
       res.writeHead(status,{"Content-Type":"application/json","Cache-Control":"no-store"});
       res.end(JSON.stringify(value));
@@ -116,22 +117,24 @@ async function main() {
           chunks.push(chunk);
         }
         const events=JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        const requestMode=mode;
         const result=await adapter.receive(trustedScope,events);
         statuses.push(result.receipts.map(r=>r.status));
-        if(mode==="drop"){
+        if(requestMode==="drop"){
           // The adapter has returned only after the real database commit.
+          dropped.push({events,receipts:result.receipts});
           res.destroy();return;
         }
-        if(mode==="error"){send(res,503,result);return;}
-        if(mode==="malformed"){
+        if(requestMode==="error"){send(res,503,result);return;}
+        if(requestMode==="malformed"){
           res.writeHead(200,{"Content-Type":"application/json"});
           res.end("{");return;
         }
-        if(mode==="oversized"){
+        if(requestMode==="oversized"){
           res.writeHead(200,{"Content-Type":"application/json"});
           res.end(" ".repeat(1024*1024+1));return;
         }
-        if(mode==="mismatch"){
+        if(requestMode==="mismatch"){
           send(res,200,{...result,receipts:result.receipts.map(r=>({...r,event:{...r.event,videoId:"wrong"}}))});return;
         }
         send(res,200,result);
@@ -200,13 +203,26 @@ async function main() {
     await assert.rejects(flush());
     assert.deepEqual(await read(),pending);
     assert.equal(await count(),"4");
-    assert.deepEqual(statuses.at(-1),["RECEIVED_NEW","RECEIVED_NEW"]);
+    // A transport may retry the POST after a connection reset. Require the
+    // first committed attempt to be new, every later one an exact replay,
+    // and every request/receipt to cover precisely the original sent batch.
+    assert.ok(dropped.length>=1,"No committed response was dropped");
+    for(const [index,attempt] of dropped.entries()){
+      assert.deepEqual(attempt.events,pending);
+      assert.deepEqual(attempt.receipts.map(r=>r.status),Array(2).fill(index===0?"RECEIVED_NEW":"RECEIVED_REPLAY"));
+      assert.deepEqual(attempt.receipts.map(r=>r.event),pending);
+    }
+    console.log("TAD_POP_HTTP_DROP_COMMITTED_ATTEMPTS="+dropped.length);
     await browser.close();browser=undefined;
     await launch();
     assert.deepEqual(await read(),pending);
     for(const bad of ["error","malformed","oversized","mismatch"]){
       mode=bad;
+      const beforeBad=statuses.length;
       await assert.rejects(flush());
+      assert.ok(statuses.length>beforeBad,"Response fault did not reach committed adapter: "+bad);
+      assert.ok(statuses.slice(beforeBad).every(values=>values.length===2&&values.every(value=>value==="RECEIVED_REPLAY")));
+      console.log("TAD_POP_HTTP_REJECTED_MODE="+bad);
       assert.deepEqual(await read(),pending);
       assert.equal(await count(),"4");
     }

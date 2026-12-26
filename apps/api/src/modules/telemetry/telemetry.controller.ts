@@ -20,6 +20,17 @@ import { PrismaService } from "../prisma/prisma.service";
 import type { AuthUser } from "../auth/auth.types";
 import { Roles, UserRole } from "../auth/decorators/roles.decorator";
 
+// HTTP JSON does not enforce TypeScript field types. A null video ID can
+// evade a nullable database unique key, so reject malformed identifiers.
+function isPlaybackIdentifier(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= 256 &&
+    value.trim() === value
+  );
+}
+
 @Controller("telemetry")
 export class TelemetryController {
   private readonly logger = new Logger(TelemetryController.name);
@@ -126,8 +137,15 @@ export class TelemetryController {
       return { success: false, reason: "EVENT_TYPE_INVALID" };
     }
 
+    if (
+      !isPlaybackIdentifier(payload.deviceId) ||
+      !isPlaybackIdentifier(payload.videoId)
+    ) {
+      return { success: false, reason: "PLAYBACK_IDENTIFIER_INVALID" };
+    }
+
     // X-Tablet-Key is REQUIRED for playback events
-    if (!tabletKey) {
+    if (typeof tabletKey !== "string" || !tabletKey) {
       this.logger.warn(
         `⚠️ Playback rejected: missing X-Tablet-Key for deviceId=${payload.deviceId}`,
       );
@@ -135,21 +153,6 @@ export class TelemetryController {
         success: false,
         reason: "TABLET_KEY_MISSING",
         message: "X-Tablet-Key header is required for playback events",
-      };
-    }
-
-    // Rate limiting: check per-deviceId burst
-    const rateLimitOk = await this.telemetryService.checkPlaybackRateLimit(
-      payload.deviceId,
-    );
-    if (!rateLimitOk) {
-      this.logger.warn(
-        `⚠️ Rate limit exceeded for deviceId=${payload.deviceId}`,
-      );
-      return {
-        success: false,
-        reason: "RATE_LIMITED",
-        message: "Max 60 playback events per minute per device",
       };
     }
 
@@ -219,6 +222,21 @@ export class TelemetryController {
       };
     }
 
+    // Only an authenticated, valid event may consume the tablet's quota.
+    const rateLimitOk = await this.telemetryService.checkPlaybackRateLimit(
+      payload.deviceId,
+    );
+    if (!rateLimitOk) {
+      this.logger.warn(
+        `⚠️ Rate limit exceeded for deviceId=${payload.deviceId}`,
+      );
+      return {
+        success: false,
+        reason: "RATE_LIMITED",
+        message: "Max 60 playback events per minute per device",
+      };
+    }
+
     return this.telemetryService.recordPlayback({
       ...payload,
       verified: true,
@@ -255,7 +273,7 @@ export class TelemetryController {
     }
 
     // X-Tablet-Key is REQUIRED for playback-batch events
-    if (!tabletKey) {
+    if (typeof tabletKey !== "string" || !tabletKey) {
       this.logger.warn(`⚠️ Playback-batch rejected: missing X-Tablet-Key`);
       return {
         success: false,
@@ -266,7 +284,7 @@ export class TelemetryController {
 
     // Validate deviceId for the batch (all events assumed from same device)
     const deviceId = payload[0]?.deviceId;
-    if (!deviceId) {
+    if (!isPlaybackIdentifier(deviceId)) {
       return { success: false, reason: "MISSING_DEVICE_ID" };
     }
 
@@ -282,6 +300,10 @@ export class TelemetryController {
       )
     ) {
       return { success: false, reason: "EVENT_TYPE_INVALID" };
+    }
+
+    if (payload.some((event) => !isPlaybackIdentifier(event.videoId))) {
+      return { success: false, reason: "PLAYBACK_IDENTIFIER_INVALID" };
     }
 
     const deviceValid = await this.telemetryService.validateDevice(deviceId);
@@ -320,19 +342,6 @@ export class TelemetryController {
       }
     }
 
-    // Rate limit check for the batch
-    const rateLimitOk = await this.telemetryService.checkPlaybackRateLimit(
-      deviceId,
-      payload.length,
-    );
-    if (!rateLimitOk) {
-      return {
-        success: false,
-        reason: "RATE_LIMITED",
-        message: "Max 60 playback events per minute per device",
-      };
-    }
-
     // Validate timestamps for each event in batch
     const now = new Date();
     const fiveMinAgo = new Date(now.getTime() - 5 * 60 * 1000);
@@ -355,6 +364,19 @@ export class TelemetryController {
           message: "Event timestamp outside 5-minute acceptance window",
         };
       }
+    }
+
+    // Rate limit check for the batch
+    const rateLimitOk = await this.telemetryService.checkPlaybackRateLimit(
+      deviceId,
+      payload.length,
+    );
+    if (!rateLimitOk) {
+      return {
+        success: false,
+        reason: "RATE_LIMITED",
+        message: "Max 60 playback events per minute per device",
+      };
     }
 
     const result = await this.telemetryService.recordPlaybackBatch(payload);

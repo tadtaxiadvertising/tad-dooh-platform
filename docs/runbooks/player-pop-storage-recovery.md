@@ -12,6 +12,28 @@ record exists. Forward recovery with the compatible helper drained the
 synthetic fixture. This is NOT certification of an old binary, actual server
 ACKs, financial reconciliation, service worker transitions or a physical tablet.
 
+## Read-failure recovery review (#1094)
+
+Exact reviewed queue blob: `f12ccc729f7ea6bf432c0de6abce50e5c2ddd87e`.
+The storage blob remains `f31e8f6fc946d555cf9ed717df0c7669c26b8509`. PR #1094 head
+`f26b38b542c7debdc75031615e66a2ca7b7e92c7` and merge
+`7c8793561f6ba50c178871b6666613ae0e1414c2` have those same source blobs.
+
+- Dedicated Chromium [51977630851](https://github.com/tadtaxiadvertising/tad-dooh-platform/actions/runs/51977630851):
+  mixed storage and read-failure containment markers PASS. Injected read
+  failures preserve three events and send zero HTTP requests; recovery drains
+  two then one against synthetic ACKs.
+- Quality [51977653315](https://github.com/tadtaxiadvertising/tad-dooh-platform/actions/runs/51977653315)
+  and Docker [51977653294](https://github.com/tadtaxiadvertising/tad-dooh-platform/actions/runs/51977653294): success on reviewed head.
+- The former reviewed queue blob `356f14dd3a8ffd4ad363e05d8f05e91e724d8d5a` is now
+  explicitly retired because it could interpret read failure as an empty queue.
+  Do not select it as rollback. This retirement is operational policy, not
+  a claim that its storage format is incompatible.
+- The refreshed preflight still returns deploymentAuthorized:false and
+  rejects unreviewed sources. Re-run both browser rehearsals and immutable
+  fixture image evidence for the new revision. The image receipt is not
+  a production registry digest or deployed artifact.
+
 ## Before release or rollback
 
 1. Identify the immutable candidate commit and its built image/bundle digest

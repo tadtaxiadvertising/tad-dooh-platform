@@ -3,17 +3,22 @@ const { execFileSync } = require("node:child_process");
 const path = require("node:path");
 
 const root = path.resolve(__dirname, "..");
-// Exact sources exercised in PR #1073 and the storage rehearsal in #1074.
+// Exact sources exercised in #1073/#1074 and the read-failure rehearsal in #1094.
 // Any change requires fresh compatibility evidence, not a bypass.
 const expected = Object.freeze({
   "apps/player/src/playback-queue-storage.ts": "f31e8f6fc946d555cf9ed717df0c7669c26b8509",
-  "apps/player/src/playback-queue.ts": "356f14dd3a8ffd4ad363e05d8f05e91e724d8d5a",
+  "apps/player/src/playback-queue.ts": "f12ccc729f7ea6bf432c0de6abce50e5c2ddd87e",
 });
 const legacyStorage = "041979d04407f4532f91be64afd04153f3ca5c12";
+const retiredQueue = "356f14dd3a8ffd4ad363e05d8f05e91e724d8d5a";
 
 function classify(blobs) {
   if (blobs["apps/player/src/playback-queue-storage.ts"] === legacyStorage) {
     return "BLOCK_LEGACY_STORAGE";
+  }
+  if (blobs["apps/player/src/playback-queue-storage.ts"] === expected["apps/player/src/playback-queue-storage.ts"] &&
+      blobs["apps/player/src/playback-queue.ts"] === retiredQueue) {
+    return "BLOCK_RETIRED_READ_FAILURE_QUEUE";
   }
   return Object.entries(expected).every(([file, hash]) => blobs[file] === hash)
     ? "SOURCE_COMPATIBILITY_MATCH"

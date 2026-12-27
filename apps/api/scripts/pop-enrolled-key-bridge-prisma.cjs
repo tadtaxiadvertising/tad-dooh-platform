@@ -64,7 +64,7 @@ const {PrismaClient}=loadPrisma();
 
 require("reflect-metadata");
 require("ts-node").register({transpileOnly:true,project:path.join(api,"tsconfig.json")});
-const {firstKeyChallengeBytes,verifyDeviceFirstKey}=require("../src/modules/device/device-possession-proof.candidate.ts");
+const {firstKeyChallengeBytes,verifyDeviceFirstKey,possessionChallengeBytes,verifyDevicePossession}=require("../src/modules/device/device-possession-proof.candidate.ts");
 const {SignedPlaybackReceiptCandidate,signedPlaybackBytes}=require("../src/modules/telemetry/playback-signed-receipt.candidate.ts");
 console.log("TAD_POP_ENROLLED_KEY_PRISMA_CLIENT_PASS");
 // Load the real receiver and Prisma once, before any fixture subprocess.
@@ -159,6 +159,92 @@ COMMIT;
   assert.deepEqual(await snapshot(),[{authority:1,receipts:1,playback:1}]);
   assert.equal(sql("SELECT count(*) FROM public.playback_events"),"0");
   console.log("TAD_POP_ENROLLED_KEY_LIFECYCLE_PASS");
+  // The initial enrollment is still immutable, but its authority is revoked.
+  // An explicitly approved new key must be proven and committed by rotation.
+  const request=randomUUID(),challengeId=randomUUID(),rotationNow=Date.now();
+  const rotation={challengeId,deviceRowId:device,authSubject:actor,driverId:driver,
+    generation:"3",nonce:randomBytes(32).toString("base64url"),keyFingerprint:other.fingerprint,
+    issuedAtMs:rotationNow,expiresAtMs:rotationNow+120000};
+  const rotationHash=hash(possessionChallengeBytes(rotation));
+  sql(`
+BEGIN;
+INSERT INTO public.fixture_rotation_approval
+VALUES (:'request'::uuid,:'device'::uuid,:'driver',:'actor',:'transcript',3,to_timestamp(:'expiry'::bigint/1000.0));
+INSERT INTO public.fixture_possession_challenge(challenge_id,request_id,nonce_hash,key_fingerprint,transcript_hash,expires_at)
+VALUES (:'challenge'::uuid,:'request'::uuid,:'nonce_hash',:'fingerprint',:'transcript',to_timestamp(:'expiry'::bigint/1000.0));
+COMMIT;
+`,{request,device,driver,actor,transcript:rotationHash,expiry:rotation.expiresAtMs,
+    challenge:challengeId,nonce_hash:hash(Buffer.from(rotation.nonce,"base64url")),fingerprint:other.fingerprint});
+  const history=client=>client.$queryRaw`SELECT generation::text AS generation,key_fingerprint AS fingerprint,source
+    FROM public.fixture_playback_verified_key_history WHERE device_row_id=${device}::uuid ORDER BY generation::bigint`;
+  const current=client=>client.$queryRaw`SELECT generation::text AS generation,key_fingerprint AS fingerprint,source
+    FROM public.fixture_playback_current_key WHERE device_row_id=${device}::uuid`;
+  const initial=[{generation:"1",fingerprint:approved.fingerprint,source:"FIRST_KEY"}];
+  const rotated={generation:"4",fingerprint:other.fingerprint,source:"ROTATION"};
+  assert.deepEqual(await history(second),initial);
+  assert.deepEqual(await current(second),[]);
+  const rotationState=()=>second.$queryRaw`SELECT a.generation::text AS generation,a.revoked_at IS NOT NULL AS revoked,
+    c.consumed_at IS NOT NULL AS consumed,
+    (SELECT count(*)::int FROM public.fixture_rotation_receipt WHERE request_id=${request}::uuid) AS receipts
+    FROM public.device_credential_authority a CROSS JOIN public.fixture_possession_challenge c
+    WHERE a.device_row_id=${device}::uuid AND c.challenge_id=${challengeId}::uuid`;
+  const before=[{generation:"3",revoked:true,consumed:false,receipts:0}];
+  assert.deepEqual(await rotationState(),before);
+  // Reconstruct immutable server approval/challenge fields; never trust a
+  // caller's expected fingerprint, actor, generation or transcript hash.
+  const stored=await second.$queryRaw`SELECT a.request_id AS request,a.device_row_id AS device,a.driver_id AS driver,
+    a.actor_id AS actor,a.expected_generation::text AS generation,a.request_hash AS "requestHash",
+    c.challenge_id AS "challengeId",c.key_fingerprint AS fingerprint,c.transcript_hash AS transcript,
+    c.nonce_hash AS "nonceHash",(extract(epoch FROM c.expires_at)*1000)::bigint AS expiry
+    FROM public.fixture_rotation_approval a JOIN public.fixture_possession_challenge c USING(request_id)
+    WHERE c.challenge_id=${challengeId}::uuid`;
+  assert.equal(stored.length,1);
+  const row=stored[0];
+  assert.equal(row.actor,actor);
+  assert.equal(row.nonceHash,hash(Buffer.from(rotation.nonce,"base64url")));
+  const bound={challengeId:row.challengeId,deviceRowId:row.device,authSubject:row.actor,
+    driverId:row.driver,generation:row.generation,nonce:rotation.nonce,keyFingerprint:row.fingerprint,
+    issuedAtMs:rotation.issuedAtMs,expiresAtMs:Number(row.expiry)};
+  const signedBytes=possessionChallengeBytes(bound);
+  assert.equal(hash(signedBytes),row.transcript);
+  assert.equal(row.transcript,row.requestHash);
+  const rotationProof=await sign(other,signedBytes);
+  assert.equal(verifyDevicePossession(bound,row.fingerprint,approved.spki,await sign(approved,signedBytes),Date.now()),false);
+  assert.deepEqual(await rotationState(),before);
+  assert.equal(verifyDevicePossession(bound,row.fingerprint,other.spki,rotationProof,Date.now()),true);
+  const consume=client=>client.$queryRaw`SELECT public.fixture_consume_verified_possession(
+    ${row.challengeId}::uuid,${row.request}::uuid,${row.actor}::uuid,${entity}::uuid,
+    ${row.device}::uuid,${row.driver},${row.requestHash},${row.fingerprint},${row.transcript}) AS status`;
+  await assert.rejects(first.$transaction(async tx=>{
+    assert.deepEqual(await consume(tx),[{status:"COMMITTED_NEW"}]);
+    assert.deepEqual(await current(tx),[rotated]);
+    assert.deepEqual(await current(second),[]);
+    assert.deepEqual(await history(second),initial);
+    throw new Error("fixture-rotation-rollback");
+  },{timeout:15000}),/fixture-rotation-rollback/);
+  assert.deepEqual(await rotationState(),before);
+  assert.deepEqual(await current(second),[]);
+  assert.deepEqual(await consume(first),[{status:"COMMITTED_NEW"}]);
+  assert.deepEqual(await consume(second),[{status:"COMMITTED_REPLAY"}]);
+  assert.deepEqual(await rotationState(),[{generation:"4",revoked:false,consumed:true,receipts:1}]);
+  assert.deepEqual(await history(second),[...initial,rotated]);
+  assert.deepEqual(await current(second),[rotated]);
+  console.log("TAD_POP_ROTATION_KEY_HISTORY_ATOMIC_PASS");
+  // Existing privileged rotation path can create a generation without proof.
+  // It must not acquire a playback binding merely because authority advanced.
+  const bareRequest=randomUUID(),bareHash=hash(Buffer.from(randomUUID()));
+  sql(`INSERT INTO public.fixture_rotation_approval VALUES
+    (:'request'::uuid,:'device'::uuid,:'driver',:'actor',:'hash',4,clock_timestamp()+interval '2 minutes')`,
+    {request:bareRequest,device,driver,actor,hash:bareHash});
+  assert.deepEqual(await first.$queryRaw`SELECT public.fixture_rotate_classified_admin(
+    ${actor}::uuid,${entity}::uuid,${bareRequest}::uuid,${device}::uuid,${driver},${bareHash}) AS status`,[{status:"COMMITTED_NEW"}]);
+  assert.deepEqual(await current(second),[]);
+  assert.deepEqual(await history(second),[...initial,rotated]);
+  assert.deepEqual(await consume(second),[{status:"DENIED"}]);
+  assert.deepEqual(await snapshot(),[{authority:1,receipts:1,playback:1}]);
+  assert.equal(sql("SELECT count(*) FROM public.playback_events"),"0");
+  console.log("TAD_POP_ROTATION_KEY_UNPROVEN_GENERATION_DENIED_PASS");
+
 }
 main().finally(async()=>{
   const results=await Promise.allSettled([first.$disconnect(),second.$disconnect()]);

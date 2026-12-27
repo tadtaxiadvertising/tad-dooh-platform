@@ -2,6 +2,12 @@ name: Player device key persistence rehearsal
 on:
   push:
     branches: [validation/player-device-key-persistence-20261225, validation/player-rotation-key-staging-20261227, validation/player-rotation-confirmation-local-20261227]
+  pull_request:
+    paths:
+      - 'apps/player/src/device-key-storage.candidate.ts'
+      - 'apps/player/src/playback-*-storage*.ts'
+      - 'scripts/player-device-key-persistence-rehearsal.cjs'
+      - '.github/workflows/player-device-key-persistence-rehearsal.yml'
 permissions:
   contents: read
 jobs:

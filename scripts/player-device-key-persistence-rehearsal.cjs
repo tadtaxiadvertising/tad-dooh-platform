@@ -249,6 +249,36 @@ async function main() {
   assert.deepEqual(await page.evaluate(()=>window.readQueue()),before);
   console.log("TAD_PLAYER_ROTATION_CONFIRMATION_RESTART_MONOTONIC_PASS");
 
+  // An exact server-shaped confirmation alone cannot bridge revoked generations.
+  // The known local pointer is generation 3; simulate remote revocation to 5.
+  const gapScope={requestId:randomUUID(),deviceRowId,generation:"5"};
+  const gapFp=await page.evaluate(async scope=>
+    (await window.identity.prepareRotationDeviceKey(scope)).fingerprint,gapScope);
+  const gapExpected={...nextExpected,requestId:gapScope.requestId,sourceGeneration:"5",
+    sourceFingerprint:nextFp,fingerprint:gapFp};
+  const gapConfirmation={...nextConfirmation,requestId:gapScope.requestId,
+    sourceGeneration:"5",generation:"6",fingerprint:gapFp};
+  for(const outcome of ["COMMITTED_NEW","COMMITTED_REPLAY"]){
+    await assert.rejects(confirm(page,gapExpected,{...gapConfirmation,outcome}),
+      /IDENTITY_CONFIRMATION_CONFLICT/);
+  }
+  // The staged key is retained, but the current pointer has not moved.
+  assert.equal(await page.evaluate(async scope=>
+    (await window.identity.readPreparedRotationKey(scope)).fingerprint,gapScope),gapFp);
+  assert.equal(await confirm(page,nextExpected,{...nextConfirmation,outcome:"COMMITTED_REPLAY"}),"REPLAY");
+  // An unenrolled device row cannot bootstrap a later source generation either.
+  const unboundScope={requestId:randomUUID(),deviceRowId:randomUUID(),generation:"3"};
+  const unboundFp=await page.evaluate(async scope=>
+    (await window.identity.prepareRotationDeviceKey(scope)).fingerprint,unboundScope);
+  const unboundExpected={...expected,requestId:unboundScope.requestId,
+    deviceRowId:unboundScope.deviceRowId,sourceGeneration:"3",fingerprint:unboundFp};
+  await assert.rejects(confirm(page,unboundExpected,{...confirmation,
+    requestId:unboundScope.requestId,deviceRowId:unboundScope.deviceRowId,
+    sourceGeneration:"3",generation:"4",fingerprint:unboundFp}),/IDENTITY_CONFIRMATION_CONFLICT/);
+  assert.deepEqual(await readQueues(),queued);
+  assert.deepEqual(await page.evaluate(()=>window.readQueue()),before);
+  console.log("TAD_PLAYER_ROTATION_UNAUTHORIZED_GENERATION_GAP_DENIED_PASS");
+
   // Simulate lost identity in this disposable browser only. Never delete the queue.
   await page.evaluate(() => new Promise((resolve,reject) => {
     const r = indexedDB.deleteDatabase("tad_device_identity_candidate_v1");

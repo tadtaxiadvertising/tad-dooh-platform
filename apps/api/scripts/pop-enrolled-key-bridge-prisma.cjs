@@ -345,7 +345,7 @@ SELECT public.fixture_enroll_first_key(
   :'driver',:'fingerprint',:'transcript');
 `,{approval:raceApproval,actor,entity,device:raceDevice,driver,
     fingerprint:shared.fingerprint,transcript:firstHash}),
-    error=>error?.status===3&&/ERROR:\\s+23505:\\s+PLAYBACK_KEY_ALREADY_RESERVED/.test(String(error.stderr)));
+    error=>error?.status===3&&/ERROR:\s+23505:\s+PLAYBACK_KEY_ALREADY_RESERVED/.test(String(error.stderr)));
   console.log("TAD_POP_KEY_RESERVATION_SQLSTATE_AND_REASON_PASS");
   assert.deepEqual(await raceState(),[{authority:0,receipts:0,generation:"6",consumed:true,rotations:1}]);
   await assert.rejects(first.$executeRaw`UPDATE public.fixture_playback_key_reservation SET device_row_id=${raceDevice}::uuid WHERE key_fingerprint=${shared.fingerprint}`);

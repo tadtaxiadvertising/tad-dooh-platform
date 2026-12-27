@@ -5,6 +5,12 @@ on:
   pull_request:
     paths:
       - 'apps/api/scripts/pop-enrolled-key-bridge-prisma.cjs'
+      - 'apps/api/scripts/pop-recovered-http-bridge.cjs'
+      - 'apps/player/src/device-key-storage.candidate.ts'
+      - 'apps/player/src/playback-*-delivery*.ts'
+      - 'apps/player/src/playback-*-storage*.ts'
+      - 'apps/api/src/modules/telemetry/playback-*.candidate.ts'
+      - 'scripts/pop-enrolled-key-bridge-setup.sh'
       - 'apps/api/prisma/candidates/device-*.sql'
       - 'apps/api/src/modules/device/*.candidate.ts'
       - 'scripts/device-*-rehearsal.mjs'
@@ -27,6 +33,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter driver exec playwright install --with-deps chromium
       - name: Generate client and run isolated enrollment bridge in one process
         shell: bash
         working-directory: apps/api

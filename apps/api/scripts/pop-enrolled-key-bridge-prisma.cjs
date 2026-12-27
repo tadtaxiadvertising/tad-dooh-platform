@@ -274,19 +274,19 @@ COMMIT;
   const racingEvent={...rotatedEvent,eventId:randomUUID()};
   const racingBody=Buffer.from(JSON.stringify([racingEvent]));
   const racingProof=await generationProof(other,"4",racingBody);
-  let signal,release;
-  const ready=new Promise(resolve=>{signal=resolve;});
-  const held=new Promise(resolve=>{release=resolve;});
+  let rotationSignal,rotationRelease;
+  const rotationReady=new Promise(resolve=>{rotationSignal=resolve;});
+  const rotationHeld=new Promise(resolve=>{rotationRelease=resolve;});
   const bareRotation=first.$transaction(async tx=>{
     assert.deepEqual(await tx.$queryRaw`SELECT public.fixture_rotate_classified_admin(
       ${actor}::uuid,${entity}::uuid,${bareRequest}::uuid,${device}::uuid,${driver},${bareHash}) AS status`,[{status:"COMMITTED_NEW"}]);
     const [{pid}]=await tx.$queryRaw`SELECT pg_backend_pid() AS pid`;
-    signal(pid);
-    await held;
+    rotationSignal(pid);
+    await rotationHeld;
   },{timeout:20000}).then(()=>({ok:true}),error=>({error}));
   let pendingPlayback;
   try{
-    const pid=await Promise.race([ready,bareRotation.then(result=>{throw result.error||new Error("Premature rotation commit");})]);
+    const pid=await Promise.race([rotationReady,bareRotation.then(result=>{throw result.error||new Error("Premature rotation commit");})]);
     pendingPlayback=rotatingReceiver.receive(racingProof,racingBody).then(value=>({value}),error=>({error}));
     let blocked=false;
     for(let i=0;i<30;i++){
@@ -296,7 +296,7 @@ COMMIT;
       await new Promise(resolve=>setTimeout(resolve,40));
     }
     assert.ok(blocked,"Expected receipt admission blocked by rotation");
-  }finally{release();}
+  }finally{rotationRelease();}
   assert.deepEqual(await bareRotation,{ok:true});
   assert.ok(pendingPlayback,"Missing concurrent receipt attempt");
   assert.match(String((await pendingPlayback).error?.message),/POP_RECEIPT_AUTHORITY_CHANGED/);

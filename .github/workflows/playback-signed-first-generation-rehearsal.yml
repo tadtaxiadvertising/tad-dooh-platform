@@ -1,0 +1,33 @@
+name: Playback signed first-generation receipt rehearsal
+on:
+  push:
+    branches: [validation/pop-signed-first-generation-20261226]
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Exact CI format check
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=apps/api/src/modules/telemetry/playback-signed-receipt.candidate.ts
+          if ! pnpm dlx prettier@3.9.10 --check "$file"; then
+            pnpm dlx prettier@3.9.10 "$file" > "$RUNNER_TEMP/formatted.ts"
+            diff -u "$file" "$RUNNER_TEMP/formatted.ts" || test "$?" -eq 1
+            exit 1
+          fi
+      - run: pnpm install --frozen-lockfile
+      - run: node apps/api/scripts/pop-signed-first-generation-prisma.cjs --isolated-docker

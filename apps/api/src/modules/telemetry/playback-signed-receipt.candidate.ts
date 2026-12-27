@@ -1,0 +1,141 @@
+import { createHash, createPublicKey, verify } from "node:crypto";
+import { ForbiddenException } from "@nestjs/common";
+import { PrismaClient } from "@prisma/client";
+import { PlaybackReceiptAdapterCandidate } from "./playback-receipt-adapter.candidate";
+
+type Proof = Readonly<{
+  deviceRowId: string;
+  generation: string;
+  issuedAtMs: number;
+  publicKeySpki: string;
+  signature: string;
+}>;
+
+const purpose = "TAD-POP-SIGNED-RECEIPT-V1";
+const maxBodyBytes = 1024 * 1024;
+const maxAgeMs = 60_000;
+
+function deny(): never {
+  throw new ForbiddenException("POP_SIGNED_PROOF_DENIED");
+}
+
+function canonicalBytes(value: unknown, size: number): Buffer | null {
+  if (typeof value !== "string" || value.length > size * 2) return null;
+  const bytes = Buffer.from(value, "base64url");
+  return bytes.length === size && bytes.toString("base64url") === value
+    ? bytes
+    : null;
+}
+
+export function signedPlaybackBytes(
+  proof: Pick<Proof, "deviceRowId" | "generation" | "issuedAtMs">,
+  body: Buffer,
+): Buffer {
+  return Buffer.from(
+    JSON.stringify([
+      purpose,
+      proof.deviceRowId,
+      proof.generation,
+      proof.issuedAtMs,
+      createHash("sha256").update(body).digest("hex"),
+    ]),
+    "utf8",
+  );
+}
+
+type Binding = {
+  deviceId: string;
+  driverId: string;
+  fingerprint: string;
+};
+
+// Unwired candidate. First-generation binding is immutable and independently
+// approved; no public enrollment or automatic association is provided here.
+// The exact same signed body can replay briefly: durable receipt IDs dedupe.
+// This is NOT a general-purpose token, and does not grant financial eligibility.
+export class SignedPlaybackReceiptCandidate {
+  private readonly adapter: PlaybackReceiptAdapterCandidate;
+
+  constructor(private readonly prisma: PrismaClient) {
+    this.adapter = new PlaybackReceiptAdapterCandidate(prisma);
+  }
+
+  async receive(proof: Proof, rawBody: Buffer) {
+    const bound = { ...proof };
+    const now = Date.now();
+    if (
+      typeof bound.deviceRowId !== "string" ||
+      bound.deviceRowId.length !== 36 ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
+        bound.deviceRowId,
+      ) ||
+      bound.generation !== "1" ||
+      !Number.isSafeInteger(bound.issuedAtMs) ||
+      bound.issuedAtMs > now ||
+      bound.issuedAtMs <= now - maxAgeMs ||
+      !Buffer.isBuffer(rawBody) ||
+      rawBody.length < 1 ||
+      rawBody.length > maxBodyBytes
+    ) {
+      return deny();
+    }
+    const body = Buffer.from(rawBody);
+    const der = canonicalBytes(bound.publicKeySpki, 91);
+    const signature = canonicalBytes(bound.signature, 64);
+    if (!der || !signature) return deny();
+
+    // The fingerprint comes from a durable server record, never the caller.
+    const bindings = await this.prisma.$queryRaw<Binding[]>`
+      SELECT d.device_id AS "deviceId", a.driver_id AS "driverId",
+        b.key_fingerprint AS fingerprint
+      FROM public.device_playback_first_key_binding b
+      JOIN public.device_credential_authority a
+        ON a.device_row_id = b.device_row_id AND a.generation = b.generation
+        AND a.driver_id = b.driver_id
+      JOIN public.devices d ON d.id = a.device_row_id
+      WHERE b.device_row_id = ${bound.deviceRowId}::uuid
+        AND b.generation = 1 AND a.revoked_at IS NULL
+        AND d.driver_id_text_217 = a.driver_id
+        AND d.status_enum_217 = 'OPERATIVO'
+    `;
+    if (bindings.length !== 1) return deny();
+    const binding = bindings[0];
+    let events: unknown;
+    try {
+      const key = createPublicKey({ key: der, format: "der", type: "spki" });
+      if (
+        key.asymmetricKeyType !== "ec" ||
+        key.asymmetricKeyDetails?.namedCurve !== "prime256v1" ||
+        !key.export({ format: "der", type: "spki" }).equals(der) ||
+        createHash("sha256").update(der).digest("hex") !==
+          binding.fingerprint ||
+        !verify(
+          "sha256",
+          signedPlaybackBytes(bound, body),
+          { key, dsaEncoding: "ieee-p1363" },
+          signature,
+        ) ||
+        bound.issuedAtMs <= Date.now() - maxAgeMs
+      ) {
+        return deny();
+      }
+      events = JSON.parse(
+        new TextDecoder("utf-8", { fatal: true }).decode(body),
+      );
+    } catch {
+      return deny();
+    }
+    // The adapter rechecks current device and generation under shared locks.
+    // Binding is immutable and generation cannot be reused under the lifecycle
+    // fence. A complete deployment MUST install that fence and trusted writer.
+    return this.adapter.receive(
+      {
+        deviceRowId: bound.deviceRowId,
+        generation: bound.generation,
+        deviceId: binding.deviceId,
+        driverId: binding.driverId,
+      },
+      events,
+    );
+  }
+}

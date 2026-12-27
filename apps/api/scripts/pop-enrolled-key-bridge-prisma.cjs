@@ -184,6 +184,33 @@ COMMIT;
     FROM public.fixture_playback_verified_key_history WHERE device_row_id=${device}::uuid ORDER BY generation::bigint`;
   const current=client=>client.$queryRaw`SELECT generation::text AS generation,key_fingerprint AS fingerprint,source
     FROM public.fixture_playback_current_key WHERE device_row_id=${device}::uuid`;
+  // Fixture-only projection from an independently committed snapshot.
+  // The synthetic actor/owner inputs are not real session authentication.
+  // A recovered response is always a replay acknowledgement, not a token.
+  const confirmationProjection=(client,scope={request,device,driver,actor})=>client.$queryRaw`
+    SELECT 'TAD-ROTATION-CONFIRMATION-V1'::text AS version,
+      'COMMITTED_REPLAY'::text AS outcome,
+      r.request_id AS "requestId",r.device_row_id AS "deviceRowId",
+      r.driver_id AS "ownerId",a.expected_generation::text AS "sourceGeneration",
+      r.generation::text AS generation,k.key_fingerprint AS fingerprint
+    FROM public.fixture_rotation_receipt r
+    JOIN public.fixture_rotation_approval a ON a.request_id=r.request_id
+      AND a.device_row_id=r.device_row_id AND a.driver_id=r.driver_id
+      AND a.actor_id=r.actor_id AND a.request_hash=r.request_hash
+      AND a.expected_generation=r.generation-1
+    JOIN public.fixture_possession_challenge c ON c.request_id=r.request_id
+      AND c.transcript_hash=a.request_hash
+    JOIN public.fixture_rotation_challenge_material m ON m.challenge_id=c.challenge_id
+    JOIN public.fixture_playback_signed_current_key k ON k.device_row_id=r.device_row_id
+      AND k.driver_id=r.driver_id AND k.generation=r.generation
+      AND k.key_fingerprint=c.key_fingerprint
+    WHERE r.request_id=${scope.request}::uuid AND r.device_row_id=${scope.device}::uuid
+      AND r.driver_id=${scope.driver} AND r.actor_id=${scope.actor}
+      AND c.consumed_at IS NOT NULL AND r.committed_at<=c.consumed_at
+      AND c.consumed_at<c.expires_at AND r.committed_at<a.expires_at`;
+  const expectedConfirmation={version:"TAD-ROTATION-CONFIRMATION-V1",outcome:"COMMITTED_REPLAY",
+    requestId:request,deviceRowId:device,ownerId:driver,sourceGeneration:"3",generation:"4",
+    fingerprint:other.fingerprint};
   const initial=[{generation:"1",fingerprint:approved.fingerprint,source:"FIRST_KEY"}];
   const rotated={generation:"4",fingerprint:other.fingerprint,source:"ROTATION"};
   const rotatedEvent={...event,generation:"4",eventId:randomUUID()};
@@ -201,6 +228,7 @@ COMMIT;
     (SELECT count(*)::int FROM public.fixture_rotation_receipt WHERE request_id=${request}::uuid) AS receipts
     FROM public.device_credential_authority a CROSS JOIN public.fixture_possession_challenge c
     WHERE a.device_row_id=${device}::uuid AND c.challenge_id=${challengeId}::uuid`;
+  assert.deepEqual(await confirmationProjection(second),[]);
   const before=[{generation:"3",revoked:true,consumed:false,receipts:0}];
   assert.deepEqual(await rotationState(),before);
   // Reconstruct immutable server approval/challenge fields; never trust a
@@ -231,6 +259,8 @@ COMMIT;
   await assert.rejects(first.$transaction(async tx=>{
     assert.deepEqual(await consume(tx),[{status:"COMMITTED_NEW"}]);
     assert.deepEqual(await current(tx),[rotated]);
+    // The independent reader must never expose a provisional confirmation.
+    assert.deepEqual(await confirmationProjection(second),[]);
     assert.deepEqual(await current(second),[]);
     assert.deepEqual(await history(second),initial);
     await assert.rejects(rotatingReceiver.receive(await rotatedProof(),rotatedBody),/POP_SIGNED_PROOF_DENIED/);
@@ -239,6 +269,7 @@ COMMIT;
   assert.deepEqual(await rotationState(),before);
   assert.deepEqual(await current(second),[]);
   await assert.rejects(rotatingReceiver.receive(await rotatedProof(),rotatedBody),/POP_SIGNED_PROOF_DENIED/);
+  assert.deepEqual(await confirmationProjection(second),[]);
   const rotationInput={challengeId,nonce:rotation.nonce,spki:other.spki,signature:rotationProof};
   const invokeRotation=()=>execFileSync(process.execPath,["--experimental-strip-types",path.join(root,"scripts/device-possession-crypto-sql-rehearsal.mjs"),container,"consume"],
     {input:JSON.stringify(rotationInput),encoding:"utf8",timeout:30000}).trim();
@@ -247,6 +278,12 @@ COMMIT;
   assert.deepEqual(await rotationState(),[{generation:"4",revoked:false,consumed:true,receipts:1}]);
   assert.deepEqual(await history(second),[...initial,rotated]);
   assert.deepEqual(await current(second),[rotated]);
+  assert.deepEqual(await confirmationProjection(second),[expectedConfirmation]);
+  assert.deepEqual(await confirmationProjection(first),[expectedConfirmation]);
+  for(const wrong of [{request:randomUUID()},{device:randomUUID()},{driver:"wrong-owner"},{actor:randomUUID()}]){
+    assert.deepEqual(await confirmationProjection(second,{request,device,driver,actor,...wrong}),[]);
+  }
+  console.log("TAD_ROTATION_CONFIRMATION_COMMITTED_PROJECTION_PASS");
   console.log("TAD_POP_ROTATION_KEY_HISTORY_ATOMIC_PASS");
   await assert.rejects(receiver.receive(await rotatedProof(),rotatedBody),/POP_SIGNED_PROOF_DENIED/);
   await assert.rejects(rotatingReceiver.receive(await proof(),body),/POP_SIGNED_PROOF_DENIED/);
@@ -306,6 +343,9 @@ COMMIT;
   assert.deepEqual(await history(second),[...initial,rotated]);
   assert.deepEqual(await consume(second),[{status:"DENIED"}]);
   await assert.rejects(rotatingReceiver.receive(await rotatedProof(),rotatedBody),/POP_SIGNED_PROOF_DENIED/);
+  assert.deepEqual(await confirmationProjection(second),[]);
+  assert.deepEqual(await confirmationProjection(second,{request:bareRequest,device,driver,actor}),[]);
+  console.log("TAD_ROTATION_CONFIRMATION_STALE_BARE_DENIED_PASS");
   const bareBody=Buffer.from(JSON.stringify([{...rotatedEvent,generation:"5",eventId:randomUUID()}]));
   await assert.rejects(rotatingReceiver.receive(await generationProof(other,"5",bareBody),bareBody),/POP_SIGNED_PROOF_DENIED/);
   assert.deepEqual(await snapshot(),[{authority:1,receipts:1,playback:2}]);

@@ -338,10 +338,21 @@ COMMIT;
       ${id}::uuid,${scope.actor}::uuid,${scope.entity}::uuid,${scope.device}::uuid,${scope.driver}) AS status`;
   const recoveryReceipts=client=>client.$queryRaw`SELECT recovery_id AS id,rotation_request AS rotation
     FROM public.fixture_device_recovery_receipt WHERE rotation_request=${request}::uuid`;
+  const readRecovery=(client,id=recoveryId,scope={actor,entity,device,driver})=>
+    client.$queryRaw`SELECT version,outcome,recovery_id AS "recoveryId",rotation_request AS "requestId",
+      device_row_id AS "deviceRowId",owner_id AS "ownerId",previous_generation AS "previousGeneration",
+      previous_fingerprint AS "previousFingerprint",source_generation AS "sourceGeneration",generation,fingerprint
+      FROM public.fixture_read_device_recovery(${id}::uuid,${scope.actor}::uuid,${scope.entity}::uuid,
+        ${scope.device}::uuid,${scope.driver})`;
+  const projectedRecovery=[{version:"TAD-DEVICE-RECOVERY-V1",outcome:"COMMITTED_REPLAY",
+    recoveryId,requestId:request,deviceRowId:device,ownerId:driver,previousGeneration:"1",
+    previousFingerprint:approved.fingerprint,sourceGeneration:"3",generation:"4",fingerprint:other.fingerprint}];
   const deniedRecovery=[{status:"DENIED"}];
   const savedRecovery=[{id:recoveryId,rotation:request}];
   assert.deepEqual(await completeRecovery(second),deniedRecovery);
+  assert.deepEqual(await readRecovery(second),[]);
   await seedRecovery(recoveryId);
+  assert.deepEqual(await readRecovery(second),[]);
   const invalidPrior=randomUUID(),invalidTarget=randomUUID(),expiredRecovery=randomUUID(),duplicateRecovery=randomUUID();
   await seedRecovery(invalidPrior,"a".repeat(64));
   await seedRecovery(invalidTarget,approved.fingerprint,"b".repeat(64));
@@ -362,10 +373,12 @@ COMMIT;
   await assert.rejects(first.$transaction(async tx=>{
     assert.deepEqual(await completeRecovery(tx),[{status:"COMMITTED_NEW"}]);
     assert.deepEqual(await recoveryReceipts(tx),savedRecovery);
+    assert.deepEqual(await readRecovery(second),[]);
     assert.deepEqual(await recoveryReceipts(second),[]);
     throw new Error("fixture-recovery-rollback");
   },{timeout:15000}),/fixture-recovery-rollback/);
   assert.deepEqual(await recoveryReceipts(second),[]);
+  assert.deepEqual(await readRecovery(second),[]);
   const recoveryResults=await Promise.all([completeRecovery(first),completeRecovery(second)]);
   assert.deepEqual(recoveryResults.map(rows=>rows[0].status).sort(),["COMMITTED_NEW","COMMITTED_REPLAY"]);
   assert.deepEqual(await recoveryReceipts(second),savedRecovery);
@@ -375,6 +388,23 @@ COMMIT;
   assert.equal(sql("SELECT count(*) FROM (VALUES ('anon'),('authenticated'),('service_role'),('fixture_device_writer'),('fixture_fence_executor')) AS r(name) CROSS JOIN (VALUES ('SELECT'),('INSERT'),('UPDATE'),('DELETE'),('TRUNCATE')) AS p(privilege) WHERE has_table_privilege(r.name,'public.fixture_device_recovery_approval',p.privilege) OR has_table_privilege(r.name,'public.fixture_device_recovery_receipt',p.privilege) OR has_function_privilege(r.name,'public.fixture_complete_device_recovery(uuid,uuid,uuid,uuid,text)','EXECUTE')"),"0");
   assert.deepEqual(await rotationState(),[{generation:"4",revoked:false,consumed:true,receipts:1}]);
   assert.deepEqual(await snapshot(),[{authority:1,receipts:1,playback:1}]);
+  assert.deepEqual(await readRecovery(second),projectedRecovery);
+  assert.deepEqual(await readRecovery(first),projectedRecovery);
+  for(const id of [invalidPrior,invalidTarget,expiredRecovery,duplicateRecovery,randomUUID()]){
+    assert.deepEqual(await readRecovery(second,id),[]);
+  }
+  for(const wrong of [{actor:randomUUID()},{entity:randomUUID()},{device:randomUUID()},{driver:"wrong-owner"}]){
+    assert.deepEqual(await readRecovery(second,recoveryId,{actor,entity,device,driver,...wrong}),[]);
+  }
+  await assert.rejects(first.$transaction(async tx=>{
+    await tx.$executeRaw`UPDATE public.users SET role='DRIVER' WHERE id=${entity}::uuid`;
+    assert.deepEqual(await readRecovery(tx),[]);
+    throw new Error("fixture-recovery-projection-demotion-rollback");
+  },{timeout:15000}),/fixture-recovery-projection-demotion-rollback/);
+  assert.deepEqual(await readRecovery(second),projectedRecovery);
+  assert.equal(sql("SELECT count(*) FROM (VALUES ('anon'),('authenticated'),('service_role'),('fixture_device_writer'),('fixture_fence_executor')) AS r(name) WHERE has_function_privilege(r.name,'public.fixture_read_device_recovery(uuid,uuid,uuid,uuid,text)','EXECUTE')"),"0");
+  assert.deepEqual(await recoveryReceipts(second),savedRecovery);
+  console.log("TAD_DEVICE_RECOVERY_COMMITTED_PROJECTION_PASS");
   console.log("TAD_DEVICE_RECOVERY_APPROVAL_ATOMIC_REPLAY_PASS");
 
   console.log("TAD_POP_ROTATION_KEY_HISTORY_ATOMIC_PASS");
@@ -441,6 +471,8 @@ COMMIT;
   console.log("TAD_ROTATION_CONFIRMATION_STALE_BARE_DENIED_PASS");
   assert.deepEqual(await completeRecovery(second),deniedRecovery);
   assert.deepEqual(await recoveryReceipts(second),savedRecovery);
+  assert.deepEqual(await readRecovery(second),[]);
+  console.log("TAD_DEVICE_RECOVERY_STALE_PROJECTION_DENIED_PASS");
   console.log("TAD_DEVICE_RECOVERY_STALE_AUTHORITY_DENIED_PASS");
   const bareBody=Buffer.from(JSON.stringify([{...rotatedEvent,generation:"5",eventId:randomUUID()}]));
   await assert.rejects(rotatingReceiver.receive(await generationProof(other,"5",bareBody),bareBody),/POP_SIGNED_PROOF_DENIED/);
@@ -987,6 +1019,7 @@ COMMIT;
     for(let retry=0;retry<2;retry++){
       assert.deepEqual(await completeRecovery(second,recovery,{actor,entity,device:d,driver}),deniedRecovery);
     }
+    assert.deepEqual(await readRecovery(second,recovery,{actor,entity,device:d,driver}),[]);
     assert.deepEqual(await second.$queryRaw`SELECT recovery_id FROM public.fixture_device_recovery_receipt
       WHERE rotation_request=${rotationId}::uuid`,[]);
     assert.deepEqual(await second.$queryRaw`SELECT generation::text AS generation,

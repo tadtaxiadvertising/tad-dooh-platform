@@ -128,3 +128,55 @@ END
 $recovery$;
 REVOKE ALL ON FUNCTION public.fixture_complete_device_recovery(uuid,uuid,uuid,uuid,text)
 FROM PUBLIC,anon,authenticated,service_role,fixture_device_writer,fixture_fence_executor;
+
+-- Read-only recovery projection, distinct from ordinary rotation confirmation.
+-- Invoke from an independent committed reader, after completion transaction
+-- returns. A same-transaction read can see its own writes; never publish it.
+-- Snapshot evidence only: not a credential or a guarantee against subsequent
+-- revocation. A future adapter authenticates the actor and fences live writes.
+CREATE FUNCTION public.fixture_read_device_recovery(
+  p_recovery uuid,p_subject uuid,p_entity uuid,p_device uuid,p_owner text
+) RETURNS TABLE (
+  version text,outcome text,recovery_id uuid,rotation_request uuid,
+  device_row_id uuid,owner_id text,previous_generation text,
+  previous_fingerprint text,source_generation text,generation text,fingerprint text
+) LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog AS $projection$
+  SELECT 'TAD-DEVICE-RECOVERY-V1'::text,'COMMITTED_REPLAY'::text,
+    a.recovery_id,a.rotation_request,a.device_row_id,a.owner_id,
+    a.previous_generation::text,a.previous_fingerprint,
+    a.source_generation::text,a.target_generation::text,a.target_fingerprint
+  FROM public.fixture_device_recovery_approval a
+  JOIN public.fixture_device_recovery_receipt saved ON saved.recovery_id=a.recovery_id
+    AND saved.rotation_request=a.rotation_request AND saved.committed_at<a.expires_at
+  JOIN public.auth_subject_registry classification ON classification.auth_subject=a.actor_subject
+    AND classification.origin='ADMIN' AND classification.state='BOUND'
+    AND classification.entity_id=a.actor_entity::text
+  JOIN public.users profile ON profile.id=a.actor_entity AND profile.role='ADMIN'
+  JOIN public.devices d ON d.id=a.device_row_id AND d.driver_id_text_217=a.owner_id
+    AND d.status_enum_217='OPERATIVO'
+  JOIN public.device_credential_authority authority ON authority.device_row_id=a.device_row_id
+    AND authority.driver_id=a.owner_id AND authority.generation=a.target_generation
+    AND authority.revoked_at IS NULL
+  WHERE a.recovery_id=p_recovery AND a.actor_subject=p_subject AND a.actor_entity=p_entity
+    AND a.device_row_id=p_device AND a.owner_id=p_owner
+    AND EXISTS (
+      SELECT 1 FROM public.fixture_rotation_receipt r
+      JOIN public.fixture_rotation_approval ra ON ra.request_id=r.request_id
+        AND ra.device_row_id=r.device_row_id AND ra.driver_id=r.driver_id
+        AND ra.actor_id=r.actor_id AND ra.request_hash=r.request_hash
+        AND ra.expected_generation=a.source_generation
+      JOIN public.fixture_possession_challenge c ON c.request_id=r.request_id
+        AND c.transcript_hash=ra.request_hash
+      JOIN public.fixture_rotation_challenge_material m ON m.challenge_id=c.challenge_id
+      JOIN public.fixture_playback_signed_current_key k ON k.device_row_id=r.device_row_id
+        AND k.driver_id=r.driver_id AND k.generation=r.generation
+        AND k.key_fingerprint=c.key_fingerprint
+      WHERE r.request_id=a.rotation_request AND r.device_row_id=a.device_row_id
+        AND r.driver_id=a.owner_id AND r.generation=a.target_generation
+        AND k.key_fingerprint=a.target_fingerprint AND c.consumed_at IS NOT NULL
+        AND r.committed_at<=c.consumed_at AND c.consumed_at<c.expires_at
+        AND r.committed_at<ra.expires_at
+    )
+$projection$;
+REVOKE ALL ON FUNCTION public.fixture_read_device_recovery(uuid,uuid,uuid,uuid,text)
+FROM PUBLIC,anon,authenticated,service_role,fixture_device_writer,fixture_fence_executor;

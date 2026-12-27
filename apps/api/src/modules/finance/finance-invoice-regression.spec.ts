@@ -754,7 +754,8 @@ describe("campaign certificate evidence labels", () => {
         expect(response.end).toHaveBeenCalledWith(pdf);
         expect(response.set).toHaveBeenCalledWith({
           "Content-Type": "application/pdf",
-          "Content-Disposition": "attachment; filename=POP_Fixture campaign.pdf",
+          "Content-Disposition":
+            "attachment; filename=POP_Fixture campaign.pdf",
           "Content-Length": pdf.length,
         });
       } else if (route === "emailCampaignReport") {

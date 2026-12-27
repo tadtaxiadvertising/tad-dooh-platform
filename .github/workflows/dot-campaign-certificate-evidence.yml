@@ -29,21 +29,4 @@ jobs:
       - name: API TypeScript
         run: pnpm --filter api exec tsc --noEmit
       - name: Exact source formatting
-        id: format
         run: pnpm dlx prettier@3.9.10 --check apps/api/src/modules/finance/invoice.service.ts apps/api/src/modules/finance/finance.controller.ts apps/api/src/modules/finance/finance-invoice-regression.spec.ts
-      - name: Capture exact formatting patch
-        if: failure() && steps.format.conclusion == 'failure'
-        run: |
-          set -euo pipefail
-          file=apps/api/src/modules/finance/finance-invoice-regression.spec.ts
-          pnpm dlx prettier@3.9.10 --write "$file"
-          pnpm dlx prettier@3.9.10 --check "$file"
-          git diff --check
-          git diff -- "$file" > "$RUNNER_TEMP/certificate-format.patch"
-          node <<'NODE'
-          const fs = require("node:fs");
-          const patch = fs.readFileSync(process.env.RUNNER_TEMP + "/certificate-format.patch", "utf8");
-          require("node:assert/strict").ok(patch.length < 16000);
-          require("node:assert/strict").doesNotMatch(patch, /https?:\/\/[^\s\/]+@|-----BEGIN .*PRIVATE KEY-----|_authToken/i);
-          console.log("CERTIFICATE_FORMAT_PATCH " + JSON.stringify(patch));
-          NODE

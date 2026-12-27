@@ -1,4 +1,9 @@
-import { loadDeviceKey } from "./device-key-storage.candidate";
+import {
+  loadConfirmedRotationDeviceKey,
+  loadDeviceKey,
+  type DeviceKeyHandle,
+  type ExpectedConfirmedKey,
+} from "./device-key-storage.candidate";
 import { flushIndividualPlayback } from "./playback-individual-delivery.candidate";
 import type { PlaybackReceiptScope } from "./playback-individual-storage.candidate";
 
@@ -41,11 +46,51 @@ export async function flushSignedIndividualPlayback(
   exchange: SignedReceiptExchange,
   limit: number,
 ): Promise<{ attempted: number; removed: number }> {
+  return flushWithKey(
+    scope,
+    () => loadDeviceKey(expectedFingerprint),
+    exchange,
+    limit,
+  );
+}
+
+/** Fixture only; the expected binding and scope require current server auth. */
+export async function flushConfirmedSignedIndividualPlayback(
+  scope: PlaybackReceiptScope,
+  expected: ExpectedConfirmedKey,
+  exchange: SignedReceiptExchange,
+  limit: number,
+): Promise<{ attempted: number; removed: number }> {
+  const bound = Object.freeze({ ...scope });
+  const identity = Object.freeze({ ...expected });
+  if (
+    bound.deviceRowId !== identity.deviceRowId ||
+    typeof identity.sourceGeneration !== "string" ||
+    !/^[1-9][0-9]{0,18}$/.test(identity.sourceGeneration) ||
+    BigInt(identity.sourceGeneration) >= 9223372036854775807n ||
+    (BigInt(identity.sourceGeneration) + 1n).toString() !== bound.generation
+  ) {
+    throw new Error("POP_SIGNED_SCOPE_CONFLICT");
+  }
+  return flushWithKey(
+    bound,
+    () => loadConfirmedRotationDeviceKey(identity),
+    exchange,
+    limit,
+  );
+}
+
+async function flushWithKey(
+  scope: PlaybackReceiptScope,
+  loadKey: () => Promise<DeviceKeyHandle | null>,
+  exchange: SignedReceiptExchange,
+  limit: number,
+): Promise<{ attempted: number; removed: number }> {
   const bound = Object.freeze({ ...scope });
   return flushIndividualPlayback(
     bound,
     async (events) => {
-      const key = await loadDeviceKey(expectedFingerprint);
+      const key = await loadKey();
       if (!key) throw new Error("POP_SIGNED_IDENTITY_MISSING");
       const body = JSON.stringify(events);
       const encoded = new TextEncoder().encode(body);

@@ -20,6 +20,22 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Generate and verify actual API Prisma client
+        shell: bash
+        working-directory: apps/api
+        run: |
+          set -euo pipefail
+          pnpm exec prisma generate --schema prisma/schema.prisma
+          node <<'NODE'
+          const assert = require("node:assert/strict");
+          const {createRequire} = require("node:module");
+          const {resolve} = require("node:path");
+          const load = createRequire(resolve("scripts/pop-enrolled-key-bridge-prisma.cjs"));
+          const {PrismaClient, Prisma} = load("@prisma/client");
+          assert.equal(typeof PrismaClient, "function");
+          assert.equal(Prisma.prismaVersion.client, "5.22.0");
+          console.log("TAD_POP_ENROLLED_KEY_PRISMA_CLIENT_PASS");
+          NODE
       - name: Run isolated authority candidate
         shell: bash
         run: |
@@ -29,7 +45,22 @@ jobs:
           dir="$(mktemp -d /tmp/tad-enrolled-key-XXXXXX)"
           socket="$dir/sock"
           mkdir "$socket"
-          trap 'docker rm -f "$name" >/dev/null 2>&1 || true; rm -rf "$dir"' EXIT
+          cleanup() {
+            rc=$?
+            trap - EXIT
+            if docker container inspect "$name" >/dev/null 2>&1; then
+              if ! docker stop --time 10 "$name" >/dev/null; then
+                docker rm -f "$name" >/dev/null || true
+                rc=1
+              fi
+            fi
+            if ! rmdir "$socket" "$dir"; then
+              echo "TAD_POP_ENROLLED_KEY_CLEANUP_FAILED" >&2
+              rc=1
+            fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
           docker run --rm -d --network none --name "$name" --mount "type=bind,source=$socket,target=/var/run/postgresql" -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB="$db" postgres:16
           for trial in $(seq 1 60); do
             if docker exec "$name" pg_isready -U postgres -d "$db" >/dev/null 2>&1 && test "$(docker exec "$name" cat /proc/1/comm)" = postgres; then break; fi

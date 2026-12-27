@@ -121,3 +121,124 @@ export async function prepareFirstDeviceKey(): Promise<DeviceKeyHandle> {
     db.close();
   }
 }
+
+// Staging is not activation. The request ID is allocated by the trusted
+// rotation ceremony, before approving the new public fingerprint.
+export type RotationKeyScope = Readonly<{
+  requestId: string;
+  deviceRowId: string;
+  generation: string;
+}>;
+
+type RotationStoredKey = StoredKey & { scope: RotationKeyScope };
+type PublicDeviceKey = Pick<DeviceKeyHandle, "fingerprint" | "publicKeySpki">;
+
+function rotationSlot(scope: RotationKeyScope): string {
+  const uuid =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  if (
+    typeof scope.requestId !== "string" ||
+    scope.requestId.length !== 36 ||
+    !uuid.test(scope.requestId) ||
+    typeof scope.deviceRowId !== "string" ||
+    scope.deviceRowId.length !== 36 ||
+    !uuid.test(scope.deviceRowId) ||
+    typeof scope.generation !== "string" ||
+    !/^[1-9][0-9]{0,18}$/.test(scope.generation) ||
+    BigInt(scope.generation) >= 9223372036854775807n
+  ) {
+    throw new Error("IDENTITY_ROTATION_SCOPE_INVALID");
+  }
+  return "rotation:" + scope.requestId;
+}
+
+function publicDescriptor(handle: DeviceKeyHandle): PublicDeviceKey {
+  return {
+    fingerprint: handle.fingerprint,
+    publicKeySpki: handle.publicKeySpki,
+  };
+}
+
+async function readRotationHandle(
+  scope: RotationKeyScope,
+): Promise<DeviceKeyHandle | null> {
+  const bound = { ...scope };
+  const id = rotationSlot(bound);
+  const db = await openIdentity();
+  try {
+    const stored = await new Promise<RotationStoredKey | undefined>(
+      (resolve, reject) => {
+        const tx = db.transaction(storeName, "readonly");
+        const request = tx.objectStore(storeName).get(id);
+        tx.oncomplete = () => resolve(request.result);
+        tx.onabort = () => reject(new Error("IDENTITY_STORAGE_READ_FAILED"));
+        tx.onerror = () => reject(new Error("IDENTITY_STORAGE_READ_FAILED"));
+      },
+    );
+    if (stored === undefined) return null;
+    if (
+      stored.id !== id ||
+      stored.scope?.requestId !== bound.requestId ||
+      stored.scope?.deviceRowId !== bound.deviceRowId ||
+      stored.scope?.generation !== bound.generation
+    ) {
+      throw new Error("IDENTITY_ROTATION_SCOPE_MISMATCH");
+    }
+    return await inspect(stored.pair);
+  } finally {
+    db.close();
+  }
+}
+
+/** Recover the staged public descriptor without creating or activating a key. */
+export async function readPreparedRotationKey(
+  scope: RotationKeyScope,
+): Promise<PublicDeviceKey | null> {
+  const handle = await readRotationHandle(scope);
+  return handle ? publicDescriptor(handle) : null;
+}
+
+/** Only explicit preparation; no overwrite on duplicate request or retry. */
+export async function prepareRotationDeviceKey(
+  scope: RotationKeyScope,
+): Promise<PublicDeviceKey> {
+  const bound = { ...scope };
+  const id = rotationSlot(bound);
+  const pair = await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" },
+    false,
+    ["sign", "verify"],
+  );
+  const handle = await inspect(pair);
+  const db = await openIdentity();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(storeName, "readwrite");
+      tx.objectStore(storeName).add({ id, scope: bound, pair });
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(new Error("IDENTITY_STORAGE_WRITE_FAILED"));
+      tx.onerror = () => reject(new Error("IDENTITY_STORAGE_WRITE_FAILED"));
+    });
+    return publicDescriptor(handle);
+  } finally {
+    db.close();
+  }
+}
+
+/** Load only an explicitly selected request and independently approved key. */
+export async function loadRotationDeviceKey(
+  scope: RotationKeyScope,
+  expectedFingerprint: string,
+): Promise<DeviceKeyHandle | null> {
+  if (
+    typeof expectedFingerprint !== "string" ||
+    !/^[0-9a-f]{64}$/.test(expectedFingerprint)
+  ) {
+    throw new Error("IDENTITY_EXPECTED_FINGERPRINT_INVALID");
+  }
+  const handle = await readRotationHandle(scope);
+  if (handle && handle.fingerprint !== expectedFingerprint) {
+    throw new Error("IDENTITY_FINGERPRINT_MISMATCH");
+  }
+  return handle;
+}

@@ -1,6 +1,6 @@
 // Disposable real Chromium contract. No production origin, media or keys.
 const assert = require("node:assert/strict");
-const { createHash, createPublicKey, verify } = require("node:crypto");
+const { createHash, createPublicKey, verify, randomUUID } = require("node:crypto");
 const { readFileSync, mkdtempSync, rmSync } = require("node:fs");
 const { createServer } = require("node:http");
 const { createRequire } = require("node:module");
@@ -21,6 +21,7 @@ function compile(relative) {
 const modules = new Map([
   ["/identity.js", compile("apps/player/src/device-key-storage.candidate.ts")],
   ["/queue.js", compile("apps/player/src/playback-queue-storage.ts")],
+  ["/individual.js", compile("apps/player/src/playback-individual-storage.candidate.ts")],
 ]);
 const server = createServer((req, res) => {
   res.setHeader("Cache-Control", "no-store");
@@ -54,6 +55,7 @@ async function main() {
     await page.evaluate(async () => {
       window.identity = await import("/identity.js");
       window.queueStorage = await import("/queue.js");
+      window.individual = await import("/individual.js");
       window.queueDb = await new Promise((resolve, reject) => {
         const r = indexedDB.open("tad_playback_queue", 1);
         r.onupgradeneeded = () => r.result.createObjectStore("events", { keyPath: "id" });
@@ -117,6 +119,76 @@ async function main() {
   await assert.rejects(page.evaluate(() => window.identity.prepareFirstDeviceKey()), /IDENTITY_STORAGE_WRITE_FAILED/);
   assert.deepEqual(await page.evaluate(() => window.readQueue()),before);
   console.log("PASS persisted non-extractable key and exact fingerprint across browser restart");
+  const deviceRowId=randomUUID(), rotation={requestId:randomUUID(),deviceRowId,generation:"1"};
+  const oldScope={deviceRowId,generation:"1",deviceId:"fixture-device"};
+  const newScope={...oldScope,generation:"2"};
+  const queued=await page.evaluate(async ({oldScope,newScope})=>{
+    for(const scope of [oldScope,newScope]){
+      const event=window.individual.prepareIndividualPlayback(scope,
+        {videoId:"fixture-video",eventType:"END",occurredAtMs:1700000000123,lat:null,lng:null});
+      await window.individual.persistIndividualPlayback(event);
+    }
+    return [await window.individual.readIndividualPlayback(oldScope,200),await window.individual.readIndividualPlayback(newScope,200)];
+  },{oldScope,newScope});
+  assert.equal(queued[0].length,1);assert.equal(queued[1].length,1);
+  const readQueues=()=>page.evaluate(async ({oldScope,newScope})=>[
+    await window.individual.readIndividualPlayback(oldScope,200),
+    await window.individual.readIndividualPlayback(newScope,200)
+  ],{oldScope,newScope});
+  assert.equal(await page.evaluate(scope=>window.identity.readPreparedRotationKey(scope),rotation),null);
+  assert.equal(await page.evaluate(({scope,fp})=>window.identity.loadRotationDeviceKey(scope,fp),{scope:rotation,fp:enrolled.fingerprint}),null);
+  for(const generation of ["0","01","9223372036854775807"]){
+    await assert.rejects(page.evaluate(scope=>window.identity.prepareRotationDeviceKey(scope),{...rotation,generation}),/IDENTITY_ROTATION_SCOPE_INVALID/);
+  }
+  // Two actual browser tabs compete on one request. Only one add commits.
+  const tab=await context.newPage();await tab.goto(origin);
+  await tab.evaluate(async()=>{window.identity=await import("/identity.js");});
+  const prepare=target=>target.evaluate(async scope=>{
+    const descriptor=await window.identity.prepareRotationDeviceKey(scope);
+    if(Object.hasOwn(descriptor,"privateKey"))throw Error("Staged public descriptor exposed private handle");
+    return {fingerprint:descriptor.fingerprint,spki:[...new Uint8Array(descriptor.publicKeySpki)]};
+  },rotation);
+  const race=await Promise.allSettled([prepare(page),prepare(tab)]);
+  const accepted=race.filter(x=>x.status==="fulfilled"),denied=race.filter(x=>x.status==="rejected");
+  assert.equal(accepted.length,1);assert.equal(denied.length,1);
+  assert.match(String(denied[0].reason),/IDENTITY_STORAGE_WRITE_FAILED/);
+  const staged=accepted[0].value;
+  assert.notEqual(staged.fingerprint,enrolled.fingerprint);
+  assert.equal(createHash("sha256").update(Buffer.from(staged.spki)).digest("hex"),staged.fingerprint);
+  const readPrepared=()=>page.evaluate(async scope=>{
+    const value=await window.identity.readPreparedRotationKey(scope);
+    return value&&{fingerprint:value.fingerprint,spki:[...new Uint8Array(value.publicKeySpki)]};
+  },rotation);
+  assert.deepEqual(await readPrepared(),staged);
+  await assert.rejects(prepare(page),/IDENTITY_STORAGE_WRITE_FAILED/);
+  for(const bad of [{...rotation,deviceRowId:randomUUID()},{...rotation,generation:"2"}]){
+    await assert.rejects(page.evaluate(scope=>window.identity.readPreparedRotationKey(scope),bad),/IDENTITY_ROTATION_SCOPE_MISMATCH/);
+  }
+  await assert.rejects(page.evaluate(({scope,fp})=>window.identity.loadRotationDeviceKey(scope,fp),{scope:rotation,fp:enrolled.fingerprint}),/IDENTITY_FINGERPRINT_MISMATCH/);
+  assert.deepEqual(await readQueues(),queued);
+  assert.deepEqual(await page.evaluate(()=>window.readQueue()),before);
+  console.log("TAD_PLAYER_ROTATION_KEY_STAGING_CONCURRENCY_PASS");
+  await context.close();context=undefined;
+  page=await launch();
+  assert.deepEqual(await readPrepared(),staged);
+  const stagedProof=await page.evaluate(async ({scope,fp,bytes})=>{
+    const handle=await window.identity.loadRotationDeviceKey(scope,fp);
+    if(!handle||handle.privateKey.extractable)throw Error("Invalid recovered rotation key");
+    let exportDenied=false;
+    try{await crypto.subtle.exportKey("pkcs8",handle.privateKey);}
+    catch(error){exportDenied=error.name==="InvalidAccessError";}
+    const signature=await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},handle.privateKey,Uint8Array.from(bytes));
+    return {exportDenied,signature:[...new Uint8Array(signature)]};
+  },{scope:rotation,fp:staged.fingerprint,bytes:[...challenge]});
+  assert.equal(stagedProof.exportDenied,true);
+  const stagedPublic=createPublicKey({key:Buffer.from(staged.spki),format:"der",type:"spki"});
+  assert.equal(verify("sha256",challenge,{key:stagedPublic,dsaEncoding:"ieee-p1363"},Buffer.from(stagedProof.signature)),true);
+  assert.equal(verify("sha256",challenge,{key:publicKey,dsaEncoding:"ieee-p1363"},Buffer.from(stagedProof.signature)),false);
+  assert.equal(await page.evaluate(async fp=>(await window.identity.loadDeviceKey(fp)).fingerprint,enrolled.fingerprint),enrolled.fingerprint);
+  assert.deepEqual(await readQueues(),queued);
+  assert.deepEqual(await page.evaluate(()=>window.readQueue()),before);
+  console.log("TAD_PLAYER_ROTATION_KEY_STAGING_RESTART_PASS");
+
   // Simulate lost identity in this disposable browser only. Never delete the queue.
   await page.evaluate(() => new Promise((resolve,reject) => {
     const r = indexedDB.deleteDatabase("tad_device_identity_candidate_v1");
@@ -127,6 +199,10 @@ async function main() {
   assert.equal(await page.evaluate(f => window.identity.loadDeviceKey(f),enrolled.fingerprint),null);
   assert.equal(await page.evaluate(f => window.identity.loadDeviceKey(f),enrolled.fingerprint),null);
   assert.deepEqual(await page.evaluate(() => window.readQueue()),before);
+  assert.equal(await page.evaluate(scope=>window.identity.readPreparedRotationKey(scope),rotation),null);
+  assert.equal(await page.evaluate(({scope,fp})=>window.identity.loadRotationDeviceKey(scope,fp),{scope:rotation,fp:staged.fingerprint}),null);
+  assert.deepEqual(await readQueues(),queued);
+  console.log("TAD_PLAYER_ROTATION_KEY_LOSS_QUEUE_RETAINED_PASS");
   console.log("TAD_PLAYER_DEVICE_KEY_PERSISTENCE_PASS");
 }
 main().catch(err => { console.error(err.message); process.exitCode = 1; }).finally(async () => {

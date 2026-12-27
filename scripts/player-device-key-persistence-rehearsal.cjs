@@ -279,6 +279,147 @@ async function main() {
   assert.deepEqual(await page.evaluate(()=>window.readQueue()),before);
   console.log("TAD_PLAYER_ROTATION_UNAUTHORIZED_GENERATION_GAP_DENIED_PASS");
 
+  // Explicit recovery is a separate protocol. Synthetic independently
+  // approved fields match the committed PostgreSQL projection contract.
+  const recoveryExpected={recoveryId:randomUUID(),requestId:gapScope.requestId,
+    deviceRowId,ownerId:expected.ownerId,previousGeneration:"3",previousFingerprint:nextFp,
+    sourceGeneration:"5",fingerprint:gapFp};
+  const recoveryResponse={...recoveryExpected,generation:"6",version:"TAD-DEVICE-RECOVERY-V1",
+    outcome:"COMMITTED_REPLAY"};
+  const recover=(target,e=recoveryExpected,c=recoveryResponse)=>target.evaluate(
+    ({e,c})=>window.identity.recordDeviceRecoveryCandidate(e,c),{e,c});
+  const extraScopes=["3","5","6"].map(generation=>({...oldScope,generation}));
+  const extraQueued=await page.evaluate(async scopes=>{
+    for(const scope of scopes){
+      const event=window.individual.prepareIndividualPlayback(scope,
+        {videoId:"fixture-recovery-video",eventType:"END",occurredAtMs:1700000000456,lat:null,lng:null});
+      await window.individual.persistIndividualPlayback(event);
+    }
+    return Promise.all(scopes.map(scope=>window.individual.readIndividualPlayback(scope,200)));
+  },extraScopes);
+  assert.deepEqual(extraQueued.map(rows=>rows.length),[1,1,1]);
+  const readExtra=()=>page.evaluate(scopes=>Promise.all(
+    scopes.map(scope=>window.individual.readIndividualPlayback(scope,200))),extraScopes);
+  for(const bad of ["COMMITTED_REPLAY",null,gapConfirmation,
+    {...recoveryResponse,version:"TAD-ROTATION-CONFIRMATION-V1"},
+    {...recoveryResponse,outcome:"COMMITTED_NEW"},
+    {...recoveryResponse,recoveryId:randomUUID()},
+    {...recoveryResponse,requestId:randomUUID()},
+    {...recoveryResponse,deviceRowId:randomUUID()},
+    {...recoveryResponse,ownerId:"wrong"},
+    {...recoveryResponse,previousGeneration:"2"},
+    {...recoveryResponse,previousFingerprint:enrolled.fingerprint},
+    {...recoveryResponse,sourceGeneration:"4"},
+    {...recoveryResponse,generation:"06"},
+    {...recoveryResponse,fingerprint:enrolled.fingerprint},
+    {...recoveryResponse,extra:true}]){
+    await assert.rejects(recover(page,recoveryExpected,bad),/IDENTITY_RECOVERY_INVALID/);
+  }
+  for(const invalid of [{previousGeneration:"03"},{previousGeneration:"5"},
+    {sourceGeneration:"36"},{previousFingerprint:gapFp}]){
+    await assert.rejects(recover(page,{...recoveryExpected,...invalid},recoveryResponse),
+      /IDENTITY_RECOVERY_EXPECTED_INVALID/);
+  }
+  for(const wrong of [{ownerId:"wrong"},{previousGeneration:"2"},
+    {previousFingerprint:enrolled.fingerprint}]){
+    await assert.rejects(recover(page,{...recoveryExpected,...wrong},{...recoveryResponse,...wrong}),
+      /IDENTITY_RECOVERY_CONFLICT/);
+  }
+  const missingRequest=randomUUID();
+  await assert.rejects(recover(page,{...recoveryExpected,requestId:missingRequest},
+    {...recoveryResponse,requestId:missingRequest}),/IDENTITY_RECOVERY_KEY_MISSING/);
+  await assert.rejects(recover(page,{...recoveryExpected,fingerprint:enrolled.fingerprint},
+    {...recoveryResponse,fingerprint:enrolled.fingerprint}),/IDENTITY_FINGERPRINT_MISMATCH/);
+  // Force actual transaction abort after the new pointer write succeeds.
+  await assert.rejects(page.evaluate(async ({e,c})=>{
+    const original=IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put=function(...args){
+      const request=original.apply(this,args);
+      if(args[0]?.id==="confirmed-current:"+e.deviceRowId){
+        request.addEventListener("success",()=>this.transaction.abort(),{once:true});
+      }
+      return request;
+    };
+    try{return await window.identity.recordDeviceRecoveryCandidate(e,c);}
+    finally{IDBObjectStore.prototype.put=original;}
+  },{e:recoveryExpected,c:recoveryResponse}),/IDENTITY_RECOVERY_WRITE_FAILED/);
+  assert.equal(await confirm(page,nextExpected,{...nextConfirmation,outcome:"COMMITTED_REPLAY"}),"REPLAY");
+  const recoveryPeer=await context.newPage();await recoveryPeer.goto(origin);
+  await recoveryPeer.evaluate(async()=>{window.identity=await import("/identity.js");});
+  assert.deepEqual((await Promise.all([recover(page),recover(recoveryPeer)])).sort(),["RECORDED","REPLAY"]);
+  assert.equal(await recover(page),"REPLAY");
+  const conflictingId=randomUUID();
+  await assert.rejects(recover(page,{...recoveryExpected,recoveryId:conflictingId},
+    {...recoveryResponse,recoveryId:conflictingId}),/IDENTITY_RECOVERY_CONFLICT/);
+  await assert.rejects(confirm(page,gapExpected,gapConfirmation),/IDENTITY_CONFIRMATION_CONFLICT/);
+  assert.deepEqual(await readQueues(),queued);
+  assert.deepEqual(await readExtra(),extraQueued);
+  assert.deepEqual(await page.evaluate(()=>window.readQueue()),before);
+  console.log("TAD_PLAYER_AUTHORIZED_RECOVERY_ATOMIC_CONCURRENCY_PASS");
+  await context.close();context=undefined;
+  page=await launch();
+  assert.equal(await recover(page),"REPLAY");
+  for(const [scope,fp] of [[rotation,staged.fingerprint],[nextRotation,nextFp],[gapScope,gapFp]]){
+    assert.equal(await page.evaluate(async ({scope,fp})=>
+      (await window.identity.loadRotationDeviceKey(scope,fp)).fingerprint,{scope,fp}),fp);
+  }
+  assert.equal(await page.evaluate(async fp=>(await window.identity.loadDeviceKey(fp)).fingerprint,enrolled.fingerprint),enrolled.fingerprint);
+  // Ordinary consecutive confirmation can proceed from the recovered pointer.
+  const afterScope={requestId:randomUUID(),deviceRowId,generation:"6"};
+  const afterFp=await page.evaluate(async scope=>
+    (await window.identity.prepareRotationDeviceKey(scope)).fingerprint,afterScope);
+  const afterExpected={...expected,requestId:afterScope.requestId,sourceGeneration:"6",
+    sourceFingerprint:gapFp,fingerprint:afterFp};
+  const afterConfirmation={...confirmation,requestId:afterScope.requestId,
+    sourceGeneration:"6",generation:"7",fingerprint:afterFp};
+  assert.equal(await confirm(page,afterExpected,afterConfirmation),"RECORDED");
+  await assert.rejects(recover(page),/IDENTITY_RECOVERY_CONFLICT/);
+  assert.equal(await confirm(page,afterExpected,{...afterConfirmation,outcome:"COMMITTED_REPLAY"}),"REPLAY");
+  assert.deepEqual(await readQueues(),queued);
+  assert.deepEqual(await readExtra(),extraQueued);
+  assert.deepEqual(await page.evaluate(()=>window.readQueue()),before);
+  console.log("TAD_PLAYER_AUTHORIZED_RECOVERY_RESTART_MONOTONIC_PASS");
+
+  // Bootstrap recovery from the original generation-one key in a separate
+  // disposable browser context; no reuse of another device's enrollment.
+  const bootstrapBrowser=await chromium.launch({headless:true});
+  try{
+    const isolated=await bootstrapBrowser.newContext({serviceWorkers:"block"});
+    await isolated.route("**/*",route=>
+      new URL(route.request().url()).origin===origin?route.continue():route.abort());
+    const bootstrapPage=await isolated.newPage();await bootstrapPage.goto(origin);
+    await bootstrapPage.evaluate(async()=>{window.identity=await import("/identity.js");});
+    const initialFp=await bootstrapPage.evaluate(async()=>(await window.identity.prepareFirstDeviceKey()).fingerprint);
+    const bootstrapScope={requestId:randomUUID(),deviceRowId:randomUUID(),generation:"3"};
+    const bootstrapFp=await bootstrapPage.evaluate(async scope=>
+      (await window.identity.prepareRotationDeviceKey(scope)).fingerprint,bootstrapScope);
+    const bootstrapExpected={recoveryId:randomUUID(),requestId:bootstrapScope.requestId,
+      deviceRowId:bootstrapScope.deviceRowId,ownerId:"fixture-owner",previousGeneration:"1",
+      previousFingerprint:initialFp,sourceGeneration:"3",fingerprint:bootstrapFp};
+    const bootstrapResponse={...bootstrapExpected,generation:"4",version:"TAD-DEVICE-RECOVERY-V1",
+      outcome:"COMMITTED_REPLAY"};
+    assert.equal(await recover(bootstrapPage,bootstrapExpected,bootstrapResponse),"RECORDED");
+    assert.equal(await recover(bootstrapPage,bootstrapExpected,bootstrapResponse),"REPLAY");
+    assert.equal(await bootstrapPage.evaluate(async fp=>(await window.identity.loadDeviceKey(fp)).fingerprint,initialFp),initialFp);
+    // Lose only the original key in this isolated bootstrap profile.
+    // The staged target still exists; a replay must not recreate the old key.
+    await bootstrapPage.evaluate(()=>new Promise((resolve,reject)=>{
+      const open=indexedDB.open("tad_device_identity_candidate_v1",1);
+      open.onerror=()=>reject(open.error);
+      open.onsuccess=()=>{
+        const db=open.result,tx=db.transaction("identity","readwrite");
+        tx.objectStore("identity").delete("device-key");
+        tx.oncomplete=()=>{db.close();resolve();};
+        tx.onabort=()=>{db.close();reject(tx.error);};
+      };
+    }));
+    await assert.rejects(recover(bootstrapPage,bootstrapExpected,bootstrapResponse),/IDENTITY_RECOVERY_KEY_MISSING/);
+    assert.equal(await bootstrapPage.evaluate(fp=>window.identity.loadDeviceKey(fp),initialFp),null);
+    assert.equal(await bootstrapPage.evaluate(async scope=>
+      (await window.identity.readPreparedRotationKey(scope)).fingerprint,bootstrapScope),bootstrapFp);
+  }finally{await bootstrapBrowser.close();}
+  console.log("TAD_PLAYER_AUTHORIZED_RECOVERY_BOOTSTRAP_PASS");
+
   // Simulate lost identity in this disposable browser only. Never delete the queue.
   await page.evaluate(() => new Promise((resolve,reject) => {
     const r = indexedDB.deleteDatabase("tad_device_identity_candidate_v1");
@@ -295,6 +436,11 @@ async function main() {
   await assert.rejects(confirm(page),/IDENTITY_CONFIRMATION_KEY_MISSING/);
   assert.deepEqual(await readQueues(),queued);
   assert.deepEqual(await page.evaluate(()=>window.readQueue()),before);
+  await assert.rejects(recover(page),/IDENTITY_RECOVERY_CONFLICT/);
+  assert.deepEqual(await readExtra(),extraQueued);
+  assert.deepEqual(await readQueues(),queued);
+  assert.deepEqual(await page.evaluate(()=>window.readQueue()),before);
+  console.log("TAD_PLAYER_AUTHORIZED_RECOVERY_KEY_LOSS_PASS");
   console.log("TAD_PLAYER_ROTATION_CONFIRMATION_KEY_LOSS_PASS");
   console.log("TAD_PLAYER_ROTATION_KEY_LOSS_QUEUE_RETAINED_PASS");
   console.log("TAD_PLAYER_DEVICE_KEY_PERSISTENCE_PASS");

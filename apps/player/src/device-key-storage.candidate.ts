@@ -405,3 +405,258 @@ export async function recordRotationConfirmationCandidate(
     db.close();
   }
 }
+
+export type ExpectedDeviceRecovery = Readonly<{
+  recoveryId: string;
+  requestId: string;
+  deviceRowId: string;
+  ownerId: string;
+  previousGeneration: string;
+  previousFingerprint: string;
+  sourceGeneration: string;
+  fingerprint: string;
+}>;
+
+type RecoveryBinding = ExpectedDeviceRecovery &
+  Readonly<{ generation: string }>;
+type RecoveryRecord = RecoveryBinding & {
+  id: string;
+  previousKeyScope: RotationKeyScope | null;
+};
+type IdentityPointer = ConfirmationRecord | RecoveryRecord;
+
+function recoveryMatches(
+  record: IdentityPointer | undefined,
+  expected: RecoveryBinding,
+): record is RecoveryRecord {
+  return (
+    record !== undefined &&
+    "recoveryId" in record &&
+    record.recoveryId === expected.recoveryId &&
+    record.requestId === expected.requestId &&
+    record.deviceRowId === expected.deviceRowId &&
+    record.ownerId === expected.ownerId &&
+    record.previousGeneration === expected.previousGeneration &&
+    record.previousFingerprint === expected.previousFingerprint &&
+    record.sourceGeneration === expected.sourceGeneration &&
+    record.generation === expected.generation &&
+    record.fingerprint === expected.fingerprint
+  );
+}
+
+function sameRotationScope(
+  left: RotationKeyScope | null,
+  right: RotationKeyScope | null,
+): boolean {
+  return left === null || right === null
+    ? left === right
+    : left.requestId === right.requestId &&
+        left.deviceRowId === right.deviceRowId &&
+        left.generation === right.generation;
+}
+
+function previousScope(
+  current: IdentityPointer | undefined,
+  binding: RecoveryBinding,
+): RotationKeyScope | null {
+  if (current === undefined && binding.previousGeneration === "1") {
+    return null;
+  }
+  if (
+    !current ||
+    current.deviceRowId !== binding.deviceRowId ||
+    current.ownerId !== binding.ownerId ||
+    current.generation !== binding.previousGeneration ||
+    current.fingerprint !== binding.previousFingerprint
+  ) {
+    throw new Error("IDENTITY_RECOVERY_CONFLICT");
+  }
+  return {
+    requestId: current.requestId,
+    deviceRowId: current.deviceRowId,
+    generation: current.sourceGeneration,
+  };
+}
+
+/**
+ * Unwired recovery rehearsal. The caller must obtain independent trusted
+ * expected state and a committed authenticated recovery response. Shape
+ * matching cannot establish authority. No runtime use or queue changes.
+ */
+export async function recordDeviceRecoveryCandidate(
+  expected: ExpectedDeviceRecovery,
+  response: unknown,
+): Promise<"RECORDED" | "REPLAY"> {
+  const bound = {
+    recoveryId: expected.recoveryId,
+    requestId: expected.requestId,
+    deviceRowId: expected.deviceRowId,
+    ownerId: expected.ownerId,
+    previousGeneration: expected.previousGeneration,
+    previousFingerprint: expected.previousFingerprint,
+    sourceGeneration: expected.sourceGeneration,
+    fingerprint: expected.fingerprint,
+  };
+  const scope = {
+    requestId: bound.requestId,
+    deviceRowId: bound.deviceRowId,
+    generation: bound.sourceGeneration,
+  };
+  const stagedId = rotationSlot(scope);
+  rotationSlot({ ...scope, requestId: bound.recoveryId });
+  const fingerprintPattern = /^[0-9a-f]{64}$/;
+  if (
+    typeof bound.ownerId !== "string" ||
+    bound.ownerId.length < 1 ||
+    bound.ownerId.length > 256 ||
+    typeof bound.previousGeneration !== "string" ||
+    !/^[1-9][0-9]{0,18}$/.test(bound.previousGeneration) ||
+    BigInt(bound.previousGeneration) >= BigInt(bound.sourceGeneration) ||
+    BigInt(bound.sourceGeneration) - BigInt(bound.previousGeneration) > 32n ||
+    typeof bound.previousFingerprint !== "string" ||
+    !fingerprintPattern.test(bound.previousFingerprint) ||
+    typeof bound.fingerprint !== "string" ||
+    !fingerprintPattern.test(bound.fingerprint) ||
+    bound.previousFingerprint === bound.fingerprint
+  ) {
+    throw new Error("IDENTITY_RECOVERY_EXPECTED_INVALID");
+  }
+  const generation = (BigInt(bound.sourceGeneration) + 1n).toString();
+  const binding: RecoveryBinding = { ...bound, generation };
+  if (typeof response !== "object" || response === null) {
+    throw new Error("IDENTITY_RECOVERY_INVALID");
+  }
+  const value = response as Record<string, unknown>;
+  const envelope = {
+    ...binding,
+    version: "TAD-DEVICE-RECOVERY-V1",
+    outcome: "COMMITTED_REPLAY",
+  };
+  if (
+    Object.keys(value).length !== Object.keys(envelope).length ||
+    Object.entries(envelope).some(
+      ([key, expectedValue]) =>
+        !Object.prototype.hasOwnProperty.call(value, key) ||
+        value[key] !== expectedValue,
+    )
+  ) {
+    throw new Error("IDENTITY_RECOVERY_INVALID");
+  }
+  const receiptId = "recovered:" + bound.recoveryId;
+  const pointerId = "confirmed-current:" + bound.deviceRowId;
+  const ordinaryId = "confirmed:" + bound.requestId;
+  const db = await openIdentity();
+  try {
+    // Snapshot the prior pointer and any recovery receipt before WebCrypto.
+    // Crypto cannot be awaited inside an idle IndexedDB write transaction.
+    const snapshot = await new Promise<{
+      saved: RecoveryRecord | undefined;
+      current: IdentityPointer | undefined;
+    }>((resolve, reject) => {
+      const tx = db.transaction(storeName, "readonly");
+      const store = tx.objectStore(storeName);
+      const saved = store.get(receiptId);
+      const current = store.get(pointerId);
+      tx.oncomplete = () =>
+        resolve({ saved: saved.result, current: current.result });
+      tx.onabort = () => reject(new Error("IDENTITY_STORAGE_READ_FAILED"));
+    });
+    let prior: RotationKeyScope | null;
+    if (snapshot.saved) {
+      if (
+        !recoveryMatches(snapshot.saved, binding) ||
+        !recoveryMatches(snapshot.current, binding)
+      ) {
+        throw new Error("IDENTITY_RECOVERY_CONFLICT");
+      }
+      prior = snapshot.saved.previousKeyScope;
+    } else {
+      prior = previousScope(snapshot.current, binding);
+    }
+    if (
+      prior === null
+        ? bound.previousGeneration !== "1"
+        : prior.deviceRowId !== bound.deviceRowId ||
+          (BigInt(prior.generation) + 1n).toString() !==
+            bound.previousGeneration
+    ) {
+      throw new Error("IDENTITY_RECOVERY_CONFLICT");
+    }
+    const oldKey = prior
+      ? await loadRotationDeviceKey(prior, bound.previousFingerprint)
+      : await loadDeviceKey(bound.previousFingerprint);
+    if (!oldKey || !(await loadRotationDeviceKey(scope, bound.fingerprint))) {
+      throw new Error("IDENTITY_RECOVERY_KEY_MISSING");
+    }
+    const priorId = prior ? rotationSlot(prior) : slot;
+    return await new Promise<"RECORDED" | "REPLAY">((resolve, reject) => {
+      const tx = db.transaction(storeName, "readwrite");
+      const store = tx.objectStore(storeName);
+      let result: "RECORDED" | "REPLAY" = "RECORDED";
+      let failure = "IDENTITY_RECOVERY_WRITE_FAILED";
+      function deny(code: string) {
+        failure = code;
+        tx.abort();
+      }
+      tx.oncomplete = () => resolve(result);
+      tx.onabort = () => reject(new Error(failure));
+      const staged = store.get(stagedId);
+      const previous = store.get(priorId);
+      const receipt = store.get(receiptId);
+      const ordinary = store.get(ordinaryId);
+      const pointer = store.get(pointerId);
+      pointer.onsuccess = () => {
+        const newKey = staged.result as RotationStoredKey | undefined;
+        const old = previous.result as RotationStoredKey | undefined;
+        const saved = receipt.result as RecoveryRecord | undefined;
+        const current = pointer.result as IdentityPointer | undefined;
+        // Supported key writers are add-only. Recheck presence and scope;
+        // arbitrary privileged IndexedDB tampering is outside this fixture.
+        if (
+          !newKey ||
+          newKey.id !== stagedId ||
+          !newKey.scope ||
+          !sameRotationScope(newKey.scope, scope) ||
+          !old ||
+          old.id !== priorId ||
+          (prior !== null &&
+            (!old.scope || !sameRotationScope(old.scope, prior)))
+        ) {
+          deny("IDENTITY_RECOVERY_KEY_MISSING");
+          return;
+        }
+        if (ordinary.result !== undefined) {
+          deny("IDENTITY_RECOVERY_CONFLICT");
+          return;
+        }
+        if (saved) {
+          if (
+            recoveryMatches(saved, binding) &&
+            recoveryMatches(current, binding) &&
+            sameRotationScope(saved.previousKeyScope, prior) &&
+            sameRotationScope(current.previousKeyScope, prior)
+          ) {
+            result = "REPLAY";
+            return;
+          }
+          deny("IDENTITY_RECOVERY_CONFLICT");
+          return;
+        }
+        try {
+          if (!sameRotationScope(previousScope(current, binding), prior)) {
+            deny("IDENTITY_RECOVERY_CONFLICT");
+            return;
+          }
+        } catch {
+          deny("IDENTITY_RECOVERY_CONFLICT");
+          return;
+        }
+        const record = { ...binding, previousKeyScope: prior };
+        store.add({ ...record, id: receiptId });
+        store.put({ ...record, id: pointerId });
+      };
+    });
+  } finally {
+    db.close();
+  }
+}

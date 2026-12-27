@@ -241,3 +241,160 @@ export async function loadRotationDeviceKey(
   }
   return handle;
 }
+
+// Fixture-only local history. Neither a stored pointer nor a matching
+// envelope authenticates a server, actor, device or live signing session.
+export type ExpectedRotationConfirmation = Readonly<{
+  requestId: string;
+  deviceRowId: string;
+  ownerId: string;
+  sourceGeneration: string;
+  sourceFingerprint: string;
+  fingerprint: string;
+}>;
+
+type ConfirmedRotation = ExpectedRotationConfirmation &
+  Readonly<{ generation: string }>;
+
+type ConfirmationRecord = ConfirmedRotation & { id: string };
+
+function confirmationMatches(
+  record: ConfirmedRotation | undefined,
+  expected: ConfirmedRotation,
+): boolean {
+  return (
+    record !== undefined &&
+    record.requestId === expected.requestId &&
+    record.deviceRowId === expected.deviceRowId &&
+    record.ownerId === expected.ownerId &&
+    record.sourceGeneration === expected.sourceGeneration &&
+    record.sourceFingerprint === expected.sourceFingerprint &&
+    record.generation === expected.generation &&
+    record.fingerprint === expected.fingerprint
+  );
+}
+
+/**
+ * Unwired fixture: expected must come from independently authorized state.
+ * The caller must authenticate a current committed server response separately.
+ * Bootstrap is deliberately limited to the original generation-one key.
+ */
+export async function recordRotationConfirmationCandidate(
+  expected: ExpectedRotationConfirmation,
+  response: unknown,
+): Promise<"RECORDED" | "REPLAY"> {
+  const bound = { ...expected };
+  const scope = {
+    requestId: bound.requestId,
+    deviceRowId: bound.deviceRowId,
+    generation: bound.sourceGeneration,
+  };
+  const stagedId = rotationSlot(scope);
+  const fingerprintPattern = /^[0-9a-f]{64}$/;
+  if (
+    typeof bound.ownerId !== "string" ||
+    bound.ownerId.length < 1 ||
+    bound.ownerId.length > 256 ||
+    typeof bound.sourceFingerprint !== "string" ||
+    !fingerprintPattern.test(bound.sourceFingerprint) ||
+    typeof bound.fingerprint !== "string" ||
+    !fingerprintPattern.test(bound.fingerprint) ||
+    bound.sourceFingerprint === bound.fingerprint
+  ) {
+    throw new Error("IDENTITY_CONFIRMATION_EXPECTED_INVALID");
+  }
+  const generation = (BigInt(bound.sourceGeneration) + 1n).toString();
+  const binding: ConfirmedRotation = { ...bound, generation };
+  if (typeof response !== "object" || response === null) {
+    throw new Error("IDENTITY_CONFIRMATION_INVALID");
+  }
+  const value = response as Record<string, unknown>;
+  if (
+    Object.keys(value).length !== 8 ||
+    value.version !== "TAD-ROTATION-CONFIRMATION-V1" ||
+    (value.outcome !== "COMMITTED_NEW" &&
+      value.outcome !== "COMMITTED_REPLAY") ||
+    value.requestId !== bound.requestId ||
+    value.deviceRowId !== bound.deviceRowId ||
+    value.ownerId !== bound.ownerId ||
+    value.sourceGeneration !== bound.sourceGeneration ||
+    value.generation !== generation ||
+    value.fingerprint !== bound.fingerprint
+  ) {
+    throw new Error("IDENTITY_CONFIRMATION_INVALID");
+  }
+  if (!(await loadRotationDeviceKey(scope, bound.fingerprint))) {
+    throw new Error("IDENTITY_CONFIRMATION_KEY_MISSING");
+  }
+  if (
+    bound.sourceGeneration === "1" &&
+    !(await loadDeviceKey(bound.sourceFingerprint))
+  ) {
+    throw new Error("IDENTITY_CONFIRMATION_KEY_MISSING");
+  }
+  const receiptId = "confirmed:" + bound.requestId;
+  const pointerId = "confirmed-current:" + bound.deviceRowId;
+  const db = await openIdentity();
+  try {
+    return await new Promise<"RECORDED" | "REPLAY">((resolve, reject) => {
+      const tx = db.transaction(storeName, "readwrite");
+      const store = tx.objectStore(storeName);
+      let result: "RECORDED" | "REPLAY" = "RECORDED";
+      let failure = "IDENTITY_CONFIRMATION_WRITE_FAILED";
+      function deny(code: string) {
+        failure = code;
+        tx.abort();
+      }
+      tx.oncomplete = () => resolve(result);
+      tx.onabort = () => reject(new Error(failure));
+      const staged = store.get(stagedId);
+      const receipt = store.get(receiptId);
+      const pointer = store.get(pointerId);
+      const initial = store.get(slot);
+      initial.onsuccess = () => {
+        // All earlier reads in this transaction have completed. Supported
+        // writers are add-only for key records; arbitrary storage tampering
+        // is not an authenticated operation or a supported writer.
+        const key = staged.result as RotationStoredKey | undefined;
+        const saved = receipt.result as ConfirmationRecord | undefined;
+        const current = pointer.result as ConfirmationRecord | undefined;
+        if (
+          !key ||
+          key.scope?.requestId !== scope.requestId ||
+          key.scope?.deviceRowId !== scope.deviceRowId ||
+          key.scope?.generation !== scope.generation ||
+          (bound.sourceGeneration === "1" && !initial.result)
+        ) {
+          deny("IDENTITY_CONFIRMATION_KEY_MISSING");
+          return;
+        }
+        if (saved) {
+          if (
+            confirmationMatches(saved, binding) &&
+            confirmationMatches(current, binding)
+          ) {
+            result = "REPLAY";
+            return;
+          }
+          deny("IDENTITY_CONFIRMATION_CONFLICT");
+          return;
+        }
+        if (
+          current
+            ? current.deviceRowId !== bound.deviceRowId ||
+              current.ownerId !== bound.ownerId ||
+              current.generation !== bound.sourceGeneration ||
+              current.fingerprint !== bound.sourceFingerprint
+            : bound.sourceGeneration !== "1"
+        ) {
+          deny("IDENTITY_CONFIRMATION_CONFLICT");
+          return;
+        }
+        store.add({ ...binding, id: receiptId });
+        store.put({ ...binding, id: pointerId });
+      };
+    });
+  } finally {
+    db.close();
+  }
+}

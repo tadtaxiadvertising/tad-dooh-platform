@@ -43,6 +43,15 @@ export function signedPlaybackBytes(
   );
 }
 
+export type AuthenticatedPlaybackBinding = Readonly<{
+  deviceRowId: string;
+  generation: string;
+  deviceId: string;
+  driverId: string;
+  fingerprint: string;
+  expiresAtMs: number;
+}>;
+
 type Binding = {
   deviceId: string;
   driverId: string;
@@ -84,6 +93,23 @@ export class SignedPlaybackReceiptCandidate {
   }
 
   async receive(proof: Proof, rawBody: Buffer) {
+    return this.receiveBound(proof, rawBody);
+  }
+
+  // Only the independently verified credential adapter may supply this scope.
+  async receiveAuthenticated(
+    proof: Proof,
+    rawBody: Buffer,
+    credential: AuthenticatedPlaybackBinding,
+  ) {
+    return this.receiveBound(proof, rawBody, { ...credential });
+  }
+
+  private async receiveBound(
+    proof: Proof,
+    rawBody: Buffer,
+    credential?: AuthenticatedPlaybackBinding,
+  ) {
     const bound = { ...proof };
     const now = Date.now();
     if (
@@ -102,6 +128,15 @@ export class SignedPlaybackReceiptCandidate {
     ) {
       return deny();
     }
+    if (
+      credential &&
+      (credential.deviceRowId !== bound.deviceRowId ||
+        credential.generation !== bound.generation ||
+        !Number.isSafeInteger(credential.expiresAtMs) ||
+        credential.expiresAtMs <= now)
+    ) {
+      return deny();
+    }
     const body = Buffer.from(rawBody);
     const der = canonicalBytes(bound.publicKeySpki, 91);
     const signature = canonicalBytes(bound.signature, 64);
@@ -114,6 +149,15 @@ export class SignedPlaybackReceiptCandidate {
     );
     if (bindings.length !== 1) return deny();
     const binding = bindings[0];
+    if (
+      credential &&
+      (credential.deviceId !== binding.deviceId ||
+        credential.driverId !== binding.driverId ||
+        credential.fingerprint !== binding.fingerprint ||
+        credential.expiresAtMs <= Date.now())
+    ) {
+      return deny();
+    }
     let events: unknown;
     try {
       const key = createPublicKey({ key: der, format: "der", type: "spki" });
@@ -150,6 +194,7 @@ export class SignedPlaybackReceiptCandidate {
         driverId: binding.driverId,
       },
       events,
+      credential?.expiresAtMs,
     );
   }
 }

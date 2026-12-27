@@ -26,7 +26,7 @@ jobs:
         run: |
           set -euo pipefail
           pnpm exec prisma generate --schema prisma/schema.prisma
-          node scripts/pop-enrolled-key-bridge-prisma.cjs --prisma-preflight
+          node --no-preserve-symlinks --no-preserve-symlinks-main scripts/pop-enrolled-key-bridge-prisma.cjs --prisma-preflight
       - name: Run isolated authority candidate
         shell: bash
         run: |
@@ -85,5 +85,5 @@ jobs:
           # Use the API workspace for the exact same entry point as preflight.
           (
             cd apps/api
-            node scripts/pop-enrolled-key-bridge-prisma.cjs "$name" "$socket"
+            node --no-preserve-symlinks --no-preserve-symlinks-main scripts/pop-enrolled-key-bridge-prisma.cjs "$name" "$socket"
           )

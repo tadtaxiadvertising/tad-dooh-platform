@@ -28,3 +28,17 @@ The full existing chain uses disposable PG, local socket only; separate
 candidate view with no runtime grant. Rotation fingerprint binding,
 browser signing, authenticated HTTP header parsing/rate limiting,
 historical reconciliation and financial eligibility remain gates.
+
+## CI module resolution evidence
+
+Run 52030920358 proved the same entrypoint and working directory can
+resolve different module paths. Preflight resolved the pnpm virtual store
+and generated client; the actual fixture resolved the workspace symlink,
+with the same real file but no generated module resolution. Both general
+CI and Docker passed. The reason for the different resolver behavior is
+not yet established. Pin normal Node canonical symlink resolution with
+explicit negative preserve-symlinks flags for both fixture invocations.
+Assert canonical resolution and generated-client availability before
+import, and record only allowlisted flag presence (not environment values).
+No alternate client import, fallback package, lockfile change or bypass.
+The fixture still must pass its entire SQL, crypto and cleanup contract.

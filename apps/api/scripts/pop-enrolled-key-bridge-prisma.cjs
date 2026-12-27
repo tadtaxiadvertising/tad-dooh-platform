@@ -21,7 +21,12 @@ function loadPrisma(){
     cwd:path.relative(root,process.cwd()),entry:path.relative(root,resolved),
     real:path.relative(root,real),generated:generatedPath,
     samePath:resolved===real,
+    inheritedPreserveSymlinks:/(?:^|\s)--preserve-symlinks(?:\s|=|$)/.test(process.env.NODE_OPTIONS||""),
+    inheritedPreserveMain:/(?:^|\s)--preserve-symlinks-main(?:\s|=|$)/.test(process.env.NODE_OPTIONS||""),
+    explicitCanonicalResolution:process.execArgv.includes("--no-preserve-symlinks")&&process.execArgv.includes("--no-preserve-symlinks-main"),
   }));
+  assert.equal(resolved,real,"Expected canonical pnpm package resolution");
+  assert.ok(generatedPath,"Generated Prisma client must resolve from the canonical package");
   const client=require("@prisma/client");
   assert.equal(typeof client.PrismaClient,"function");
   assert.equal(client.Prisma.prismaVersion.client,"5.22.0");

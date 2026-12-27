@@ -36,7 +36,7 @@ docker cp apps/api/prisma/candidates/device-first-key-enrollment.contract.sql "$
 docker exec "$name" psql -X -v ON_ERROR_STOP=1 -U postgres -d "$db" -f /tmp/device-first-key-enrollment.contract.sql
 bash scripts/device-first-key-enrollment-concurrency.sh "$name"
 node --experimental-strip-types scripts/device-first-key-crypto-sql-rehearsal.mjs "$name"
-for file in playback-event-receipts.sql device-playback-enrolled-key-view.contract.sql device-playback-rotation-key-history.contract.sql device-playback-key-reservation.contract.sql; do
+for file in playback-event-receipts.sql device-playback-enrolled-key-view.contract.sql device-playback-rotation-key-history.contract.sql device-playback-key-reservation.contract.sql device-playback-signed-current-key.contract.sql; do
   docker cp "apps/api/prisma/candidates/$file" "$name:/tmp/$file"
   docker exec "$name" psql -X -v ON_ERROR_STOP=1 -U postgres -d "$db" -f "/tmp/$file"
 done

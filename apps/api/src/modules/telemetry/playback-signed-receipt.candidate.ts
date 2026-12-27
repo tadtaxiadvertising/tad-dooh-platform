@@ -56,8 +56,31 @@ type Binding = {
 export class SignedPlaybackReceiptCandidate {
   private readonly adapter: PlaybackReceiptAdapterCandidate;
 
-  constructor(private readonly prisma: PrismaClient) {
+  constructor(protected readonly prisma: PrismaClient) {
     this.adapter = new PlaybackReceiptAdapterCandidate(prisma);
+  }
+
+  protected acceptsGeneration(value: unknown): boolean {
+    return value === "1";
+  }
+
+  protected resolveBindings(
+    deviceRowId: string,
+    _generation: string,
+  ): Promise<Binding[]> {
+    return this.prisma.$queryRaw<Binding[]>`
+      SELECT d.device_id AS "deviceId", a.driver_id AS "driverId",
+        b.key_fingerprint AS fingerprint
+      FROM public.device_playback_first_key_binding b
+      JOIN public.device_credential_authority a
+        ON a.device_row_id = b.device_row_id AND a.generation = b.generation
+        AND a.driver_id = b.driver_id
+      JOIN public.devices d ON d.id = a.device_row_id
+      WHERE b.device_row_id = ${deviceRowId}::uuid
+        AND b.generation = 1 AND a.revoked_at IS NULL
+        AND d.driver_id_text_217 = a.driver_id
+        AND d.status_enum_217 = 'OPERATIVO'
+    `;
   }
 
   async receive(proof: Proof, rawBody: Buffer) {
@@ -69,7 +92,7 @@ export class SignedPlaybackReceiptCandidate {
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
         bound.deviceRowId,
       ) ||
-      bound.generation !== "1" ||
+      !this.acceptsGeneration(bound.generation) ||
       !Number.isSafeInteger(bound.issuedAtMs) ||
       bound.issuedAtMs > now ||
       bound.issuedAtMs <= now - maxAgeMs ||
@@ -85,19 +108,10 @@ export class SignedPlaybackReceiptCandidate {
     if (!der || !signature) return deny();
 
     // The fingerprint comes from a durable server record, never the caller.
-    const bindings = await this.prisma.$queryRaw<Binding[]>`
-      SELECT d.device_id AS "deviceId", a.driver_id AS "driverId",
-        b.key_fingerprint AS fingerprint
-      FROM public.device_playback_first_key_binding b
-      JOIN public.device_credential_authority a
-        ON a.device_row_id = b.device_row_id AND a.generation = b.generation
-        AND a.driver_id = b.driver_id
-      JOIN public.devices d ON d.id = a.device_row_id
-      WHERE b.device_row_id = ${bound.deviceRowId}::uuid
-        AND b.generation = 1 AND a.revoked_at IS NULL
-        AND d.driver_id_text_217 = a.driver_id
-        AND d.status_enum_217 = 'OPERATIVO'
-    `;
+    const bindings = await this.resolveBindings(
+      bound.deviceRowId,
+      bound.generation,
+    );
     if (bindings.length !== 1) return deny();
     const binding = bindings[0];
     let events: unknown;
@@ -137,5 +151,33 @@ export class SignedPlaybackReceiptCandidate {
       },
       events,
     );
+  }
+}
+
+// Unwired alternative: requires the verified history, immutable reservation,
+// durable challenge material and monotonic authority fence. The original
+// first-generation candidate and its standalone rehearsal remain unchanged.
+export class RotatedSignedPlaybackReceiptCandidate extends SignedPlaybackReceiptCandidate {
+  protected override acceptsGeneration(value: unknown): boolean {
+    return (
+      typeof value === "string" &&
+      /^[1-9][0-9]{0,18}$/.test(value) &&
+      BigInt(value) <= 9223372036854775807n &&
+      BigInt(value).toString() === value
+    );
+  }
+
+  protected override resolveBindings(
+    deviceRowId: string,
+    generation: string,
+  ): Promise<Binding[]> {
+    return this.prisma.$queryRaw<Binding[]>`
+      SELECT d.device_id AS "deviceId", b.driver_id AS "driverId",
+        b.key_fingerprint AS fingerprint
+      FROM public.fixture_playback_signed_current_key b
+      JOIN public.devices d ON d.id = b.device_row_id
+      WHERE b.device_row_id = ${deviceRowId}::uuid
+        AND b.generation = ${BigInt(generation)}::bigint
+    `;
   }
 }

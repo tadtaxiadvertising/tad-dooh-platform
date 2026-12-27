@@ -65,7 +65,7 @@ const {PrismaClient}=loadPrisma();
 require("reflect-metadata");
 require("ts-node").register({transpileOnly:true,project:path.join(api,"tsconfig.json")});
 const {firstKeyChallengeBytes,verifyDeviceFirstKey,possessionChallengeBytes,verifyDevicePossession}=require("../src/modules/device/device-possession-proof.candidate.ts");
-const {SignedPlaybackReceiptCandidate,signedPlaybackBytes}=require("../src/modules/telemetry/playback-signed-receipt.candidate.ts");
+const {SignedPlaybackReceiptCandidate,RotatedSignedPlaybackReceiptCandidate,signedPlaybackBytes}=require("../src/modules/telemetry/playback-signed-receipt.candidate.ts");
 console.log("TAD_POP_ENROLLED_KEY_PRISMA_CLIENT_PASS");
 // Load the real receiver and Prisma once, before any fixture subprocess.
 // No database access until the existing isolated SQL chain succeeds.
@@ -106,6 +106,7 @@ COMMIT;
   const enrollment={approvalId,nonce:challenge.nonce,spki:approved.spki,signature:await sign(approved,firstKeyChallengeBytes(challenge))};
   const invoke=input=>execFileSync(process.execPath,["--experimental-strip-types",path.join(root,"scripts/device-first-key-crypto-sql-rehearsal.mjs"),container,"consume"],{input:JSON.stringify(input),encoding:"utf8",timeout:30000}).trim();
   const receiver=new SignedPlaybackReceiptCandidate(second);
+  const rotatingReceiver=new RotatedSignedPlaybackReceiptCandidate(second);
   const event={deviceRowId:device,generation:"1",deviceId:hardware,eventId:randomUUID(),videoId:"historical-fixture",eventType:"END",occurredAtMs:1700000000123,lat:null,lng:0};
   const body=Buffer.from(JSON.stringify([event]));
   async function proof(key=approved){
@@ -150,6 +151,7 @@ COMMIT;
   assert.deepEqual(await receiver.receive(signed,body),{protocol:"TAD-POP-RECEIPT-V1",receipts:[{status:"RECEIVED_NEW",event}]});
   assert.deepEqual(await new SignedPlaybackReceiptCandidate(first).receive(signed,body),{protocol:"TAD-POP-RECEIPT-V1",receipts:[{status:"RECEIVED_REPLAY",event}]});
   assert.deepEqual(await snapshot(),[{authority:1,receipts:1,playback:1}]);
+  assert.deepEqual(await rotatingReceiver.receive(signed,body),{protocol:"TAD-POP-RECEIPT-V1",receipts:[{status:"RECEIVED_REPLAY",event}]});
   console.log("TAD_POP_ENROLLED_KEY_ATOMIC_BRIDGE_PASS");
   sql("UPDATE public.devices SET status_enum_217='BLOQUEADO' WHERE id=:'device'::uuid; UPDATE public.devices SET status_enum_217='OPERATIVO' WHERE id=:'device'::uuid;",{device});
   assert.equal(sql("SELECT generation::text || ':' || (revoked_at IS NOT NULL)::text FROM public.device_credential_authority WHERE device_row_id=:'device'::uuid",{device}),"3:true");
@@ -172,15 +174,26 @@ INSERT INTO public.fixture_rotation_approval
 VALUES (:'request'::uuid,:'device'::uuid,:'driver',:'actor',:'transcript',3,to_timestamp(:'expiry'::bigint/1000.0));
 INSERT INTO public.fixture_possession_challenge(challenge_id,request_id,nonce_hash,key_fingerprint,transcript_hash,expires_at)
 VALUES (:'challenge'::uuid,:'request'::uuid,:'nonce_hash',:'fingerprint',:'transcript',to_timestamp(:'expiry'::bigint/1000.0));
+INSERT INTO public.fixture_rotation_challenge_material(challenge_id,nonce,issued_at_ms)
+VALUES (:'challenge'::uuid,:'material_nonce',:'issued'::bigint);
 COMMIT;
 `,{request,device,driver,actor,transcript:rotationHash,expiry:rotation.expiresAtMs,
-    challenge:challengeId,nonce_hash:hash(Buffer.from(rotation.nonce,"base64url")),fingerprint:other.fingerprint});
+    challenge:challengeId,nonce_hash:hash(Buffer.from(rotation.nonce,"base64url")),fingerprint:other.fingerprint,
+    material_nonce:rotation.nonce,issued:rotation.issuedAtMs});
   const history=client=>client.$queryRaw`SELECT generation::text AS generation,key_fingerprint AS fingerprint,source
     FROM public.fixture_playback_verified_key_history WHERE device_row_id=${device}::uuid ORDER BY generation::bigint`;
   const current=client=>client.$queryRaw`SELECT generation::text AS generation,key_fingerprint AS fingerprint,source
     FROM public.fixture_playback_current_key WHERE device_row_id=${device}::uuid`;
   const initial=[{generation:"1",fingerprint:approved.fingerprint,source:"FIRST_KEY"}];
   const rotated={generation:"4",fingerprint:other.fingerprint,source:"ROTATION"};
+  const rotatedEvent={...event,generation:"4",eventId:randomUUID()};
+  const rotatedBody=Buffer.from(JSON.stringify([rotatedEvent]));
+  async function generationProof(key,generation,payload){
+    const fields={deviceRowId:device,generation,issuedAtMs:Date.now()};
+    return {...fields,publicKeySpki:key.spki,signature:await sign(key,signedPlaybackBytes(fields,payload))};
+  }
+  const rotatedProof=()=>generationProof(other,"4",rotatedBody);
+  await assert.rejects(rotatingReceiver.receive(await rotatedProof(),rotatedBody),/POP_SIGNED_PROOF_DENIED/);
   assert.deepEqual(await history(second),initial);
   assert.deepEqual(await current(second),[]);
   const rotationState=()=>second.$queryRaw`SELECT a.generation::text AS generation,a.revoked_at IS NOT NULL AS revoked,
@@ -220,28 +233,82 @@ COMMIT;
     assert.deepEqual(await current(tx),[rotated]);
     assert.deepEqual(await current(second),[]);
     assert.deepEqual(await history(second),initial);
+    await assert.rejects(rotatingReceiver.receive(await rotatedProof(),rotatedBody),/POP_SIGNED_PROOF_DENIED/);
     throw new Error("fixture-rotation-rollback");
   },{timeout:15000}),/fixture-rotation-rollback/);
   assert.deepEqual(await rotationState(),before);
   assert.deepEqual(await current(second),[]);
-  assert.deepEqual(await consume(first),[{status:"COMMITTED_NEW"}]);
-  assert.deepEqual(await consume(second),[{status:"COMMITTED_REPLAY"}]);
+  await assert.rejects(rotatingReceiver.receive(await rotatedProof(),rotatedBody),/POP_SIGNED_PROOF_DENIED/);
+  const rotationInput={challengeId,nonce:rotation.nonce,spki:other.spki,signature:rotationProof};
+  const invokeRotation=()=>execFileSync(process.execPath,["--experimental-strip-types",path.join(root,"scripts/device-possession-crypto-sql-rehearsal.mjs"),container,"consume"],
+    {input:JSON.stringify(rotationInput),encoding:"utf8",timeout:30000}).trim();
+  assert.equal(invokeRotation(),"COMMITTED_NEW");
+  assert.equal(invokeRotation(),"COMMITTED_REPLAY");
   assert.deepEqual(await rotationState(),[{generation:"4",revoked:false,consumed:true,receipts:1}]);
   assert.deepEqual(await history(second),[...initial,rotated]);
   assert.deepEqual(await current(second),[rotated]);
   console.log("TAD_POP_ROTATION_KEY_HISTORY_ATOMIC_PASS");
+  await assert.rejects(receiver.receive(await rotatedProof(),rotatedBody),/POP_SIGNED_PROOF_DENIED/);
+  await assert.rejects(rotatingReceiver.receive(await proof(),body),/POP_SIGNED_PROOF_DENIED/);
+  await assert.rejects(rotatingReceiver.receive(await generationProof(approved,"4",rotatedBody),rotatedBody),/POP_SIGNED_PROOF_DENIED/);
+  for(const invalidGeneration of ["0","04","9223372036854775808"]){
+    await assert.rejects(rotatingReceiver.receive(await generationProof(other,invalidGeneration,rotatedBody),rotatedBody),/POP_SIGNED_PROOF_DENIED/);
+  }
+  const validRotated=await rotatedProof();
+  assert.deepEqual(await rotatingReceiver.receive(validRotated,rotatedBody),{protocol:"TAD-POP-RECEIPT-V1",receipts:[{status:"RECEIVED_NEW",event:rotatedEvent}]});
+  assert.deepEqual(await new RotatedSignedPlaybackReceiptCandidate(first).receive(validRotated,rotatedBody),{protocol:"TAD-POP-RECEIPT-V1",receipts:[{status:"RECEIVED_REPLAY",event:rotatedEvent}]});
+  // The generation cannot be changed to launder an old event ID.
+  const reclassifiedBody=Buffer.from(JSON.stringify([{...event,generation:"4"}]));
+  assert.deepEqual(await rotatingReceiver.receive(await generationProof(other,"4",reclassifiedBody),reclassifiedBody),
+    {protocol:"TAD-POP-RECEIPT-V1",receipts:[]});
+  assert.deepEqual(await snapshot(),[{authority:1,receipts:1,playback:2}]);
+  console.log("TAD_POP_SIGNED_ROTATED_GENERATION_PASS");
   // Existing privileged rotation path can create a generation without proof.
   // It must not acquire a playback binding merely because authority advanced.
   const bareRequest=randomUUID(),bareHash=hash(Buffer.from(randomUUID()));
   sql(`INSERT INTO public.fixture_rotation_approval VALUES
     (:'request'::uuid,:'device'::uuid,:'driver',:'actor',:'hash',4,clock_timestamp()+interval '2 minutes')`,
     {request:bareRequest,device,driver,actor,hash:bareHash});
-  assert.deepEqual(await first.$queryRaw`SELECT public.fixture_rotate_classified_admin(
-    ${actor}::uuid,${entity}::uuid,${bareRequest}::uuid,${device}::uuid,${driver},${bareHash}) AS status`,[{status:"COMMITTED_NEW"}]);
+  // A signature verified against the old committed generation must still
+  // lose admission if the lifecycle transaction commits first.
+  const racingEvent={...rotatedEvent,eventId:randomUUID()};
+  const racingBody=Buffer.from(JSON.stringify([racingEvent]));
+  const racingProof=await generationProof(other,"4",racingBody);
+  let rotationSignal,rotationRelease;
+  const rotationReady=new Promise(resolve=>{rotationSignal=resolve;});
+  const rotationHeld=new Promise(resolve=>{rotationRelease=resolve;});
+  const bareRotation=first.$transaction(async tx=>{
+    assert.deepEqual(await tx.$queryRaw`SELECT public.fixture_rotate_classified_admin(
+      ${actor}::uuid,${entity}::uuid,${bareRequest}::uuid,${device}::uuid,${driver},${bareHash}) AS status`,[{status:"COMMITTED_NEW"}]);
+    const [{pid}]=await tx.$queryRaw`SELECT pg_backend_pid() AS pid`;
+    rotationSignal(pid);
+    await rotationHeld;
+  },{timeout:20000}).then(()=>({ok:true}),error=>({error}));
+  let pendingPlayback;
+  try{
+    const pid=await Promise.race([rotationReady,bareRotation.then(result=>{throw result.error||new Error("Premature rotation commit");})]);
+    pendingPlayback=rotatingReceiver.receive(racingProof,racingBody).then(value=>({value}),error=>({error}));
+    let blocked=false;
+    for(let i=0;i<30;i++){
+      if(sql("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%FOR SHARE%' AND :'pid'::int=ANY(pg_blocking_pids(pid))",{pid})==="1"){
+        blocked=true;break;
+      }
+      await new Promise(resolve=>setTimeout(resolve,40));
+    }
+    assert.ok(blocked,"Expected receipt admission blocked by rotation");
+  }finally{rotationRelease();}
+  assert.deepEqual(await bareRotation,{ok:true});
+  assert.ok(pendingPlayback,"Missing concurrent receipt attempt");
+  assert.match(String((await pendingPlayback).error?.message),/POP_RECEIPT_AUTHORITY_CHANGED/);
+  assert.equal(sql("SELECT count(*) FROM public.playback_event_receipts WHERE event_id=:'id'::uuid",{id:racingEvent.eventId}),"0");
+  console.log("TAD_POP_SIGNED_ROTATION_FIRST_FENCE_PASS");
   assert.deepEqual(await current(second),[]);
   assert.deepEqual(await history(second),[...initial,rotated]);
   assert.deepEqual(await consume(second),[{status:"DENIED"}]);
-  assert.deepEqual(await snapshot(),[{authority:1,receipts:1,playback:1}]);
+  await assert.rejects(rotatingReceiver.receive(await rotatedProof(),rotatedBody),/POP_SIGNED_PROOF_DENIED/);
+  const bareBody=Buffer.from(JSON.stringify([{...rotatedEvent,generation:"5",eventId:randomUUID()}]));
+  await assert.rejects(rotatingReceiver.receive(await generationProof(other,"5",bareBody),bareBody),/POP_SIGNED_PROOF_DENIED/);
+  assert.deepEqual(await snapshot(),[{authority:1,receipts:1,playback:2}]);
   assert.equal(sql("SELECT count(*) FROM public.playback_events"),"0");
   console.log("TAD_POP_ROTATION_KEY_UNPROVEN_GENERATION_DENIED_PASS");
   // Compete across distinct devices and writers for a fresh actual P-256 key.
@@ -588,6 +655,12 @@ COMMIT;
     {input:JSON.stringify(expiredInput),encoding:"utf8",timeout:30000}).trim(),"DENIED");
   assert.equal(sql("SELECT count(*) FROM public.playback_events"),"0");
   console.log("TAD_DEVICE_ROTATION_CHALLENGE_EXPIRY_LOCK_ROLLBACK_PASS");
+  assert.deepEqual(await snapshot(),[{authority:1,receipts:1,playback:2}]);
+  // The later synthetic writers have no durable material; the stricter
+  // receiver must not silently accept them.
+  assert.equal(sql("SELECT count(*) FROM public.fixture_playback_signed_current_key WHERE device_row_id=:'id'::uuid",{id:device}),"0");
+  assert.equal(sql("SELECT count(*) FROM (VALUES ('anon'),('authenticated'),('service_role'),('fixture_device_writer'),('fixture_fence_executor')) AS r(name) WHERE has_table_privilege(r.name,'public.fixture_playback_signed_current_key','SELECT')"),"0");
+  console.log("TAD_POP_SIGNED_ROTATED_GENERATION_CONTRACT_PASS");
 
 
 

@@ -1,0 +1,210 @@
+"use strict";
+// Called only by the disposable enrolled-key bridge, never by a runtime route.
+const assert=require("node:assert/strict");
+const fs=require("node:fs");
+const os=require("node:os");
+const path=require("node:path");
+const {createServer}=require("node:http");
+const {createRequire}=require("node:module");
+const {randomUUID,randomBytes,createHash}=require("node:crypto");
+const {execFileSync}=require("node:child_process");
+const hash=bytes=>createHash("sha256").update(bytes).digest("hex");
+
+module.exports=async function rehearse({first,second,sql,root,container,actor,entity,driver,rotatingReceiver,firstKeyChallengeBytes,possessionChallengeBytes}){
+  assert.equal(sql("SELECT current_database() || ':' || (inet_server_addr() IS NULL)::text"),"tad_device_credential_fixture:true");
+  const {chromium}=createRequire(path.join(root,"apps/driver/package.json"))("playwright");
+  const ts=require("typescript");
+  const modules=new Map();
+  for(const name of ["device-key-storage.candidate","playback-individual-storage.candidate","playback-individual-delivery.candidate","playback-signed-delivery.candidate","playback-queue-storage"]){
+    const result=ts.transpileModule(fs.readFileSync(path.join(root,"apps/player/src",name+".ts"),"utf8"),{
+      compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext},reportDiagnostics:true});
+    assert.equal(result.diagnostics.length,0);
+    modules.set("/"+name,result.outputText);
+  }
+  const device=randomUUID(),hardware="fixture-http-recovery-"+device,approvalId=randomUUID(),
+    request=randomUUID(),challengeId=randomUUID(),recoveryId=randomUUID();
+  const scopes=["1","3","4"].map(generation=>({deviceRowId:device,generation,deviceId:hardware}));
+  const scope=scopes[2];
+  let mode="normal",requests=0,results=[];
+  const server=createServer(async(req,res)=>{
+    const send=(status,value)=>{
+      res.writeHead(status,{"Content-Type":"application/json","Cache-Control":"no-store"});
+      res.end(JSON.stringify(value));
+    };
+    try{
+      if(req.method==="GET"&&req.url==="/"){
+        res.writeHead(200,{"Content-Type":"text/html","Cache-Control":"no-store"});res.end("<!doctype html><title>Disposable recovery fixture</title>");return;
+      }
+      if(req.method==="GET"&&modules.has(req.url)){
+        res.writeHead(200,{"Content-Type":"application/javascript","Cache-Control":"no-store"});res.end(modules.get(req.url));return;
+      }
+      if(req.method!=="POST"||req.url!=="/receipts"){send(404,{error:"NOT_FOUND"});return;}
+      requests++;
+      const names=["x-pop-device","x-pop-generation","x-pop-issued-ms","x-pop-spki","x-pop-signature"];
+      if(names.some(name=>typeof req.headers[name]!=="string"||
+        req.rawHeaders.filter((v,i)=>i%2===0&&v.toLowerCase()===name).length!==1)||
+        req.headers["content-type"]!=="application/json"||
+        !/^[0-9]{1,16}$/.test(req.headers["x-pop-issued-ms"])||
+        String(Number(req.headers["x-pop-issued-ms"]))!==req.headers["x-pop-issued-ms"]){
+        send(403,{error:"DENIED"});return;
+      }
+      const proof={deviceRowId:req.headers["x-pop-device"],generation:req.headers["x-pop-generation"],
+        issuedAtMs:Number(req.headers["x-pop-issued-ms"]),publicKeySpki:req.headers["x-pop-spki"],signature:req.headers["x-pop-signature"]};
+      // This local fixture has no production authentication/session issuer.
+      if(proof.deviceRowId!==device||proof.generation!=="4"){send(403,{error:"DENIED"});return;}
+      const chunks=[];let size=0;
+      for await(const chunk of req){size+=chunk.length;if(size>1024*1024){send(413,{error:"TOO_LARGE"});return;}chunks.push(chunk);}
+      const raw=Buffer.concat(chunks),selected=mode;
+      const receipt=await rotatingReceiver.receive(proof,selected==="tamper"?Buffer.concat([raw,Buffer.from(" ")]):raw);
+      results.push(receipt);
+      if(selected==="drop"){res.destroy();return;}
+      send(200,receipt);
+    }catch(error){
+      if(!res.destroyed&&!res.headersSent)send(error.getStatus?.()||500,{error:"RECEIPT_FAILED"});
+      else res.destroy();
+    }
+  });
+  const profile=fs.mkdtempSync(path.join(os.tmpdir(),"tad-recovered-http-"));
+  let browser,page;
+  try{
+    await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(0,"127.0.0.1",resolve);});
+    const origin="http://127.0.0.1:"+server.address().port;
+    async function launch(){
+      browser=await chromium.launchPersistentContext(profile,{headless:true,serviceWorkers:"block"});
+      await browser.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+      page=browser.pages()[0]||await browser.newPage();await page.goto(origin);
+      await page.evaluate(async()=>{
+        window.identity=await import("/device-key-storage.candidate");
+        window.storage=await import("/playback-individual-storage.candidate");
+        window.delivery=await import("/playback-signed-delivery.candidate");
+        window.legacy=await import("/playback-queue-storage");
+        window.legacyDb=await new Promise((resolve,reject)=>{
+          const r=indexedDB.open("tad_playback_queue",1);
+          r.onupgradeneeded=()=>r.result.createObjectStore("events",{keyPath:"id"});
+          r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);
+        });
+        window.readLegacy=()=>new Promise((resolve,reject)=>{
+          const tx=window.legacyDb.transaction("events","readonly"),r=tx.objectStore("events").getAll();
+          tx.oncomplete=()=>resolve(r.result);tx.onabort=()=>reject(tx.error);
+        });
+      });
+    }
+    await launch();
+    const initialFp=await page.evaluate(async()=>(await window.identity.prepareFirstDeviceKey()).fingerprint);
+    const stagedScope={requestId:request,deviceRowId:device,generation:"3"};
+    const stagedFp=await page.evaluate(async scope=>(await window.identity.prepareRotationDeviceKey(scope)).fingerprint,stagedScope);
+    const sign=async(bytes,fp,staged)=>page.evaluate(async({bytes,fp,staged})=>{
+      const key=staged?await window.identity.loadRotationDeviceKey(staged,fp):await window.identity.loadDeviceKey(fp);
+      if(!key||key.privateKey.extractable)throw Error("Invalid fixture key");
+      const signature=await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},key.privateKey,Uint8Array.from(bytes));
+      const encode=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+      return {spki:encode(key.publicKeySpki),signature:encode(signature)};
+    },{bytes:[...bytes],fp,staged});
+    const now=Date.now(),enrollment={approvalId,deviceRowId:device,authSubject:actor,driverId:driver,
+      nonce:randomBytes(32).toString("base64url"),keyFingerprint:initialFp,issuedAtMs:now,expiresAtMs:now+120000};
+    const transcript=hash(firstKeyChallengeBytes(enrollment));
+    sql(`
+BEGIN;
+INSERT INTO public.devices(id,device_id,driver_id_text_217,status_enum_217,is_online)
+VALUES (:'device'::uuid,:'hardware',:'driver','OPERATIVO',false);
+INSERT INTO public.fixture_first_key_approval
+VALUES (:'approval'::uuid,:'device'::uuid,:'driver',:'actor'::uuid,:'fingerprint',:'transcript',to_timestamp(:'expiry'::bigint/1000.0),NULL);
+INSERT INTO public.fixture_first_key_material VALUES (:'approval'::uuid,:'nonce',:'issued'::bigint);
+COMMIT;
+`,{device,hardware,driver,actor,approval:approvalId,fingerprint:initialFp,transcript,expiry:enrollment.expiresAtMs,nonce:enrollment.nonce,issued:now});
+    const invoke=(script,input)=>execFileSync(process.execPath,["--experimental-strip-types",path.join(root,"scripts",script),container,"consume"],
+      {input:JSON.stringify(input),encoding:"utf8",timeout:30000}).trim();
+    assert.equal(invoke("device-first-key-crypto-sql-rehearsal.mjs",{approvalId,nonce:enrollment.nonce,
+      ...await sign(firstKeyChallengeBytes(enrollment),initialFp,null)}),"COMMITTED_NEW");
+    await first.$executeRaw`UPDATE public.devices SET status_enum_217='BLOQUEADO' WHERE id=${device}::uuid`;
+    await first.$executeRaw`UPDATE public.devices SET status_enum_217='OPERATIVO' WHERE id=${device}::uuid`;
+    const stamp=Date.now(),rotation={challengeId,deviceRowId:device,authSubject:actor,driverId:driver,
+      generation:"3",nonce:randomBytes(32).toString("base64url"),keyFingerprint:stagedFp,issuedAtMs:stamp,expiresAtMs:stamp+120000};
+    const rotationHash=hash(possessionChallengeBytes(rotation));
+    sql(`
+BEGIN;
+INSERT INTO public.fixture_rotation_approval VALUES
+ (:'request'::uuid,:'device'::uuid,:'driver',:'actor',:'transcript',3,to_timestamp(:'expiry'::bigint/1000.0));
+INSERT INTO public.fixture_possession_challenge(challenge_id,request_id,nonce_hash,key_fingerprint,transcript_hash,expires_at)
+VALUES (:'challenge'::uuid,:'request'::uuid,:'nonce_hash',:'fingerprint',:'transcript',to_timestamp(:'expiry'::bigint/1000.0));
+INSERT INTO public.fixture_rotation_challenge_material(challenge_id,nonce,issued_at_ms)
+VALUES (:'challenge'::uuid,:'nonce',:'issued'::bigint);
+COMMIT;
+`,{request,device,driver,actor,transcript:rotationHash,expiry:rotation.expiresAtMs,challenge:challengeId,
+      nonce_hash:hash(Buffer.from(rotation.nonce,"base64url")),fingerprint:stagedFp,nonce:rotation.nonce,issued:stamp});
+    assert.equal(invoke("device-possession-crypto-sql-rehearsal.mjs",{challengeId,nonce:rotation.nonce,
+      ...await sign(possessionChallengeBytes(rotation),stagedFp,stagedScope)}),"COMMITTED_NEW");
+    await first.$executeRaw`INSERT INTO public.fixture_device_recovery_approval
+      (recovery_id,device_row_id,owner_id,actor_subject,actor_entity,previous_generation,previous_fingerprint,
+       source_generation,rotation_request,target_generation,target_fingerprint,expires_at)
+      VALUES (${recoveryId}::uuid,${device}::uuid,${driver},${actor}::uuid,${entity}::uuid,1,${initialFp},3,
+        ${request}::uuid,4,${stagedFp},clock_timestamp()+interval '2 minutes')`;
+    assert.deepEqual(await first.$queryRaw`SELECT public.fixture_complete_device_recovery(
+      ${recoveryId}::uuid,${actor}::uuid,${entity}::uuid,${device}::uuid,${driver}) AS status`,[{status:"COMMITTED_NEW"}]);
+    const projected=await second.$queryRaw`SELECT version,outcome,recovery_id AS "recoveryId",rotation_request AS "requestId",
+      device_row_id AS "deviceRowId",owner_id AS "ownerId",previous_generation AS "previousGeneration",
+      previous_fingerprint AS "previousFingerprint",source_generation AS "sourceGeneration",generation,fingerprint
+      FROM public.fixture_read_device_recovery(${recoveryId}::uuid,${actor}::uuid,${entity}::uuid,${device}::uuid,${driver})`;
+    const expected={recoveryId,requestId:request,deviceRowId:device,ownerId:driver,previousGeneration:"1",
+      previousFingerprint:initialFp,sourceGeneration:"3",fingerprint:stagedFp};
+    assert.deepEqual(projected,[{...expected,version:"TAD-DEVICE-RECOVERY-V1",outcome:"COMMITTED_REPLAY",generation:"4"}]);
+    assert.equal(await page.evaluate(({expected,response})=>window.identity.recordDeviceRecoveryCandidate(expected,response),
+      {expected,response:projected[0]}),"RECORDED");
+    const identity={requestId:request,deviceRowId:device,ownerId:driver,sourceGeneration:"3",fingerprint:stagedFp,recoveryId};
+    const capture=scope=>page.evaluate(async scope=>{
+      const event=window.storage.prepareIndividualPlayback(scope,{videoId:"fixture-recovered-http",eventType:"END",occurredAtMs:1700000000123,lat:null,lng:null});
+      await window.storage.persistIndividualPlayback(event);return event;
+    },scope);
+    const read=()=>page.evaluate(scopes=>Promise.all(scopes.map(s=>window.storage.readIndividualPlayback(s,200))),scopes);
+    const count=()=>sql("SELECT count(*) FROM public.playback_event_receipts WHERE device_row_id=:'id'::uuid",{id:device});
+    await page.evaluate(async()=>{
+      const event={device_id:"fixture-legacy",video_id:"fixture-video",timestamp:1700000000123,event_type:"play_confirm"};
+      await window.legacy.persistPlaybackEvent(window.legacyDb,"events",event,event.device_id);
+    });
+    const legacy=await page.evaluate(()=>window.readLegacy());
+    for(const s of scopes)await capture(s);
+    await capture(scope);
+    const pending=await read();
+    assert.deepEqual(pending.map(rows=>rows.length),[1,1,2]);
+    const flush=(alter=false)=>page.evaluate(({scope,identity,alter})=>
+      window.delivery.flushConfirmedSignedIndividualPlayback(scope,identity,(proof,body)=>fetch("/receipts",{
+        method:"POST",headers:{"Content-Type":"application/json","X-Pop-Device":proof.deviceRowId,
+          "X-Pop-Generation":proof.generation,"X-Pop-Issued-Ms":String(proof.issuedAtMs),
+          "X-Pop-Spki":proof.publicKeySpki,"X-Pop-Signature":alter?(proof.signature[0]==="A"?"B":"A")+proof.signature.slice(1):proof.signature},
+        body,credentials:"omit",redirect:"error",cache:"no-store",signal:AbortSignal.timeout(15000)
+      }),200),{scope,identity,alter});
+    await assert.rejects(flush(true),/POP_RECEIPT_HTTP_INVALID/);
+    mode="tamper";await assert.rejects(flush(),/POP_RECEIPT_HTTP_INVALID/);
+    assert.equal(await count(),"0");assert.deepEqual(await read(),pending);
+    mode="drop";await assert.rejects(flush());
+    assert.equal(await count(),"2");assert.deepEqual(await read(),pending);
+    assert.ok(results.length>=1);
+    for(const [i,result] of results.entries()){
+      assert.deepEqual(result.receipts.map(r=>r.status),Array(2).fill(i===0?"RECEIVED_NEW":"RECEIVED_REPLAY"));
+      assert.deepEqual(result.receipts.map(r=>r.event),pending[2]);
+    }
+    await browser.close();browser=undefined;await launch();
+    assert.deepEqual(await read(),pending);
+    mode="normal";assert.deepEqual(await flush(),{attempted:2,removed:2});
+    assert.deepEqual(results.at(-1).receipts.map(r=>r.status),["RECEIVED_REPLAY","RECEIVED_REPLAY"]);
+    assert.equal(await count(),"2");assert.deepEqual(await read(),[pending[0],pending[1],[]]);
+    assert.deepEqual(await page.evaluate(()=>window.readLegacy()),legacy);
+    console.log("TAD_PLAYER_RECOVERED_HTTP_LOST_RESPONSE_RESTART_PASS");
+    const late=await capture(scope);
+    await first.$executeRaw`UPDATE public.devices SET status_enum_217='BLOQUEADO' WHERE id=${device}::uuid`;
+    const before=requests;
+    await assert.rejects(flush(),/POP_RECEIPT_HTTP_INVALID/);
+    assert.ok(requests>before,"Stale local pointer must reach server fence");
+    assert.equal(await count(),"2");
+    assert.deepEqual(await read(),[pending[0],pending[1],[late]]);
+    assert.deepEqual(await page.evaluate(()=>window.readLegacy()),legacy);
+    assert.equal(sql("SELECT count(*) FROM public.playback_events"),"0");
+    console.log("TAD_PLAYER_RECOVERED_HTTP_REVOKED_AUTHORITY_DENIED_PASS");
+  }finally{
+    try{if(browser)await browser.close();}
+    finally{
+      await new Promise(resolve=>{server.closeAllConnections();server.close(resolve);});
+      fs.rmSync(profile,{recursive:true,force:true});
+    }
+  }
+};

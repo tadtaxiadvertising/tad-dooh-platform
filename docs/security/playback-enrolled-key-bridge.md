@@ -42,3 +42,15 @@ Assert canonical resolution and generated-client availability before
 import, and record only allowlisted flag presence (not environment values).
 No alternate client import, fallback package, lockfile change or bypass.
 The fixture still must pass its entire SQL, crypto and cleanup contract.
+
+Run 52031810462 confirmed both explicit canonical flags were present and
+no inherited positive preserve-symlinks flags were detected, yet the later
+entrypoint still resolved the workspace symlink. This disproves the flags
+alone as a sufficient remedy. Run the entire bridge in one process started
+from the previously successful generation/preflight step. Load the exact
+API Prisma client and receiver before launching the unchanged isolated SQL
+preparation as a child shell. Retain the canonical path assertion, the 14
+inherited markers, all bridge assertions and checked graceful cleanup.
+No fallback import or dependency change. The deeper resolution discrepancy
+remains open pending evidence; a separate native financial CI failure is
+tracked under #707.

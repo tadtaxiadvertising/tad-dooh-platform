@@ -42,7 +42,7 @@ assert.equal(process.argv.length,4);
 assert.match(container,/^tad-device-authority-[0-9]+-[0-9]+$/);
 assert.match(socket,/^\/tmp\/tad-enrolled-key-[A-Za-z0-9]+\/sock$/);
 const db="tad_device_credential_fixture";
-assert.ok(fs.statSync(path.join(socket,".s.PGSQL.5432")).isSocket());
+assert.ok(fs.statSync(socket).isDirectory());
 function sql(statement,values={}){
   const args=["exec","-i",container,"psql","-X","-qAt","-v","ON_ERROR_STOP=1","-U","postgres","-d",db];
   for(const [key,value] of Object.entries(values)){
@@ -61,11 +61,19 @@ url.searchParams.set("connection_limit","2");
 url.searchParams.set("sslmode","disable");
 process.env.DATABASE_URL=url.href;
 const {PrismaClient}=loadPrisma();
-assert.equal(sql("SELECT current_database() || ':' || (inet_server_addr() IS NULL)::text"),db+":true");
+
 require("reflect-metadata");
 require("ts-node").register({transpileOnly:true,project:path.join(api,"tsconfig.json")});
 const {firstKeyChallengeBytes,verifyDeviceFirstKey}=require("../src/modules/device/device-possession-proof.candidate.ts");
 const {SignedPlaybackReceiptCandidate,signedPlaybackBytes}=require("../src/modules/telemetry/playback-signed-receipt.candidate.ts");
+console.log("TAD_POP_ENROLLED_KEY_PRISMA_CLIENT_PASS");
+// Load the real receiver and Prisma once, before any fixture subprocess.
+// No database access until the existing isolated SQL chain succeeds.
+execFileSync("bash",[path.join(root,"scripts/pop-enrolled-key-bridge-setup.sh"),container,socket],{
+  cwd:root,stdio:"inherit",timeout:300000
+});
+assert.ok(fs.statSync(path.join(socket,".s.PGSQL.5432")).isSocket());
+assert.equal(sql("SELECT current_database() || ':' || (inet_server_addr() IS NULL)::text"),db+":true");
 const first=new PrismaClient({datasources:{db:{url:url.href}}});
 const second=new PrismaClient({datasources:{db:{url:url.href}}});
 async function key(){

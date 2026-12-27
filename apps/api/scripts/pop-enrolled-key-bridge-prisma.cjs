@@ -1029,6 +1029,8 @@ COMMIT;
     console.log("TAD_DEVICE_RECOVERY_PROVENANCE_"+kind.toUpperCase()+"_DENIED_PASS");
   }
   for(const kind of ["missing","owner","hardware"])await recoveryProvenanceDenial(kind);
+  await require("./pop-recovered-http-bridge.cjs")({first,second,sql,root,container,actor,entity,driver,
+    rotatingReceiver,firstKeyChallengeBytes,possessionChallengeBytes});
 
 
 

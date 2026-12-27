@@ -893,6 +893,111 @@ COMMIT;
   assert.equal(sql("SELECT count(*) FROM public.playback_events"),"0");
   console.log("TAD_DEVICE_ROTATION_RESERVATION_EXPIRY_ROLLBACK_PASS");
 
+  // Exercise each provenance denial against real first-key enrollment and
+  // committed proof-bound rotation on a separate synthetic device. Do not
+  // remove evidence or disable the immutable-history triggers.
+  async function recoveryProvenanceDenial(kind){
+    const d=randomUUID(),enrollmentId=randomUUID(),rotationId=randomUUID(),
+      proofId=randomUUID(),recovery=randomUUID(),oldKey=await key(),newKey=await key();
+    const hardware="fixture-recovery-"+kind+"-"+d;
+    const now=Date.now();
+    const firstProof={approvalId:enrollmentId,deviceRowId:d,authSubject:actor,
+      driverId:driver,nonce:randomBytes(32).toString("base64url"),keyFingerprint:oldKey.fingerprint,
+      issuedAtMs:now,expiresAtMs:now+120000};
+    const firstTranscript=hash(firstKeyChallengeBytes(firstProof));
+    sql(`
+BEGIN;
+INSERT INTO public.devices(id,device_id,driver_id_text_217,status_enum_217,is_online)
+VALUES (:'device'::uuid,:'hardware',:'driver','OPERATIVO',false);
+INSERT INTO public.fixture_first_key_approval
+VALUES (:'approval'::uuid,:'device'::uuid,:'driver',:'actor'::uuid,:'fingerprint',:'transcript',to_timestamp(:'expiry'::bigint/1000.0),NULL);
+INSERT INTO public.fixture_first_key_material VALUES (:'approval'::uuid,:'nonce',:'issued'::bigint);
+COMMIT;
+`,{device:d,hardware,driver,actor,approval:enrollmentId,fingerprint:oldKey.fingerprint,
+      transcript:firstTranscript,expiry:firstProof.expiresAtMs,nonce:firstProof.nonce,issued:now});
+    assert.equal(invoke({approvalId:enrollmentId,nonce:firstProof.nonce,spki:oldKey.spki,
+      signature:await sign(oldKey,firstKeyChallengeBytes(firstProof))}),"COMMITTED_NEW");
+    if(kind==="missing"){
+      // A direct privileged fixture writer advances authority without a
+      // lifecycle evidence row, modeling an uncovered historical writer.
+      assert.equal(await first.$executeRaw`UPDATE public.device_credential_authority
+        SET generation=generation+1,revoked_at=clock_timestamp(),updated_at=clock_timestamp()
+        WHERE device_row_id=${d}::uuid AND generation=1`,1);
+      await first.$executeRaw`UPDATE public.devices SET status_enum_217='BLOQUEADO' WHERE id=${d}::uuid`;
+      await first.$executeRaw`UPDATE public.devices SET status_enum_217='OPERATIVO' WHERE id=${d}::uuid`;
+    }else if(kind==="owner"){
+      await first.$executeRaw`UPDATE public.devices SET driver_id_text_217='fixture-driver-b' WHERE id=${d}::uuid`;
+      await first.$executeRaw`UPDATE public.devices SET driver_id_text_217=${driver} WHERE id=${d}::uuid`;
+    }else{
+      assert.equal(kind,"hardware");
+      await first.$executeRaw`UPDATE public.devices SET device_id=${hardware+"-replacement"} WHERE id=${d}::uuid`;
+      await first.$executeRaw`UPDATE public.devices SET device_id=${hardware} WHERE id=${d}::uuid`;
+    }
+    const source=kind==="missing"?"4":"3",target=(BigInt(source)+1n).toString();
+    const evidence=await second.$queryRaw`SELECT generation::text AS generation,
+      previous_owner AS "previousOwner",next_owner AS "nextOwner",hardware_changed AS "hardwareChanged"
+      FROM public.fixture_device_lifecycle_revocation WHERE device_row_id=${d}::uuid ORDER BY generation::bigint`;
+    if(kind==="missing"){
+      assert.deepEqual(evidence,["3","4"].map(generation=>({generation,previousOwner:driver,nextOwner:driver,hardwareChanged:false})));
+    }else if(kind==="owner"){
+      assert.deepEqual(evidence,[
+        {generation:"2",previousOwner:driver,nextOwner:"fixture-driver-b",hardwareChanged:false},
+        {generation:"3",previousOwner:"fixture-driver-b",nextOwner:driver,hardwareChanged:false}]);
+    }else{
+      assert.deepEqual(evidence,["2","3"].map(generation=>({generation,previousOwner:driver,nextOwner:driver,hardwareChanged:true})));
+    }
+    const stamp=Date.now();
+    const rotationProofFields={challengeId:proofId,deviceRowId:d,authSubject:actor,driverId:driver,
+      generation:source,nonce:randomBytes(32).toString("base64url"),keyFingerprint:newKey.fingerprint,
+      issuedAtMs:stamp,expiresAtMs:stamp+120000};
+    const rotationTranscript=hash(possessionChallengeBytes(rotationProofFields));
+    sql(`
+BEGIN;
+INSERT INTO public.fixture_rotation_approval
+VALUES (:'request'::uuid,:'device'::uuid,:'driver',:'actor',:'transcript',:'source'::bigint,to_timestamp(:'expiry'::bigint/1000.0));
+INSERT INTO public.fixture_possession_challenge(challenge_id,request_id,nonce_hash,key_fingerprint,transcript_hash,expires_at)
+VALUES (:'challenge'::uuid,:'request'::uuid,:'nonce_hash',:'fingerprint',:'transcript',to_timestamp(:'expiry'::bigint/1000.0));
+INSERT INTO public.fixture_rotation_challenge_material(challenge_id,nonce,issued_at_ms)
+VALUES (:'challenge'::uuid,:'nonce',:'issued'::bigint);
+COMMIT;
+`,{request:rotationId,device:d,driver,actor,transcript:rotationTranscript,source,
+      expiry:rotationProofFields.expiresAtMs,challenge:proofId,
+      nonce_hash:hash(Buffer.from(rotationProofFields.nonce,"base64url")),fingerprint:newKey.fingerprint,
+      nonce:rotationProofFields.nonce,issued:stamp});
+    const signedRotation={challengeId:proofId,nonce:rotationProofFields.nonce,spki:newKey.spki,
+      signature:await sign(newKey,possessionChallengeBytes(rotationProofFields))};
+    assert.equal(execFileSync(process.execPath,["--experimental-strip-types",
+      path.join(root,"scripts/device-possession-crypto-sql-rehearsal.mjs"),container,"consume"],
+      {input:JSON.stringify(signedRotation),encoding:"utf8",timeout:30000}).trim(),"COMMITTED_NEW");
+    // Prove that all non-provenance prerequisites really hold.
+    assert.deepEqual(await confirmationProjection(second,{request:rotationId,device:d,driver,actor}),[{
+      version:"TAD-ROTATION-CONFIRMATION-V1",outcome:"COMMITTED_REPLAY",requestId:rotationId,
+      deviceRowId:d,ownerId:driver,sourceGeneration:source,generation:target,fingerprint:newKey.fingerprint}]);
+    assert.deepEqual(await second.$queryRaw`SELECT generation::text AS generation,key_fingerprint AS fingerprint
+      FROM public.fixture_playback_verified_key_history WHERE device_row_id=${d}::uuid ORDER BY generation::bigint`,
+      [{generation:"1",fingerprint:oldKey.fingerprint},{generation:target,fingerprint:newKey.fingerprint}]);
+    await first.$executeRaw`INSERT INTO public.fixture_device_recovery_approval
+      (recovery_id,device_row_id,owner_id,actor_subject,actor_entity,previous_generation,
+       previous_fingerprint,source_generation,rotation_request,target_generation,target_fingerprint,expires_at)
+      VALUES (${recovery}::uuid,${d}::uuid,${driver},${actor}::uuid,${entity}::uuid,1,${oldKey.fingerprint},
+       ${BigInt(source)}::bigint,${rotationId}::uuid,${BigInt(target)}::bigint,${newKey.fingerprint},clock_timestamp()+interval '2 minutes')`;
+    const beforeAuthority=await second.$queryRaw`SELECT generation::text AS generation,
+      revoked_at IS NOT NULL AS revoked,driver_id AS driver FROM public.device_credential_authority WHERE device_row_id=${d}::uuid`;
+    assert.deepEqual(beforeAuthority,[{generation:target,revoked:false,driver}]);
+    for(let retry=0;retry<2;retry++){
+      assert.deepEqual(await completeRecovery(second,recovery,{actor,entity,device:d,driver}),deniedRecovery);
+    }
+    assert.deepEqual(await second.$queryRaw`SELECT recovery_id FROM public.fixture_device_recovery_receipt
+      WHERE rotation_request=${rotationId}::uuid`,[]);
+    assert.deepEqual(await second.$queryRaw`SELECT generation::text AS generation,
+      revoked_at IS NOT NULL AS revoked,driver_id AS driver FROM public.device_credential_authority WHERE device_row_id=${d}::uuid`,beforeAuthority);
+    assert.equal(sql("SELECT count(*) FROM public.playback_event_receipts WHERE device_row_id=:'id'::uuid",{id:d}),"0");
+    assert.equal(sql("SELECT count(*) FROM public.playback_events"),"0");
+    console.log("TAD_DEVICE_RECOVERY_PROVENANCE_"+kind.toUpperCase()+"_DENIED_PASS");
+  }
+  for(const kind of ["missing","owner","hardware"])await recoveryProvenanceDenial(kind);
+
+
 
 
 

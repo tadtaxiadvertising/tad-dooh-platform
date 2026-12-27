@@ -5,6 +5,33 @@ const path=require("node:path");
 const fs=require("node:fs");
 const {execFileSync}=require("node:child_process");
 const {createHash,randomBytes,randomUUID,webcrypto}=require("node:crypto");
+// Keep the actual entry point and package resolution identical in preflight
+// and in the full fixture. No client generation, fallback import or DB query
+// occurs in preflight. Capture only paths relative to the repository.
+const api=path.resolve(__dirname,".."),root=path.resolve(api,"../..");
+function loadPrisma(){
+  const resolved=require.resolve("@prisma/client");
+  const real=fs.realpathSync(resolved);
+  const generated=require("node:module").createRequire(resolved);
+  let generatedPath=null;
+  try{generatedPath=path.relative(root,generated.resolve(".prisma/client/default"));}catch(error){
+    if(error.code!=="MODULE_NOT_FOUND")throw error;
+  }
+  console.log("TAD_POP_ENROLLED_KEY_PRISMA_RESOLUTION "+JSON.stringify({
+    cwd:path.relative(root,process.cwd()),entry:path.relative(root,resolved),
+    real:path.relative(root,real),generated:generatedPath,
+    samePath:resolved===real,
+  }));
+  const client=require("@prisma/client");
+  assert.equal(typeof client.PrismaClient,"function");
+  assert.equal(client.Prisma.prismaVersion.client,"5.22.0");
+  return client;
+}
+if(process.argv.length===3&&process.argv[2]==="--prisma-preflight"){
+  loadPrisma();
+  console.log("TAD_POP_ENROLLED_KEY_PRISMA_CLIENT_PASS");
+  process.exit(0);
+}
 const [container,socket]=process.argv.slice(2);
 assert.equal(process.argv.length,4);
 assert.match(container,/^tad-device-authority-[0-9]+-[0-9]+$/);
@@ -19,8 +46,7 @@ function sql(statement,values={}){
   }
   return execFileSync("docker",[...args,"-f","-"],{input:statement,encoding:"utf8",timeout:20000}).trim();
 }
-assert.equal(sql("SELECT current_database() || ':' || (inet_server_addr() IS NULL)::text"),db+":true");
-const api=path.resolve(__dirname,".."),root=path.resolve(api,"../..");
+
 const hash=bytes=>createHash("sha256").update(bytes).digest("hex");
 const actor="30000000-0000-4000-8000-000000000004",entity="20000000-0000-4000-8000-000000000004",driver="fixture-driver-a";
 const device=randomUUID(),approvalId=randomUUID(),hardware="fixture-playback-enrolled";
@@ -29,7 +55,8 @@ url.searchParams.set("host",socket);
 url.searchParams.set("connection_limit","2");
 url.searchParams.set("sslmode","disable");
 process.env.DATABASE_URL=url.href;
-const {PrismaClient}=require("@prisma/client");
+const {PrismaClient}=loadPrisma();
+assert.equal(sql("SELECT current_database() || ':' || (inet_server_addr() IS NULL)::text"),db+":true");
 require("reflect-metadata");
 require("ts-node").register({transpileOnly:true,project:path.join(api,"tsconfig.json")});
 const {firstKeyChallengeBytes,verifyDeviceFirstKey}=require("../src/modules/device/device-possession-proof.candidate.ts");

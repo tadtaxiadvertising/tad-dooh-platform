@@ -26,16 +26,7 @@ jobs:
         run: |
           set -euo pipefail
           pnpm exec prisma generate --schema prisma/schema.prisma
-          node <<'NODE'
-          const assert = require("node:assert/strict");
-          const {createRequire} = require("node:module");
-          const {resolve} = require("node:path");
-          const load = createRequire(resolve("scripts/pop-enrolled-key-bridge-prisma.cjs"));
-          const {PrismaClient, Prisma} = load("@prisma/client");
-          assert.equal(typeof PrismaClient, "function");
-          assert.equal(Prisma.prismaVersion.client, "5.22.0");
-          console.log("TAD_POP_ENROLLED_KEY_PRISMA_CLIENT_PASS");
-          NODE
+          node scripts/pop-enrolled-key-bridge-prisma.cjs --prisma-preflight
       - name: Run isolated authority candidate
         shell: bash
         run: |
@@ -91,4 +82,8 @@ jobs:
             docker exec "$name" psql -X -v ON_ERROR_STOP=1 -U postgres -d "$db" -f "/tmp/$file"
           done
           docker exec "$name" psql -X -v ON_ERROR_STOP=1 -U postgres -d "$db" -c 'CREATE TABLE public.playback_events(id uuid PRIMARY KEY,verified boolean NOT NULL)'
-          node apps/api/scripts/pop-enrolled-key-bridge-prisma.cjs "$name" "$socket"
+          # Use the API workspace for the exact same entry point as preflight.
+          (
+            cd apps/api
+            node scripts/pop-enrolled-key-bridge-prisma.cjs "$name" "$socket"
+          )

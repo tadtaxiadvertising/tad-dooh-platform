@@ -1,7 +1,7 @@
 name: Enrolled key to signed playback receipt rehearsal
 on:
   push:
-    branches: [validation/pop-enrolled-key-bridge-20261226, validation/pop-rotation-key-history-20261227, validation/pop-key-reservation-20261227, validation/pop-key-reservation-reverse-20261227, validation/pop-durable-rotation-challenge-20261227]
+    branches: [validation/pop-enrolled-key-bridge-20261226, validation/pop-rotation-key-history-20261227, validation/pop-key-reservation-20261227, validation/pop-key-reservation-reverse-20261227, validation/pop-durable-rotation-challenge-20261227, validation/pop-rotation-challenge-boundaries-20261227]
 permissions:
   contents: read
 jobs:

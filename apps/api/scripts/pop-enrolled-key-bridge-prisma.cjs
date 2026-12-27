@@ -661,6 +661,102 @@ COMMIT;
   assert.equal(sql("SELECT count(*) FROM public.fixture_playback_signed_current_key WHERE device_row_id=:'id'::uuid",{id:device}),"0");
   assert.equal(sql("SELECT count(*) FROM (VALUES ('anon'),('authenticated'),('service_role'),('fixture_device_writer'),('fixture_fence_executor')) AS r(name) WHERE has_table_privilege(r.name,'public.fixture_playback_signed_current_key','SELECT')"),"0");
   console.log("TAD_POP_SIGNED_ROTATED_GENERATION_CONTRACT_PASS");
+  // Regression: expiry after the consume writer's last clock check but
+  // before the unique reservation finishes. The competing enrollment
+  // holds a provisional reservation on a distinct device and rolls back.
+  const holderDevice=randomUUID(),holderApproval=randomUUID(),holderNow=Date.now();
+  const holderChallenge={approvalId:holderApproval,deviceRowId:holderDevice,authSubject:actor,
+    driverId:driver,nonce:randomBytes(32).toString("base64url"),keyFingerprint:expiryKey.fingerprint,
+    issuedAtMs:holderNow,expiresAtMs:holderNow+120000};
+  const holderHash=hash(firstKeyChallengeBytes(holderChallenge));
+  sql(`
+BEGIN;
+INSERT INTO public.devices(id,device_id,driver_id_text_217,status_enum_217,is_online)
+VALUES (:'device'::uuid,:'hardware',:'driver','OPERATIVO',false);
+INSERT INTO public.fixture_first_key_approval
+VALUES (:'approval'::uuid,:'device'::uuid,:'driver',:'actor'::uuid,:'fingerprint',:'transcript',to_timestamp(:'expiry'::bigint/1000.0),NULL);
+INSERT INTO public.fixture_first_key_material VALUES (:'approval'::uuid,:'nonce',:'issued'::bigint);
+COMMIT;
+`,{device:holderDevice,hardware:"fixture-reservation-expiry-"+holderDevice,driver,actor,
+    approval:holderApproval,fingerprint:expiryKey.fingerprint,transcript:holderHash,
+    expiry:holderChallenge.expiresAtMs,nonce:holderChallenge.nonce,issued:holderNow});
+  assert.ok(verifyDeviceFirstKey(holderChallenge,expiryKey.fingerprint,expiryKey.spki,
+    await sign(expiryKey,firstKeyChallengeBytes(holderChallenge)),Date.now()));
+  const late=challengeFor(8000),lateHash=await issueApproval(late);
+  await first.$transaction(tx=>issueMaterial(tx,late,lateHash),{timeout:15000});
+  const lateSig=await sign(expiryKey,possessionChallengeBytes(late));
+  assert.ok(verifyDevicePossession(late,expiryKey.fingerprint,expiryKey.spki,lateSig,Date.now()));
+  const reserveBefore=await second.$queryRaw`SELECT generation::text AS generation,revoked_at IS NOT NULL AS revoked,
+    driver_id AS driver,updated_at::text AS updated FROM public.device_credential_authority WHERE device_row_id=${device}::uuid`;
+  assert.equal(reserveBefore[0].generation,"7");
+  let reserveSignal,reserveRelease;
+  const reserveReady=new Promise(resolve=>{reserveSignal=resolve;});
+  const reserveHold=new Promise(resolve=>{reserveRelease=resolve;});
+  const provisional=first.$transaction(async tx=>{
+    assert.deepEqual(await tx.$queryRaw`SELECT public.fixture_enroll_first_key(
+      ${holderApproval}::uuid,${actor}::uuid,${entity}::uuid,${holderDevice}::uuid,${driver},
+      ${expiryKey.fingerprint},${holderHash}) AS status`,[{status:"COMMITTED_NEW"}]);
+    assert.deepEqual(await tx.$queryRaw`SELECT device_row_id AS device FROM public.fixture_playback_key_reservation
+      WHERE key_fingerprint=${expiryKey.fingerprint}`,[{device:holderDevice}]);
+    const [{pid}]=await tx.$queryRaw`SELECT pg_backend_pid() AS pid`;
+    reserveSignal(pid);
+    await reserveHold;
+    throw new Error("fixture-provisional-reservation-rollback");
+  },{timeout:20000}).then(()=>({ok:true}),error=>({error}));
+  const consumeLate=client=>client.$queryRaw`SELECT public.fixture_consume_verified_possession(
+    ${late.challengeId}::uuid,${late.request}::uuid,${actor}::uuid,${entity}::uuid,
+    ${device}::uuid,${driver},${lateHash},${expiryKey.fingerprint},${lateHash}) AS status`;
+  let lateAttempt;
+  try{
+    const pid=await Promise.race([reserveReady,provisional.then(result=>{throw result.error||new Error("Premature reservation release");})]);
+    lateAttempt=consumeLate(second).then(value=>({value}),error=>({error}));
+    let blocked=false;
+    for(let i=0;i<60;i++){
+      if(sql("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%fixture_consume_verified_possession%' AND :'pid'::int=ANY(pg_blocking_pids(pid))",{pid})==="1"){
+        blocked=true;break;
+      }
+      await new Promise(resolve=>setTimeout(resolve,75));
+    }
+    assert.ok(blocked,"Expected late rotation blocked by the distinct-device reservation");
+    assert.equal(sql("SELECT (expires_at>clock_timestamp())::text FROM public.fixture_possession_challenge WHERE challenge_id=:'id'::uuid",{id:late.challengeId}),"true");
+    assert.equal(sql("SELECT count(*) FROM public.fixture_playback_key_reservation WHERE key_fingerprint=:'fp'",{fp:expiryKey.fingerprint}),"0");
+    let expired=false;
+    for(let i=0;i<120;i++){
+      if(sql("SELECT (expires_at<=clock_timestamp())::text FROM public.fixture_possession_challenge WHERE challenge_id=:'id'::uuid",{id:late.challengeId})==="true"){
+        expired=true;break;
+      }
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    assert.ok(expired,"Expected expiry before releasing the provisional reservation");
+    console.log("TAD_DEVICE_ROTATION_RESERVATION_EXPIRY_BLOCK_OBSERVED");
+  }finally{reserveRelease();}
+  assert.equal((await provisional).error?.message,"fixture-provisional-reservation-rollback");
+  assert.ok(lateAttempt,"Missing late rotation attempt");
+  const lateResult=await lateAttempt;
+  const lateState=await issueState(late);
+  const lateAuthority=await second.$queryRaw`SELECT generation::text AS generation,revoked_at IS NOT NULL AS revoked,
+    driver_id AS driver,updated_at::text AS updated FROM public.device_credential_authority WHERE device_row_id=${device}::uuid`;
+  const lateReservations=Number(sql("SELECT count(*) FROM public.fixture_playback_key_reservation WHERE key_fingerprint=:'fp'",{fp:expiryKey.fingerprint}));
+  const lateConsumed=sql("SELECT (consumed_at IS NOT NULL)::text FROM public.fixture_possession_challenge WHERE challenge_id=:'id'::uuid",{id:late.challengeId})==="true";
+  // Log bounded synthetic state, never key or nonce. These assertions must
+  // fail on a late commit, even if the receipt timestamp predates expiry.
+  console.log("TAD_DEVICE_ROTATION_RESERVATION_EXPIRY_OBSERVED "+JSON.stringify({
+    status:lateResult.value?.[0]?.status||null,sqlstate:lateResult.error?.meta?.code||null,
+    generationChanged:lateAuthority[0].generation!==reserveBefore[0].generation,
+    receipts:lateState[0].receipts,reservations:lateReservations,consumed:lateConsumed
+  }));
+  assert.equal(lateResult.error?.code,"P2010","Expired rotation must fail after reservation wait");
+  assert.equal(String(lateResult.error?.meta?.code),"23514");
+  assert.deepEqual(lateAuthority,reserveBefore);
+  assert.deepEqual(lateState,[{challenges:1,materials:1,receipts:0}]);
+  assert.equal(lateReservations,0);
+  assert.equal(lateConsumed,false);
+  assert.deepEqual(await consumeLate(second),[{status:"DENIED"}]);
+  assert.equal(sql("SELECT count(*) FROM public.device_credential_authority WHERE device_row_id=:'id'::uuid",{id:holderDevice}),"0");
+  assert.equal(sql("SELECT count(*) FROM public.fixture_first_key_receipt WHERE device_row_id=:'id'::uuid",{id:holderDevice}),"0");
+  assert.equal(sql("SELECT count(*) FROM public.playback_events"),"0");
+  console.log("TAD_DEVICE_ROTATION_RESERVATION_EXPIRY_ROLLBACK_PASS");
+
 
 
 

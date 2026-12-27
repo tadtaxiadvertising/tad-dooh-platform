@@ -93,6 +93,13 @@ BEGIN
   UPDATE public.fixture_possession_challenge SET consumed_at=committed_time
   WHERE challenge_id=p_challenge AND consumed_at IS NULL;
   IF NOT FOUND THEN RAISE EXCEPTION 'Challenge consumption lost' USING ERRCODE='23514'; END IF;
+  -- An AFTER UPDATE trigger can wait on the cross-device fingerprint
+  -- reservation. Recheck the database clock after all statement triggers
+  -- complete; an exception rolls back authority, receipt, consumption
+  -- and reservation together. Never return DENIED after these writes.
+  IF challenge.expires_at<=clock_timestamp() THEN
+    RAISE EXCEPTION 'Challenge expired during reservation' USING ERRCODE='23514';
+  END IF;
   RETURN 'COMMITTED_NEW';
 END
 $consume$;

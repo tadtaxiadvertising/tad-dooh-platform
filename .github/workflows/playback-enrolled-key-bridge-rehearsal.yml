@@ -1,0 +1,49 @@
+name: Enrolled key to signed playback receipt rehearsal
+on:
+  push:
+    branches: [validation/pop-enrolled-key-bridge-20261226]
+permissions:
+  contents: read
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Generate client and run isolated enrollment bridge in one process
+        shell: bash
+        working-directory: apps/api
+        run: |
+          set -euo pipefail
+          pnpm exec prisma generate --schema prisma/schema.prisma
+          name="tad-device-authority-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          dir="$(mktemp -d /tmp/tad-enrolled-key-XXXXXX)"
+          socket="$dir/sock"
+          mkdir "$socket"
+          cleanup() {
+            rc=$?
+            trap - EXIT
+            if docker container inspect "$name" >/dev/null 2>&1; then
+              if ! docker stop --time 10 "$name" >/dev/null; then
+                docker rm -f "$name" >/dev/null || true
+                rc=1
+              fi
+            fi
+            if ! rmdir "$socket" "$dir"; then
+              echo "TAD_POP_ENROLLED_KEY_CLEANUP_FAILED" >&2
+              rc=1
+            fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          node --no-preserve-symlinks --no-preserve-symlinks-main scripts/pop-enrolled-key-bridge-prisma.cjs "$name" "$socket"

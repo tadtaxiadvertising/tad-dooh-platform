@@ -20,7 +20,14 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec prettier --check apps/player/src/device-key-storage.candidate.ts
+      - name: Check candidate formatting (same Prettier as Quality Gates)
+        run: |
+          candidate=apps/player/src/device-key-storage.candidate.ts
+          if ! pnpm dlx prettier@3.9.10 --check "$candidate"; then
+            pnpm dlx prettier@3.9.10 --write "$candidate"
+            git diff -- "$candidate"
+            exit 1
+          fi
       - run: pnpm --filter tad-player exec tsc --noEmit
       - run: pnpm --filter driver exec playwright install --with-deps chromium
       - run: node scripts/player-device-key-persistence-rehearsal.cjs

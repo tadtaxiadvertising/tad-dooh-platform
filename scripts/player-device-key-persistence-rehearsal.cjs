@@ -401,6 +401,22 @@ async function main() {
     assert.equal(await recover(bootstrapPage,bootstrapExpected,bootstrapResponse),"RECORDED");
     assert.equal(await recover(bootstrapPage,bootstrapExpected,bootstrapResponse),"REPLAY");
     assert.equal(await bootstrapPage.evaluate(async fp=>(await window.identity.loadDeviceKey(fp)).fingerprint,initialFp),initialFp);
+    // Lose only the original key in this isolated bootstrap profile.
+    // The staged target still exists; a replay must not recreate the old key.
+    await bootstrapPage.evaluate(()=>new Promise((resolve,reject)=>{
+      const open=indexedDB.open("tad_device_identity_candidate_v1",1);
+      open.onerror=()=>reject(open.error);
+      open.onsuccess=()=>{
+        const db=open.result,tx=db.transaction("identity","readwrite");
+        tx.objectStore("identity").delete("device-key");
+        tx.oncomplete=()=>{db.close();resolve();};
+        tx.onabort=()=>{db.close();reject(tx.error);};
+      };
+    }));
+    await assert.rejects(recover(bootstrapPage,bootstrapExpected,bootstrapResponse),/IDENTITY_RECOVERY_KEY_MISSING/);
+    assert.equal(await bootstrapPage.evaluate(fp=>window.identity.loadDeviceKey(fp),initialFp),null);
+    assert.equal(await bootstrapPage.evaluate(async scope=>
+      (await window.identity.readPreparedRotationKey(scope)).fingerprint,bootstrapScope),bootstrapFp);
   }finally{await bootstrapBrowser.close();}
   console.log("TAD_PLAYER_AUTHORIZED_RECOVERY_BOOTSTRAP_PASS");
 

@@ -1,7 +1,7 @@
 name: Player device key persistence rehearsal
 on:
   push:
-    branches: [validation/player-device-key-persistence-20261225, validation/player-rotation-key-staging-20261227]
+    branches: [validation/player-device-key-persistence-20261225, validation/player-rotation-key-staging-20261227, validation/player-rotation-confirmation-local-20261227]
 permissions:
   contents: read
 jobs:

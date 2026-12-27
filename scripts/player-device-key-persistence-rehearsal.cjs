@@ -189,6 +189,66 @@ async function main() {
   assert.deepEqual(await page.evaluate(()=>window.readQueue()),before);
   console.log("TAD_PLAYER_ROTATION_KEY_STAGING_RESTART_PASS");
 
+  // Synthetic confirmation only: no real authenticated server adapter.
+  const expected={requestId:rotation.requestId,deviceRowId,ownerId:"fixture-owner",
+    sourceGeneration:"1",sourceFingerprint:enrolled.fingerprint,fingerprint:staged.fingerprint};
+  const confirmation={version:"TAD-ROTATION-CONFIRMATION-V1",outcome:"COMMITTED_NEW",
+    requestId:expected.requestId,deviceRowId,ownerId:expected.ownerId,
+    sourceGeneration:"1",generation:"2",fingerprint:expected.fingerprint};
+  const confirm=(target,e=expected,c=confirmation)=>target.evaluate(
+    ({e,c})=>window.identity.recordRotationConfirmationCandidate(e,c),{e,c});
+  for(const bad of ["COMMITTED_NEW",null,{...confirmation,generation:"02"},
+    {...confirmation,ownerId:"wrong"},{...confirmation,deviceRowId:randomUUID()},
+    {...confirmation,requestId:randomUUID()},{...confirmation,sourceGeneration:"2"},
+    {...confirmation,fingerprint:enrolled.fingerprint},{...confirmation,outcome:"DENIED"},
+    {...confirmation,unexpected:true}]){
+    await assert.rejects(confirm(page,expected,bad),/IDENTITY_CONFIRMATION_INVALID/);
+  }
+  const missing={...expected,requestId:randomUUID()};
+  await assert.rejects(confirm(page,missing,{...confirmation,requestId:missing.requestId}),
+    /IDENTITY_CONFIRMATION_KEY_MISSING/);
+  // Force an actual IndexedDB transaction abort after the pointer put succeeds.
+  await assert.rejects(page.evaluate(async ({e,c})=>{
+    const original=IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put=function(...args){
+      const request=original.apply(this,args);
+      if(args[0]?.id==="confirmed-current:"+e.deviceRowId){
+        request.addEventListener("success",()=>this.transaction.abort(),{once:true});
+      }
+      return request;
+    };
+    try{return await window.identity.recordRotationConfirmationCandidate(e,c);}
+    finally{IDBObjectStore.prototype.put=original;}
+  },{e:expected,c:confirmation}),/IDENTITY_CONFIRMATION_WRITE_FAILED/);
+  const peer=await context.newPage();await peer.goto(origin);
+  await peer.evaluate(async()=>{window.identity=await import("/identity.js");});
+  const confirmations=await Promise.all([confirm(page),confirm(peer)]);
+  assert.deepEqual(confirmations.sort(),["RECORDED","REPLAY"]);
+  assert.equal(await confirm(page,expected,{...confirmation,outcome:"COMMITTED_REPLAY"}),"REPLAY");
+  assert.deepEqual(await readQueues(),queued);
+  assert.deepEqual(await page.evaluate(()=>window.readQueue()),before);
+  console.log("TAD_PLAYER_ROTATION_CONFIRMATION_ATOMIC_CONCURRENCY_PASS");
+  await context.close();context=undefined;
+  page=await launch();
+  assert.equal(await confirm(page,expected,{...confirmation,outcome:"COMMITTED_REPLAY"}),"REPLAY");
+  const nextRotation={requestId:randomUUID(),deviceRowId,generation:"2"};
+  const nextFp=await page.evaluate(async scope=>
+    (await window.identity.prepareRotationDeviceKey(scope)).fingerprint,nextRotation);
+  const nextExpected={...expected,requestId:nextRotation.requestId,sourceGeneration:"2",
+    sourceFingerprint:expected.fingerprint,fingerprint:nextFp};
+  const nextConfirmation={...confirmation,requestId:nextRotation.requestId,
+    sourceGeneration:"2",generation:"3",fingerprint:nextFp};
+  await assert.rejects(confirm(page,{...nextExpected,ownerId:"wrong"},
+    {...nextConfirmation,ownerId:"wrong"}),/IDENTITY_CONFIRMATION_CONFLICT/);
+  await assert.rejects(confirm(page,{...nextExpected,sourceFingerprint:enrolled.fingerprint},
+    nextConfirmation),/IDENTITY_CONFIRMATION_CONFLICT/);
+  assert.equal(await confirm(page,nextExpected,nextConfirmation),"RECORDED");
+  await assert.rejects(confirm(page),/IDENTITY_CONFIRMATION_CONFLICT/);
+  assert.equal(await confirm(page,nextExpected,{...nextConfirmation,outcome:"COMMITTED_REPLAY"}),"REPLAY");
+  assert.deepEqual(await readQueues(),queued);
+  assert.deepEqual(await page.evaluate(()=>window.readQueue()),before);
+  console.log("TAD_PLAYER_ROTATION_CONFIRMATION_RESTART_MONOTONIC_PASS");
+
   // Simulate lost identity in this disposable browser only. Never delete the queue.
   await page.evaluate(() => new Promise((resolve,reject) => {
     const r = indexedDB.deleteDatabase("tad_device_identity_candidate_v1");
@@ -202,6 +262,10 @@ async function main() {
   assert.equal(await page.evaluate(scope=>window.identity.readPreparedRotationKey(scope),rotation),null);
   assert.equal(await page.evaluate(({scope,fp})=>window.identity.loadRotationDeviceKey(scope,fp),{scope:rotation,fp:staged.fingerprint}),null);
   assert.deepEqual(await readQueues(),queued);
+  await assert.rejects(confirm(page),/IDENTITY_CONFIRMATION_KEY_MISSING/);
+  assert.deepEqual(await readQueues(),queued);
+  assert.deepEqual(await page.evaluate(()=>window.readQueue()),before);
+  console.log("TAD_PLAYER_ROTATION_CONFIRMATION_KEY_LOSS_PASS");
   console.log("TAD_PLAYER_ROTATION_KEY_LOSS_QUEUE_RETAINED_PASS");
   console.log("TAD_PLAYER_DEVICE_KEY_PERSISTENCE_PASS");
 }

@@ -31,3 +31,14 @@ strict actual runtime principal, durable challenge material, trusted
 operator ceremony and broader signed receiver remain pending.
 At 10x, PK-backed lookup/reservation is bounded by one key, but
 hot-key contention, quota and full chain query plans require load tests.
+
+## Driver error contract
+
+Run 52037805314 reached real lock contention and the losing Prisma call
+reported SQLSTATE 23505, but message N/A instead of the custom PostgreSQL
+message. The test now requires structured Prisma P2010/meta.code 23505
+on both initial contention and retry. A separate direct psql call to the
+same losing enrollment must fail with SQLSTATE 23505 and exact server
+message PLAYBACK_KEY_ALREADY_RESERVED. All original post-rollback state,
+owner, replay, mutation and grant assertions remain required. No SQL
+constraint, trigger, writer or authorization behavior changed.

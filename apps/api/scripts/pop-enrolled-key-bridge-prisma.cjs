@@ -328,11 +328,25 @@ COMMIT;
   assert.deepEqual(await winner,{ok:true});
   assert.ok(loser,"Enrollment contender missing");
   const rejected=await loser;
-  assert.match(String(rejected.error?.message),/PLAYBACK_KEY_ALREADY_RESERVED/);
+  // Prisma can omit custom PostgreSQL messages (P2010, meta.code 23505).
+  // Require the structured SQLSTATE, not a generic rejected Promise.
+  const uniqueViolation=error=>error?.code==="P2010"&&String(error.meta?.code)==="23505";
+  assert.ok(uniqueViolation(rejected.error),"Expected Prisma P2010 with SQLSTATE 23505");
   assert.deepEqual(await raceState(),[{authority:0,receipts:0,generation:"6",consumed:true,rotations:1}]);
   assert.deepEqual(await reservation(second),[{device}]);
   assert.deepEqual(await rotateRace(second),[{status:"COMMITTED_REPLAY"}]);
-  await assert.rejects(enrollRace(second),/PLAYBACK_KEY_ALREADY_RESERVED/);
+  await assert.rejects(enrollRace(second),uniqueViolation);
+  // Independently verify the exact server-side reason on the same losing
+  // enrollment. psql does not discard PostgreSQL's MESSAGE_TEXT.
+  assert.throws(()=>sql(`
+\\set VERBOSITY verbose
+SELECT public.fixture_enroll_first_key(
+  :'approval'::uuid,:'actor'::uuid,:'entity'::uuid,:'device'::uuid,
+  :'driver',:'fingerprint',:'transcript');
+`,{approval:raceApproval,actor,entity,device:raceDevice,driver,
+    fingerprint:shared.fingerprint,transcript:firstHash}),
+    error=>error?.status===3&&/ERROR:\\s+23505:\\s+PLAYBACK_KEY_ALREADY_RESERVED/.test(String(error.stderr)));
+  console.log("TAD_POP_KEY_RESERVATION_SQLSTATE_AND_REASON_PASS");
   assert.deepEqual(await raceState(),[{authority:0,receipts:0,generation:"6",consumed:true,rotations:1}]);
   await assert.rejects(first.$executeRaw`UPDATE public.fixture_playback_key_reservation SET device_row_id=${raceDevice}::uuid WHERE key_fingerprint=${shared.fingerprint}`);
   await assert.rejects(first.$executeRaw`DELETE FROM public.fixture_playback_key_reservation WHERE key_fingerprint=${shared.fingerprint}`);

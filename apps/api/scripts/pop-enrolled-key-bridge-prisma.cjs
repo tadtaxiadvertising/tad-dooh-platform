@@ -9,6 +9,28 @@ const {createHash,randomBytes,randomUUID,webcrypto}=require("node:crypto");
 // and in the full fixture. No client generation, fallback import or DB query
 // occurs in preflight. Capture only paths relative to the repository.
 const api=path.resolve(__dirname,".."),root=path.resolve(api,"../..");
+function jwtPreflight(stage){
+  const makeRequire=require("node:module").createRequire;
+  const entry=require.resolve("jsonwebtoken");
+  const real=fs.realpathSync(entry);
+  // Diagnose both actual and canonical dependency resolution without
+  // switching entry points, supplying fallback paths or changing packages.
+  function dependency(from,name){
+    try{
+      const resolved=makeRequire(from).resolve(name);
+      return {entry:path.relative(root,resolved),real:path.relative(root,fs.realpathSync(resolved))};
+    }catch(error){return {code:error.code||"RESOLUTION_FAILED"};}
+  }
+  console.log("TAD_POP_JWT_RESOLUTION "+JSON.stringify({
+    stage,entry:path.relative(root,entry),real:path.relative(root,real),
+    jws:dependency(entry,"jws"),canonicalJws:dependency(real,"jws")
+  }));
+  const jwt=require("jsonwebtoken");
+  assert.equal(typeof jwt.verify,"function");
+  assert.equal(typeof jwt.sign,"function");
+  return jwt;
+}
+
 function loadPrisma(){
   const resolved=require.resolve("@prisma/client");
   const real=fs.realpathSync(resolved);
@@ -62,8 +84,13 @@ url.searchParams.set("sslmode","disable");
 process.env.DATABASE_URL=url.href;
 const {PrismaClient}=loadPrisma();
 
+const jwtBeforeRegistration=jwtPreflight("before-ts-node");
 require("reflect-metadata");
 require("ts-node").register({transpileOnly:true,project:path.join(api,"tsconfig.json")});
+assert.equal(jwtPreflight("after-ts-node"),jwtBeforeRegistration);
+const {PlaybackDeviceCredentialCandidate}=require("../src/modules/telemetry/playback-device-credential.candidate.ts");
+assert.equal(typeof PlaybackDeviceCredentialCandidate,"function");
+console.log("TAD_POP_JWT_PREFLIGHT_PASS");
 const {firstKeyChallengeBytes,verifyDeviceFirstKey,possessionChallengeBytes,verifyDevicePossession}=require("../src/modules/device/device-possession-proof.candidate.ts");
 const {SignedPlaybackReceiptCandidate,RotatedSignedPlaybackReceiptCandidate,signedPlaybackBytes}=require("../src/modules/telemetry/playback-signed-receipt.candidate.ts");
 console.log("TAD_POP_ENROLLED_KEY_PRISMA_CLIENT_PASS");

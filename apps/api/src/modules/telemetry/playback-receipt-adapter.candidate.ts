@@ -136,7 +136,11 @@ function matches(
 export class PlaybackReceiptAdapterCandidate {
   constructor(private readonly prisma: Pick<PrismaClient, "$transaction">) {}
 
-  async receive(scope: VerifiedPlaybackScope, input: unknown) {
+  async receive(
+    scope: VerifiedPlaybackScope,
+    input: unknown,
+    credentialExpiresAtMs?: number,
+  ) {
     const bound = { ...scope };
     if (
       !uuid(bound.deviceRowId) ||
@@ -179,6 +183,16 @@ export class PlaybackReceiptAdapterCandidate {
         FOR SHARE
       `;
       if (authority.length !== 1) {
+        throw new ForbiddenException("POP_RECEIPT_AUTHORITY_CHANGED");
+      }
+
+      // For independently authenticated delivery, expiry is evaluated after
+      // lock acquisition, before receipt admission. Not an outer-commit TTL.
+      if (
+        credentialExpiresAtMs !== undefined &&
+        (!Number.isSafeInteger(credentialExpiresAtMs) ||
+          credentialExpiresAtMs <= Date.now())
+      ) {
         throw new ForbiddenException("POP_RECEIPT_AUTHORITY_CHANGED");
       }
 

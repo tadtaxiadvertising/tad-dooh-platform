@@ -417,7 +417,8 @@ export type ExpectedDeviceRecovery = Readonly<{
   fingerprint: string;
 }>;
 
-type RecoveryBinding = ExpectedDeviceRecovery & Readonly<{ generation: string }>;
+type RecoveryBinding = ExpectedDeviceRecovery &
+  Readonly<{ generation: string }>;
 type RecoveryRecord = RecoveryBinding & {
   id: string;
   previousKeyScope: RotationKeyScope | null;
@@ -576,7 +577,8 @@ export async function recordDeviceRecoveryCandidate(
       prior === null
         ? bound.previousGeneration !== "1"
         : prior.deviceRowId !== bound.deviceRowId ||
-          (BigInt(prior.generation) + 1n).toString() !== bound.previousGeneration
+          (BigInt(prior.generation) + 1n).toString() !==
+            bound.previousGeneration
     ) {
       throw new Error("IDENTITY_RECOVERY_CONFLICT");
     }

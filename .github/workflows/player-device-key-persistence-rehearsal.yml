@@ -6,6 +6,7 @@ on:
     paths:
       - 'apps/player/src/device-key-storage.candidate.ts'
       - 'apps/player/src/playback-*-storage*.ts'
+      - 'apps/player/src/playback-*-delivery*.ts'
       - 'scripts/player-device-key-persistence-rehearsal.cjs'
       - '.github/workflows/player-device-key-persistence-rehearsal.yml'
 permissions:
@@ -28,10 +29,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Check candidate formatting (same Prettier as Quality Gates)
         run: |
-          candidate=apps/player/src/device-key-storage.candidate.ts
-          if ! pnpm dlx prettier@3.9.10 --check "$candidate"; then
-            pnpm dlx prettier@3.9.10 --write "$candidate"
-            git diff -- "$candidate"
+          candidates=(apps/player/src/device-key-storage.candidate.ts apps/player/src/playback-signed-delivery.candidate.ts)
+          if ! pnpm dlx prettier@3.9.10 --check "${candidates[@]}"; then
+            pnpm dlx prettier@3.9.10 --write "${candidates[@]}"
+            git diff -- "${candidates[@]}"
             exit 1
           fi
       - run: pnpm --filter tad-player exec tsc --noEmit

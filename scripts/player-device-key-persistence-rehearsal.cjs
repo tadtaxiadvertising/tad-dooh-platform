@@ -22,6 +22,10 @@ const modules = new Map([
   ["/identity.js", compile("apps/player/src/device-key-storage.candidate.ts")],
   ["/queue.js", compile("apps/player/src/playback-queue-storage.ts")],
   ["/individual.js", compile("apps/player/src/playback-individual-storage.candidate.ts")],
+  ["/playback-individual-storage.candidate", compile("apps/player/src/playback-individual-storage.candidate.ts")],
+  ["/device-key-storage.candidate", compile("apps/player/src/device-key-storage.candidate.ts")],
+  ["/playback-individual-delivery.candidate", compile("apps/player/src/playback-individual-delivery.candidate.ts")],
+  ["/signed.js", compile("apps/player/src/playback-signed-delivery.candidate.ts")],
 ]);
 const server = createServer((req, res) => {
   res.setHeader("Cache-Control", "no-store");
@@ -56,6 +60,7 @@ async function main() {
       window.identity = await import("/identity.js");
       window.queueStorage = await import("/queue.js");
       window.individual = await import("/individual.js");
+      window.signedDelivery = await import("/signed.js");
       window.queueDb = await new Promise((resolve, reject) => {
         const r = indexedDB.open("tad_playback_queue", 1);
         r.onupgradeneeded = () => r.result.createObjectStore("events", { keyPath: "id" });
@@ -300,6 +305,28 @@ async function main() {
   assert.deepEqual(extraQueued.map(rows=>rows.length),[1,1,1]);
   const readExtra=()=>page.evaluate(scopes=>Promise.all(
     scopes.map(scope=>window.individual.readIndividualPlayback(scope,200))),extraScopes);
+  const confirmedKey={requestId:gapScope.requestId,deviceRowId,ownerId:expected.ownerId,
+    sourceGeneration:"5",fingerprint:gapFp,recoveryId:recoveryExpected.recoveryId};
+  const signedScope=extraScopes[2];
+  // Synthetic exchange returns no receipt unless explicitly requested.
+  // The Node verifier below is independent of browser WebCrypto.
+  const signedFlush=(identity=confirmedKey,scope=signedScope,mode="empty",ackId=null)=>
+    page.evaluate(async ({identity,scope,mode,ackId})=>{
+      const calls=[];
+      const result=await window.signedDelivery.flushConfirmedSignedIndividualPlayback(scope,identity,
+        async (proof,body)=>{
+          calls.push({proof,body});
+          if(mode==="offline")throw new Error("fixture-offline");
+          const events=JSON.parse(body);
+          const receipts=mode==="ack"?events.filter(e=>e.eventId===ackId)
+            .map(event=>({status:"RECEIVED_NEW",event})):[];
+          return new Response(JSON.stringify({protocol:"TAD-POP-RECEIPT-V1",receipts}),
+            {status:200,headers:{"Content-Type":"application/json"}});
+        },200);
+      return {result,calls};
+    },{identity,scope,mode,ackId});
+  await assert.rejects(signedFlush(),/IDENTITY_CONFIRMED_KEY_CONFLICT/);
+  assert.deepEqual(await readExtra(),extraQueued);
   for(const bad of ["COMMITTED_REPLAY",null,gapConfirmation,
     {...recoveryResponse,version:"TAD-ROTATION-CONFIRMATION-V1"},
     {...recoveryResponse,outcome:"COMMITTED_NEW"},
@@ -364,6 +391,39 @@ async function main() {
       (await window.identity.loadRotationDeviceKey(scope,fp)).fingerprint,{scope,fp}),fp);
   }
   assert.equal(await page.evaluate(async fp=>(await window.identity.loadDeviceKey(fp)).fingerprint,enrolled.fingerprint),enrolled.fingerprint);
+  const signed=await signedFlush();
+  assert.deepEqual(signed.result,{attempted:1,removed:0});
+  assert.equal(signed.calls.length,1);
+  const {proof:signedProof,body:signedBody}=signed.calls[0];
+  assert.deepEqual(JSON.parse(signedBody),extraQueued[2]);
+  assert.equal(signedProof.deviceRowId,deviceRowId);
+  assert.equal(signedProof.generation,"6");
+  const signedDer=Buffer.from(signedProof.publicKeySpki,"base64url");
+  assert.equal(createHash("sha256").update(signedDer).digest("hex"),gapFp);
+  const signedTranscript=Buffer.from(JSON.stringify(["TAD-POP-SIGNED-RECEIPT-V1",
+    deviceRowId,"6",signedProof.issuedAtMs,createHash("sha256").update(signedBody).digest("hex")]));
+  const signedBytes=Buffer.from(signedProof.signature,"base64url");
+  assert.ok(verify("sha256",signedTranscript,{key:createPublicKey({key:signedDer,format:"der",type:"spki"}),
+    dsaEncoding:"ieee-p1363"},signedBytes));
+  assert.equal(verify("sha256",signedTranscript,{key:publicKey,dsaEncoding:"ieee-p1363"},signedBytes),false);
+  for(const bad of [{ownerId:"wrong"},{recoveryId:randomUUID()},{recoveryId:undefined}]){
+    await assert.rejects(signedFlush({...confirmedKey,...bad}),/IDENTITY_CONFIRMED_KEY_CONFLICT/);
+  }
+  await assert.rejects(signedFlush({...confirmedKey,fingerprint:enrolled.fingerprint}),/IDENTITY_FINGERPRINT_MISMATCH/);
+  await assert.rejects(signedFlush(confirmedKey,extraScopes[0]),/POP_SIGNED_SCOPE_CONFLICT/);
+  await assert.rejects(signedFlush(confirmedKey,signedScope,"offline"),/fixture-offline/);
+  assert.deepEqual(await readExtra(),extraQueued);
+  const ackEvent=await page.evaluate(async scope=>{
+    const event=window.individual.prepareIndividualPlayback(scope,
+      {videoId:"fixture-signed-ack",eventType:"END",occurredAtMs:1700000000789,lat:null,lng:null});
+    await window.individual.persistIndividualPlayback(event);return event;
+  },signedScope);
+  const acknowledged=await signedFlush(confirmedKey,signedScope,"ack",ackEvent.eventId);
+  assert.deepEqual(acknowledged.result,{attempted:2,removed:1});
+  assert.deepEqual(await readExtra(),extraQueued);
+  assert.deepEqual(await readQueues(),queued);
+  assert.deepEqual(await page.evaluate(()=>window.readQueue()),before);
+  console.log("TAD_PLAYER_CONFIRMED_RECOVERY_SIGNED_DELIVERY_PASS");
   // Ordinary consecutive confirmation can proceed from the recovered pointer.
   const afterScope={requestId:randomUUID(),deviceRowId,generation:"6"};
   const afterFp=await page.evaluate(async scope=>
@@ -374,6 +434,9 @@ async function main() {
     sourceGeneration:"6",generation:"7",fingerprint:afterFp};
   assert.equal(await confirm(page,afterExpected,afterConfirmation),"RECORDED");
   await assert.rejects(recover(page),/IDENTITY_RECOVERY_CONFLICT/);
+  await assert.rejects(signedFlush(),/IDENTITY_CONFIRMED_KEY_CONFLICT/);
+  assert.deepEqual(await readExtra(),extraQueued);
+  console.log("TAD_PLAYER_STALE_CONFIRMED_SIGNING_DENIED_PASS");
   assert.equal(await confirm(page,afterExpected,{...afterConfirmation,outcome:"COMMITTED_REPLAY"}),"REPLAY");
   assert.deepEqual(await readQueues(),queued);
   assert.deepEqual(await readExtra(),extraQueued);

@@ -24,3 +24,22 @@ experiment, not a production runtime or complete conversion of the
 other synthetic writers. Actual authenticated operator/session binding,
 expiry boundary/concurrent issuance tests, least-privilege runtime
 permissions and the later-generation signed receiver remain gates.
+
+## Issuance contention and expiration under lock
+
+The full enrollment bridge now also checks rollback of challenge/material
+insertion and simultaneous issuance of the identical approved request,
+challenge and nonce. The actual blocker is identified using pg_blocking_pids;
+only one pair commits and the duplicate fails with SQLSTATE 23505. This
+is duplicate issuance prevention, not a production issuance API or an
+idempotent issuance response contract.
+
+Verify an actual signature at expiry minus one millisecond and at expiry.
+For a fresh challenge whose approval lasts longer, hold the device lock,
+start the existing verified consume writer, observe its exact blocker
+while the challenge is still valid, and release only after database-clock
+expiration. Expect SQLSTATE 23514 and complete rollback of authority,
+receipt and consumption; a retry and a fresh cryptographic verifier deny.
+No reservation or commercial write remains. No change to writers,
+constraints or timeout policy. A production issuer/session and real
+principal remain open, as do independent-request issuance and load tests.

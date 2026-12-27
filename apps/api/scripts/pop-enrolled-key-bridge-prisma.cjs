@@ -459,6 +459,136 @@ COMMIT;
   }
   await enrollmentFirstRace(false);
   await enrollmentFirstRace(true);
+  // All following challenges target the same current generation. No test
+  // may advance authority. Use the real immutable material table from #1111.
+  const expiryKey=await key();
+  function challengeFor(lifetime){
+    const now=Date.now();
+    return {request:randomUUID(),challengeId:randomUUID(),deviceRowId:device,authSubject:actor,
+      driverId:driver,generation:"7",nonce:randomBytes(32).toString("base64url"),
+      keyFingerprint:expiryKey.fingerprint,issuedAtMs:now,expiresAtMs:now+lifetime};
+  }
+  async function issueApproval(c){
+    const transcript=hash(possessionChallengeBytes(c));
+    await first.$executeRaw`INSERT INTO public.fixture_rotation_approval VALUES (
+      ${c.request}::uuid,${device}::uuid,${driver},${actor},${transcript},7,
+      to_timestamp(${BigInt(c.issuedAtMs+120000)}::bigint/1000.0))`;
+    return transcript;
+  }
+  async function issueMaterial(tx,c,transcript){
+    await tx.$executeRaw`INSERT INTO public.fixture_possession_challenge
+      (challenge_id,request_id,nonce_hash,key_fingerprint,transcript_hash,expires_at)
+      VALUES (${c.challengeId}::uuid,${c.request}::uuid,${hash(Buffer.from(c.nonce,"base64url"))},
+      ${c.keyFingerprint},${transcript},to_timestamp(${BigInt(c.expiresAtMs)}::bigint/1000.0))`;
+    await tx.$executeRaw`INSERT INTO public.fixture_rotation_challenge_material
+      (challenge_id,nonce,issued_at_ms) VALUES (${c.challengeId}::uuid,${c.nonce},${BigInt(c.issuedAtMs)})`;
+  }
+  const issueState=(c,client=second)=>client.$queryRaw`SELECT
+    (SELECT count(*)::int FROM public.fixture_possession_challenge WHERE request_id=${c.request}::uuid) AS challenges,
+    (SELECT count(*)::int FROM public.fixture_rotation_challenge_material m JOIN public.fixture_possession_challenge p USING(challenge_id) WHERE p.request_id=${c.request}::uuid) AS materials,
+    (SELECT count(*)::int FROM public.fixture_rotation_receipt WHERE request_id=${c.request}::uuid) AS receipts`;
+  const duplicate=challengeFor(120000),duplicateHash=await issueApproval(duplicate);
+  // First force rollback of the pair, then contend for the identical
+  // request, challenge and nonce across independently committed transactions.
+  await assert.rejects(first.$transaction(async tx=>{
+    await issueMaterial(tx,duplicate,duplicateHash);
+    assert.deepEqual(await issueState(duplicate,tx),[{challenges:1,materials:1,receipts:0}]);
+    assert.deepEqual(await issueState(duplicate),[{challenges:0,materials:0,receipts:0}]);
+    throw new Error("fixture-challenge-issuance-rollback");
+  },{timeout:15000}),/fixture-challenge-issuance-rollback/);
+  assert.deepEqual(await issueState(duplicate),[{challenges:0,materials:0,receipts:0}]);
+  let issuedReady,issueRelease;
+  const issueReady=new Promise(resolve=>{issuedReady=resolve;});
+  const issueHold=new Promise(resolve=>{issueRelease=resolve;});
+  const issuing=first.$transaction(async tx=>{
+    await issueMaterial(tx,duplicate,duplicateHash);
+    const [{pid}]=await tx.$queryRaw`SELECT pg_backend_pid() AS pid`;
+    issuedReady(pid);
+    await issueHold;
+  },{timeout:20000}).then(()=>({ok:true}),error=>({error}));
+  let duplicateAttempt;
+  try{
+    const pid=await Promise.race([issueReady,issuing.then(result=>{throw result.error||new Error("Premature issuance commit");})]);
+    duplicateAttempt=second.$transaction(tx=>issueMaterial(tx,duplicate,duplicateHash),
+      {timeout:15000}).then(()=>({ok:true}),error=>({error}));
+    let blocked=false;
+    for(let i=0;i<60;i++){
+      if(sql("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%INSERT INTO public.fixture_possession_challenge%' AND :'pid'::int=ANY(pg_blocking_pids(pid))",{pid})==="1"){
+        blocked=true;break;
+      }
+      await new Promise(resolve=>setTimeout(resolve,75));
+    }
+    assert.ok(blocked,"Expected duplicate issuance blocked on holder");
+    assert.equal(sql("SELECT count(*) FROM public.fixture_rotation_challenge_material WHERE challenge_id=:'id'::uuid",{id:duplicate.challengeId}),"0");
+  }finally{issueRelease();}
+  assert.deepEqual(await issuing,{ok:true});
+  assert.ok(duplicateAttempt,"Duplicate issuer missing");
+  assert.ok(uniqueViolation((await duplicateAttempt).error),"Expected duplicate challenge SQLSTATE 23505");
+  assert.deepEqual(await issueState(duplicate),[{challenges:1,materials:1,receipts:0}]);
+  console.log("TAD_DEVICE_ROTATION_CHALLENGE_ISSUANCE_ATOMIC_PASS");
+  // The approval deliberately outlives the challenge. Hold the device row
+  // so consume first acquires the challenge and then waits on the device.
+  // Observe the actual blocker before expiry, release only after DB expiry.
+  const expiring=challengeFor(8000),expiryHash=await issueApproval(expiring);
+  await first.$transaction(tx=>issueMaterial(tx,expiring,expiryHash),{timeout:15000});
+  const signature=await sign(expiryKey,possessionChallengeBytes(expiring));
+  assert.ok(verifyDevicePossession(expiring,expiryKey.fingerprint,expiryKey.spki,signature,expiring.expiresAtMs-1));
+  assert.equal(verifyDevicePossession(expiring,expiryKey.fingerprint,expiryKey.spki,signature,expiring.expiresAtMs),false);
+  assert.ok(verifyDevicePossession(expiring,expiryKey.fingerprint,expiryKey.spki,signature,Date.now()));
+  const authorityBefore=await second.$queryRaw`SELECT generation::text AS generation,revoked_at IS NOT NULL AS revoked,
+    driver_id AS driver,updated_at::text AS updated FROM public.device_credential_authority WHERE device_row_id=${device}::uuid`;
+  assert.equal(authorityBefore[0].generation,"7");
+  const consumeExpiring=client=>client.$queryRaw`SELECT public.fixture_consume_verified_possession(
+    ${expiring.challengeId}::uuid,${expiring.request}::uuid,${actor}::uuid,${entity}::uuid,
+    ${device}::uuid,${driver},${expiryHash},${expiryKey.fingerprint},${expiryHash}) AS status`;
+  let lockReady,lockRelease;
+  const deviceReady=new Promise(resolve=>{lockReady=resolve;});
+  const deviceHold=new Promise(resolve=>{lockRelease=resolve;});
+  const holding=first.$transaction(async tx=>{
+    await tx.$queryRaw`SELECT id FROM public.devices WHERE id=${device}::uuid FOR UPDATE`;
+    const [{pid}]=await tx.$queryRaw`SELECT pg_backend_pid() AS pid`;
+    lockReady(pid);
+    await deviceHold;
+  },{timeout:20000}).then(()=>({ok:true}),error=>({error}));
+  let expiringAttempt;
+  try{
+    const pid=await Promise.race([deviceReady,holding.then(result=>{throw result.error||new Error("Premature device unlock");})]);
+    expiringAttempt=consumeExpiring(second).then(value=>({value}),error=>({error}));
+    let blocked=false;
+    for(let i=0;i<60;i++){
+      if(sql("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%fixture_consume_verified_possession%' AND :'pid'::int=ANY(pg_blocking_pids(pid))",{pid})==="1"){
+        blocked=true;break;
+      }
+      await new Promise(resolve=>setTimeout(resolve,75));
+    }
+    assert.ok(blocked,"Expected verified consume blocked by device lock");
+    assert.equal(sql("SELECT (expires_at>clock_timestamp())::text FROM public.fixture_possession_challenge WHERE challenge_id=:'id'::uuid",{id:expiring.challengeId}),"true");
+    let expired=false;
+    for(let i=0;i<120;i++){
+      if(sql("SELECT (expires_at<=clock_timestamp())::text FROM public.fixture_possession_challenge WHERE challenge_id=:'id'::uuid",{id:expiring.challengeId})==="true"){
+        expired=true;break;
+      }
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    assert.ok(expired,"Expected database-clock expiration while blocked");
+  }finally{lockRelease();}
+  assert.deepEqual(await holding,{ok:true});
+  assert.ok(expiringAttempt,"Expiring rotation missing");
+  const expiredResult=await expiringAttempt;
+  assert.equal(expiredResult.error?.code,"P2010");
+  assert.equal(String(expiredResult.error?.meta?.code),"23514");
+  assert.deepEqual(await consumeExpiring(second),[{status:"DENIED"}]);
+  assert.deepEqual(await issueState(expiring),[{challenges:1,materials:1,receipts:0}]);
+  assert.deepEqual(await second.$queryRaw`SELECT generation::text AS generation,revoked_at IS NOT NULL AS revoked,
+    driver_id AS driver,updated_at::text AS updated FROM public.device_credential_authority WHERE device_row_id=${device}::uuid`,authorityBefore);
+  assert.equal(sql("SELECT (consumed_at IS NULL)::text FROM public.fixture_possession_challenge WHERE challenge_id=:'id'::uuid",{id:expiring.challengeId}),"true");
+  assert.equal(sql("SELECT count(*) FROM public.fixture_playback_key_reservation WHERE key_fingerprint=:'fp'",{fp:expiryKey.fingerprint}),"0");
+  const expiredInput={challengeId:expiring.challengeId,nonce:expiring.nonce,spki:expiryKey.spki,signature};
+  assert.equal(execFileSync(process.execPath,["--experimental-strip-types",path.join(root,"scripts/device-possession-crypto-sql-rehearsal.mjs"),container,"consume"],
+    {input:JSON.stringify(expiredInput),encoding:"utf8",timeout:30000}).trim(),"DENIED");
+  assert.equal(sql("SELECT count(*) FROM public.playback_events"),"0");
+  console.log("TAD_DEVICE_ROTATION_CHALLENGE_EXPIRY_LOCK_ROLLBACK_PASS");
+
 
 
 

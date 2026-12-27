@@ -161,6 +161,75 @@ COMMIT;
     assert.equal(await page.evaluate(({expected,response})=>window.identity.recordDeviceRecoveryCandidate(expected,response),
       {expected,response:projected[0]}),"RECORDED");
     const identity={requestId:request,deviceRowId:device,ownerId:driver,sourceGeneration:"3",fingerprint:stagedFp,recoveryId};
+
+    // SQL contract only: the following calls model trusted verifier output.
+    // No JWT is minted from a grant until purpose-specific proof integration.
+    sql(fs.readFileSync(path.join(root,"apps/api/prisma/candidates/device-pop-credential-grant.contract.sql"),"utf8"));
+    const issueGrant=(client,id,dev=device,nonce=randomBytes(32).toString("base64url"))=>
+      client.$queryRaw`SELECT public.fixture_issue_pop_credential_challenge(${id}::uuid,${dev}::uuid,${nonce}) AS status`;
+    const grantChallenge=async(client,id)=>{
+      const rows=await client.$queryRaw`SELECT challenge_id AS "challengeId",device_row_id AS "deviceRowId",
+        device_id AS "deviceId",driver_id AS "driverId",generation::text AS generation,fingerprint,nonce,
+        issued_at_ms AS "issuedAtMs",expires_at_ms AS "expiresAtMs"
+        FROM public.fixture_pop_credential_challenge WHERE challenge_id=${id}::uuid`;
+      assert.equal(rows.length,1);return rows[0];
+    };
+    const consumeGrant=(client,c)=>client.$queryRaw`SELECT public.fixture_consume_pop_credential_challenge(
+      ${c.challengeId}::uuid,${c.deviceRowId}::uuid,${c.deviceId},${c.driverId},${BigInt(c.generation)}::bigint,
+      ${c.fingerprint},${c.nonce},${c.issuedAtMs}::bigint,${c.expiresAtMs}::bigint) AS status`;
+    const grantCount=id=>sql("SELECT count(*) FROM public.fixture_pop_credential_grant WHERE challenge_id=:'id'::uuid",{id});
+    const deniedGrant=[{status:"DENIED"}],createdGrant=[{status:"CHALLENGE_CREATED"}];
+    const grantId=randomUUID();
+    assert.deepEqual(await issueGrant(first,grantId,randomUUID()),deniedGrant);
+    assert.deepEqual(await issueGrant(first,grantId,device,"invalid"),deniedGrant);
+    assert.deepEqual(await issueGrant(first,grantId),createdGrant);
+    const grant=await grantChallenge(second,grantId);
+    assert.equal(grant.deviceRowId,device);assert.equal(grant.deviceId,hardware);
+    assert.equal(grant.driverId,driver);assert.equal(grant.generation,"4");
+    assert.equal(grant.fingerprint,stagedFp);
+    assert.equal(grant.expiresAtMs-grant.issuedAtMs,60000n);
+    assert.deepEqual(await issueGrant(first,grantId),deniedGrant);
+    assert.deepEqual(await issueGrant(first,randomUUID(),device,grant.nonce),deniedGrant);
+    for(const wrong of [{challengeId:randomUUID()},{deviceRowId:randomUUID()},{deviceId:"wrong"},
+      {driverId:"fixture-driver-b"},{generation:"3"},{fingerprint:initialFp},
+      {nonce:randomBytes(32).toString("base64url")},{issuedAtMs:grant.issuedAtMs+1n},{expiresAtMs:grant.expiresAtMs+1n}]){
+      assert.deepEqual(await consumeGrant(second,{...grant,...wrong}),deniedGrant);
+    }
+    assert.equal(grantCount(grantId),"0");
+    await assert.rejects(first.$transaction(async tx=>{
+      assert.deepEqual(await consumeGrant(tx,grant),[{status:"COMMITTED_NEW"}]);
+      assert.equal(grantCount(grantId),"0","Uncommitted grant must not be visible");
+      throw new Error("fixture-pop-grant-rollback");
+    },{timeout:15000}),/fixture-pop-grant-rollback/);
+    assert.equal(grantCount(grantId),"0");
+    const outcomes=await Promise.all([consumeGrant(first,grant),consumeGrant(second,grant)]);
+    assert.deepEqual(outcomes.map(r=>r[0].status).sort(),["COMMITTED_NEW","DENIED"]);
+    assert.equal(grantCount(grantId),"1");
+    assert.deepEqual(await consumeGrant(second,grant),deniedGrant);
+    const renewalId=randomUUID();
+    assert.deepEqual(await issueGrant(first,renewalId),createdGrant);
+    const renewal=await grantChallenge(second,renewalId);
+    assert.deepEqual(await consumeGrant(second,renewal),[{status:"COMMITTED_NEW"}]);
+    assert.equal(grantCount(renewalId),"1");
+    // An independently seeded expired challenge models passage of time without
+    // weakening immutability or waiting a full minute.
+    const expiredId=randomUUID();
+    await first.$executeRaw`INSERT INTO public.fixture_pop_credential_challenge
+      (challenge_id,device_row_id,device_id,driver_id,generation,fingerprint,nonce,issued_at_ms,expires_at_ms)
+      VALUES (${expiredId}::uuid,${device}::uuid,${hardware},${driver},4,${stagedFp},
+        ${randomBytes(32).toString("base64url")},${grant.issuedAtMs-120000n}::bigint,${grant.issuedAtMs-60000n}::bigint)`;
+    assert.deepEqual(await consumeGrant(second,await grantChallenge(second,expiredId)),deniedGrant);
+    assert.equal(grantCount(expiredId),"0");
+    const staleGrantId=randomUUID();
+    assert.deepEqual(await issueGrant(first,staleGrantId),createdGrant);
+    const staleGrant=await grantChallenge(second,staleGrantId);
+    await assert.rejects(first.$executeRaw`UPDATE public.fixture_pop_credential_challenge
+      SET nonce=${randomBytes(32).toString("base64url")} WHERE challenge_id=${grantId}::uuid`);
+    await assert.rejects(first.$executeRaw`DELETE FROM public.fixture_pop_credential_grant WHERE challenge_id=${grantId}::uuid`);
+    assert.equal(sql("SELECT count(*) FROM (VALUES ('anon'),('authenticated'),('service_role'),('fixture_device_writer'),('fixture_fence_executor')) AS r(name) CROSS JOIN (VALUES ('SELECT'),('INSERT'),('UPDATE'),('DELETE'),('TRUNCATE')) AS p(privilege) WHERE has_table_privilege(r.name,'public.fixture_pop_credential_challenge',p.privilege) OR has_table_privilege(r.name,'public.fixture_pop_credential_grant',p.privilege) OR has_function_privilege(r.name,'public.fixture_issue_pop_credential_challenge(uuid,uuid,text)','EXECUTE') OR has_function_privilege(r.name,'public.fixture_consume_pop_credential_challenge(uuid,uuid,text,text,bigint,text,text,bigint,bigint)','EXECUTE')"),"0");
+    assert.equal(sql("SELECT count(*) FROM public.playback_event_receipts WHERE device_row_id=:'id'::uuid",{id:device}),"0");
+    console.log("TAD_POP_CREDENTIAL_GRANT_ATOMIC_SINGLE_USE_PASS");
+
     const capture=scope=>page.evaluate(async scope=>{
       const event=window.storage.prepareIndividualPlayback(scope,{videoId:"fixture-recovered-http",eventType:"END",occurredAtMs:1700000000123,lat:null,lng:null});
       await window.storage.persistIndividualPlayback(event);return event;
@@ -300,6 +369,10 @@ COMMIT;
     const late=await capture(scope);
     token=mint();
     await first.$executeRaw`UPDATE public.devices SET status_enum_217='BLOQUEADO' WHERE id=${device}::uuid`;
+    assert.deepEqual(await consumeGrant(second,staleGrant),deniedGrant);
+    assert.deepEqual(await issueGrant(first,randomUUID()),deniedGrant);
+    assert.equal(grantCount(staleGrantId),"0");
+    console.log("TAD_POP_CREDENTIAL_GRANT_REVOKED_AUTHORITY_DENIED_PASS");
     const before=requests;
     await assert.rejects(flush(),/POP_RECEIPT_HTTP_INVALID/);
     assert.ok(requests>before,"Stale local pointer must reach server fence");

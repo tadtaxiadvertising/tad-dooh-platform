@@ -6,7 +6,9 @@ const os=require("node:os");
 const path=require("node:path");
 const {createServer}=require("node:http");
 const {createRequire}=require("node:module");
-const {randomUUID,randomBytes,createHash}=require("node:crypto");
+const {randomUUID,randomBytes,createHash,generateKeyPairSync}=require("node:crypto");
+const jwt=require("jsonwebtoken");
+const {PlaybackDeviceCredentialCandidate}=require("../src/modules/telemetry/playback-device-credential.candidate.ts");
 const {execFileSync}=require("node:child_process");
 const hash=bytes=>createHash("sha256").update(bytes).digest("hex");
 
@@ -25,6 +27,10 @@ module.exports=async function rehearse({first,second,sql,root,container,actor,en
     request=randomUUID(),challengeId=randomUUID(),recoveryId=randomUUID();
   const scopes=["1","3","4"].map(generation=>({deviceRowId:device,generation,deviceId:hardware}));
   const scope=scopes[2];
+  // Ephemeral test issuer; never export its private key or persist a token.
+  const issuer="tad-fixture-pop-issuer",audience="tad-fixture-pop-receipts";
+  const pair=generateKeyPairSync("rsa",{modulusLength:2048});
+  const credentialVerifier=new PlaybackDeviceCredentialCandidate(pair.publicKey,issuer,audience);
   let mode="normal",requests=0,results=[];
   const server=createServer(async(req,res)=>{
     const send=(status,value)=>{
@@ -40,7 +46,7 @@ module.exports=async function rehearse({first,second,sql,root,container,actor,en
       }
       if(req.method!=="POST"||req.url!=="/receipts"){send(404,{error:"NOT_FOUND"});return;}
       requests++;
-      const names=["x-pop-device","x-pop-generation","x-pop-issued-ms","x-pop-spki","x-pop-signature"];
+      const names=["x-pop-device","x-pop-generation","x-pop-issued-ms","x-pop-spki","x-pop-signature","x-device-pop-credential"];
       if(names.some(name=>typeof req.headers[name]!=="string"||
         req.rawHeaders.filter((v,i)=>i%2===0&&v.toLowerCase()===name).length!==1)||
         req.headers["content-type"]!=="application/json"||
@@ -50,12 +56,13 @@ module.exports=async function rehearse({first,second,sql,root,container,actor,en
       }
       const proof={deviceRowId:req.headers["x-pop-device"],generation:req.headers["x-pop-generation"],
         issuedAtMs:Number(req.headers["x-pop-issued-ms"]),publicKeySpki:req.headers["x-pop-spki"],signature:req.headers["x-pop-signature"]};
-      // This local fixture has no production authentication/session issuer.
-      if(proof.deviceRowId!==device||proof.generation!=="4"){send(403,{error:"DENIED"});return;}
+      // Verify a separate purpose-bound credential. The proof and current
+      // database binding must independently agree with it.
+      const credential=credentialVerifier.verify(req.headers["x-device-pop-credential"]);
       const chunks=[];let size=0;
       for await(const chunk of req){size+=chunk.length;if(size>1024*1024){send(413,{error:"TOO_LARGE"});return;}chunks.push(chunk);}
       const raw=Buffer.concat(chunks),selected=mode;
-      const receipt=await rotatingReceiver.receive(proof,selected==="tamper"?Buffer.concat([raw,Buffer.from(" ")]):raw);
+      const receipt=await rotatingReceiver.receiveAuthenticated(proof,selected==="tamper"?Buffer.concat([raw,Buffer.from(" ")]):raw,credential);
       results.push(receipt);
       if(selected==="drop"){res.destroy();return;}
       send(200,receipt);
@@ -166,13 +173,36 @@ COMMIT;
     await capture(scope);
     const pending=await read();
     assert.deepEqual(pending.map(rows=>rows.length),[1,1,2]);
-    const flush=(alter=false)=>page.evaluate(({scope,identity,alter})=>
+    const mint=(overrides={},options={})=>{
+      const now=Math.floor(Date.now()/1000);
+      const claims={type:"DEVICE_POP_AUTH_V1",sub:device,deviceId:hardware,driverId:driver,
+        generation:"4",fingerprint:stagedFp,iss:issuer,aud:audience,iat:now,exp:now+300,
+        ...overrides};
+      for(const k of Object.keys(claims))if(claims[k]===undefined)delete claims[k];
+      return jwt.sign(claims,pair.privateKey,{algorithm:"RS256",...options});
+    };
+    let token=mint();
+    const flush=(alter=false,credential=token)=>page.evaluate(({scope,identity,alter,credential})=>
       window.delivery.flushConfirmedSignedIndividualPlayback(scope,identity,(proof,body)=>fetch("/receipts",{
-        method:"POST",headers:{"Content-Type":"application/json","X-Pop-Device":proof.deviceRowId,
+        method:"POST",headers:{"Content-Type":"application/json","X-Device-Pop-Credential":credential,"X-Pop-Device":proof.deviceRowId,
           "X-Pop-Generation":proof.generation,"X-Pop-Issued-Ms":String(proof.issuedAtMs),
           "X-Pop-Spki":proof.publicKeySpki,"X-Pop-Signature":alter?(proof.signature[0]==="A"?"B":"A")+proof.signature.slice(1):proof.signature},
         body,credentials:"omit",redirect:"error",cache:"no-store",signal:AbortSignal.timeout(15000)
-      }),200),{scope,identity,alter});
+      }),200),{scope,identity,alter,credential});
+    const nowSeconds=Math.floor(Date.now()/1000);
+    const invalidTokens=["","invalid",mint({type:"OFFLINE_LICENSE"}),mint({type:"DEVICE_AUTH"}),
+      mint({iss:"wrong"}),mint({aud:"wrong"}),mint({aud:[audience,"other"]}),mint({sub:randomUUID()}),
+      mint({deviceId:"wrong"}),mint({driverId:"fixture-driver-b"}),mint({generation:"3"}),
+      mint({generation:4}),mint({generation:"04"}),mint({fingerprint:initialFp}),
+      mint({iat:nowSeconds-301,exp:nowSeconds-1}),mint({iat:nowSeconds+10,exp:nowSeconds+30}),
+      mint({exp:nowSeconds+3600}),mint({exp:undefined}),mint({iat:undefined},{noTimestamp:true}),
+      jwt.sign({type:"DEVICE_POP_AUTH_V1"},randomBytes(32),{algorithm:"HS256"})];
+    for(const invalid of invalidTokens){
+      await assert.rejects(flush(false,invalid),/POP_RECEIPT_HTTP_INVALID/);
+      assert.equal(await count(),"0");assert.deepEqual(await read(),pending);
+    }
+    assert.equal(results.length,0);
+    console.log("TAD_PLAYER_RECOVERED_HTTP_CREDENTIAL_DENIAL_PASS");
     await assert.rejects(flush(true),/POP_RECEIPT_HTTP_INVALID/);
     mode="tamper";await assert.rejects(flush(),/POP_RECEIPT_HTTP_INVALID/);
     assert.equal(await count(),"0");assert.deepEqual(await read(),pending);
@@ -185,12 +215,14 @@ COMMIT;
     }
     await browser.close();browser=undefined;await launch();
     assert.deepEqual(await read(),pending);
+    token=mint();
     mode="normal";assert.deepEqual(await flush(),{attempted:2,removed:2});
     assert.deepEqual(results.at(-1).receipts.map(r=>r.status),["RECEIVED_REPLAY","RECEIVED_REPLAY"]);
     assert.equal(await count(),"2");assert.deepEqual(await read(),[pending[0],pending[1],[]]);
     assert.deepEqual(await page.evaluate(()=>window.readLegacy()),legacy);
     console.log("TAD_PLAYER_RECOVERED_HTTP_LOST_RESPONSE_RESTART_PASS");
     const late=await capture(scope);
+    token=mint();
     await first.$executeRaw`UPDATE public.devices SET status_enum_217='BLOQUEADO' WHERE id=${device}::uuid`;
     const before=requests;
     await assert.rejects(flush(),/POP_RECEIPT_HTTP_INVALID/);

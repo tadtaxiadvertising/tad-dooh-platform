@@ -660,3 +660,103 @@ export async function recordDeviceRecoveryCandidate(
     db.close();
   }
 }
+
+export type ExpectedConfirmedKey = Readonly<{
+  requestId: string;
+  deviceRowId: string;
+  ownerId: string;
+  sourceGeneration: string;
+  fingerprint: string;
+  recoveryId?: string;
+}>;
+
+/**
+ * Unwired signing-key selection. Expected binding must be independently
+ * authenticated and current on the server. Local evidence alone grants no
+ * authority. The receiver must still fence current authority at admission.
+ */
+export async function loadConfirmedRotationDeviceKey(
+  expected: ExpectedConfirmedKey,
+): Promise<DeviceKeyHandle> {
+  const bound = {
+    requestId: expected.requestId,
+    deviceRowId: expected.deviceRowId,
+    ownerId: expected.ownerId,
+    sourceGeneration: expected.sourceGeneration,
+    fingerprint: expected.fingerprint,
+    recoveryId: expected.recoveryId,
+  };
+  const scope = {
+    requestId: bound.requestId,
+    deviceRowId: bound.deviceRowId,
+    generation: bound.sourceGeneration,
+  };
+  rotationSlot(scope);
+  if (bound.recoveryId !== undefined) {
+    rotationSlot({ ...scope, requestId: bound.recoveryId });
+  }
+  if (
+    typeof bound.ownerId !== "string" ||
+    bound.ownerId.length < 1 ||
+    bound.ownerId.length > 256
+  ) {
+    throw new Error("IDENTITY_CONFIRMED_KEY_INVALID");
+  }
+  const generation = (BigInt(bound.sourceGeneration) + 1n).toString();
+  const key = await loadRotationDeviceKey(scope, bound.fingerprint);
+  if (!key) throw new Error("POP_SIGNED_IDENTITY_MISSING");
+  const db = await openIdentity();
+  try {
+    const pointerId = "confirmed-current:" + bound.deviceRowId;
+    const receiptId =
+      bound.recoveryId === undefined
+        ? "confirmed:" + bound.requestId
+        : "recovered:" + bound.recoveryId;
+    const records = await new Promise<{
+      current: IdentityPointer | undefined;
+      saved: IdentityPointer | undefined;
+    }>((resolve, reject) => {
+      const tx = db.transaction(storeName, "readonly");
+      const store = tx.objectStore(storeName);
+      const current = store.get(pointerId);
+      const saved = store.get(receiptId);
+      tx.oncomplete = () =>
+        resolve({ current: current.result, saved: saved.result });
+      tx.onabort = () => reject(new Error("IDENTITY_STORAGE_READ_FAILED"));
+    });
+    const { current, saved } = records;
+    if (
+      !current ||
+      !saved ||
+      current.id !== pointerId ||
+      saved.id !== receiptId ||
+      current.requestId !== bound.requestId ||
+      current.deviceRowId !== bound.deviceRowId ||
+      current.ownerId !== bound.ownerId ||
+      current.sourceGeneration !== bound.sourceGeneration ||
+      current.generation !== generation ||
+      current.fingerprint !== bound.fingerprint
+    ) {
+      throw new Error("IDENTITY_CONFIRMED_KEY_CONFLICT");
+    }
+    if (bound.recoveryId === undefined) {
+      if (
+        "recoveryId" in current ||
+        "recoveryId" in saved ||
+        !confirmationMatches(saved, current)
+      ) {
+        throw new Error("IDENTITY_CONFIRMED_KEY_CONFLICT");
+      }
+    } else if (
+      !("recoveryId" in current) ||
+      current.recoveryId !== bound.recoveryId ||
+      !recoveryMatches(saved, current) ||
+      !sameRotationScope(saved.previousKeyScope, current.previousKeyScope)
+    ) {
+      throw new Error("IDENTITY_CONFIRMED_KEY_CONFLICT");
+    }
+    return key;
+  } finally {
+    db.close();
+  }
+}

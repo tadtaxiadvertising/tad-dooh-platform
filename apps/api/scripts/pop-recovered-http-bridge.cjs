@@ -31,7 +31,7 @@ module.exports=async function rehearse({first,second,sql,root,container,actor,en
   const issuer="tad-fixture-pop-issuer",audience="tad-fixture-pop-receipts";
   const pair=generateKeyPairSync("rsa",{modulusLength:2048});
   const credentialVerifier=new PlaybackDeviceCredentialCandidate(pair.publicKey,issuer,audience);
-  let mode="normal",requests=0,results=[];
+  let mode="normal",requests=0,results=[],admissionDenials=0;
   const server=createServer(async(req,res)=>{
     const send=(status,value)=>{
       res.writeHead(status,{"Content-Type":"application/json","Cache-Control":"no-store"});
@@ -67,6 +67,9 @@ module.exports=async function rehearse({first,second,sql,root,container,actor,en
       if(selected==="drop"){res.destroy();return;}
       send(200,receipt);
     }catch(error){
+      // Observe only the exact expected admission denial, not credentials,
+      // request contents or arbitrary exception messages.
+      if(error.getStatus?.()===403&&error.message==="POP_RECEIPT_AUTHORITY_CHANGED")admissionDenials++;
       if(!res.destroyed&&!res.headersSent)send(error.getStatus?.()||500,{error:"RECEIPT_FAILED"});
       else res.destroy();
     }
@@ -221,13 +224,86 @@ COMMIT;
     assert.equal(await count(),"2");assert.deepEqual(await read(),[pending[0],pending[1],[]]);
     assert.deepEqual(await page.evaluate(()=>window.readLegacy()),legacy);
     console.log("TAD_PLAYER_RECOVERED_HTTP_LOST_RESPONSE_RESTART_PASS");
+    // A credential can be valid at the HTTP boundary and expire while
+    // the real receipt transaction waits on either authority lock. Require
+    // observable PostgreSQL contention before expiry, not a timed guess.
+    const waitingEvent=await capture(scope);
+    const waitingQueues=[pending[0],pending[1],[waitingEvent]];
+    for(const lock of ["device","authority"]){
+      let locked,release;
+      const ready=new Promise(resolve=>{locked=resolve;});
+      const gate=new Promise(resolve=>{release=resolve;});
+      const holder=first.$transaction(async tx=>{
+        const rows=lock==="device"
+          ?await tx.$queryRaw`SELECT id FROM public.devices WHERE id=${device}::uuid FOR UPDATE`
+          :await tx.$queryRaw`SELECT device_row_id AS id FROM public.device_credential_authority WHERE device_row_id=${device}::uuid FOR UPDATE`;
+        assert.deepEqual(rows,[{id:device}]);
+        const [{pid}]=await tx.$queryRaw`SELECT pg_backend_pid()::int AS pid`;
+        locked(pid);
+        await gate;
+      },{timeout:15000}).then(()=>({ok:true}),error=>({error}));
+      let attempt,observed=false;
+      const beforeDenials=admissionDenials,beforeResults=results.length;
+      try{
+        const pid=await Promise.race([ready,holder.then(outcome=>{
+          throw outcome.error||new Error("Unexpected early holder completion");
+        })]);
+        // Stay within the default 5s Prisma receipt transaction deadline.
+        // Mint only after the lock is acquired and never increase timeouts.
+        const iat=Math.floor(Date.now()/1000),exp=iat+4;
+        const short=mint({iat,exp});
+        assert.equal(credentialVerifier.verify(short).expiresAtMs,exp*1000);
+        attempt=flush(false,short).then(value=>({value}),error=>({error}));
+        const relation=lock==="device"?"public.devices":"public.device_credential_authority";
+        while(Date.now()<exp*1000){
+          // Independent socket session observes the exact blocked statement,
+          // and its blocking PID, not just a generic connection wait.
+          const matches=sql(`SELECT count(*) FROM pg_stat_activity
+            WHERE datname=current_database() AND wait_event_type='Lock'
+              AND :'holder'::int=ANY(pg_blocking_pids(pid))
+              AND position(:'relation' in query)>0 AND position('FOR SHARE' in query)>0`,
+            {holder:pid,relation});
+          if(matches==="1"&&Date.now()<exp*1000){observed=true;break;}
+          await new Promise(resolve=>setTimeout(resolve,30));
+        }
+        assert.ok(observed,"Expected receipt lock contention before credential expiry: "+lock);
+        assert.equal(await count(),"2");
+        assert.deepEqual(await read(),waitingQueues);
+        await new Promise(resolve=>setTimeout(resolve,Math.max(0,exp*1000-Date.now()+40)));
+        assert.ok(Date.now()>=exp*1000);
+      }finally{
+        release();
+        // Always settle both transactions, including assertion failures.
+        const outcome=await holder;
+        if(attempt)await attempt;
+        if(outcome.error)throw outcome.error;
+      }
+      const rejected=await attempt;
+      assert.match(rejected.error?.message||"",/POP_RECEIPT_HTTP_INVALID/);
+      assert.equal(admissionDenials,beforeDenials+1,"Expected exact transactional expiry denial");
+      assert.equal(results.length,beforeResults);
+      assert.equal(await count(),"2");
+      assert.deepEqual(await read(),waitingQueues);
+      assert.deepEqual(await page.evaluate(()=>window.readLegacy()),legacy);
+      assert.deepEqual(await second.$queryRaw`SELECT generation::text AS generation,
+        revoked_at IS NOT NULL AS revoked FROM public.device_credential_authority WHERE device_row_id=${device}::uuid`,
+        [{generation:"4",revoked:false}]);
+      console.log("TAD_PLAYER_RECOVERED_HTTP_CREDENTIAL_"+lock.toUpperCase()+"_LOCK_EXPIRY_DENIED_PASS");
+    }
+    // Fresh independently minted credential may deliver the identical event.
+    token=mint();
+    assert.deepEqual(await flush(),{attempted:1,removed:1});
+    assert.deepEqual(results.at(-1).receipts,[{status:"RECEIVED_NEW",event:waitingEvent}]);
+    assert.equal(await count(),"3");
+    assert.deepEqual(await read(),[pending[0],pending[1],[]]);
+    console.log("TAD_PLAYER_RECOVERED_HTTP_CREDENTIAL_EXPIRY_RETRY_PASS");
     const late=await capture(scope);
     token=mint();
     await first.$executeRaw`UPDATE public.devices SET status_enum_217='BLOQUEADO' WHERE id=${device}::uuid`;
     const before=requests;
     await assert.rejects(flush(),/POP_RECEIPT_HTTP_INVALID/);
     assert.ok(requests>before,"Stale local pointer must reach server fence");
-    assert.equal(await count(),"2");
+    assert.equal(await count(),"3");
     assert.deepEqual(await read(),[pending[0],pending[1],[late]]);
     assert.deepEqual(await page.evaluate(()=>window.readLegacy()),legacy);
     assert.equal(sql("SELECT count(*) FROM public.playback_events"),"0");

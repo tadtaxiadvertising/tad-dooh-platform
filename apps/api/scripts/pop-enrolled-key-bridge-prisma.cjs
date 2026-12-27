@@ -89,6 +89,13 @@ async function main(){
   for(const client of [first,second]){
     assert.deepEqual(await client.$queryRaw`SELECT current_database() AS db, inet_server_addr() IS NULL AS socket`,[{db,socket:true}]);
   }
+  // Install only in the isolated bridge, after the inherited SQL chain.
+  sql(fs.readFileSync(path.join(root,"apps/api/prisma/candidates/device-lifecycle-revocation-provenance.contract.sql"),"utf8"));
+  assert.equal(sql("SELECT count(*) FROM (VALUES ('anon'),('authenticated'),('service_role'),('fixture_device_writer'),('fixture_fence_executor')) AS r(name) CROSS JOIN (VALUES ('SELECT'),('INSERT'),('UPDATE'),('DELETE'),('TRUNCATE')) AS p(privilege) WHERE has_table_privilege(r.name,'public.fixture_device_lifecycle_revocation',p.privilege)"),"0");
+  const lifecycle=client=>client.$queryRaw`SELECT source_generation::text AS source,generation::text AS generation,
+    authority_driver_id AS "authorityDriver",previous_owner AS "previousOwner",next_owner AS "nextOwner",
+    previous_status AS "previousStatus",next_status AS "nextStatus",hardware_changed AS "hardwareChanged"
+    FROM public.fixture_device_lifecycle_revocation WHERE device_row_id=${device}::uuid ORDER BY generation::bigint`;
   const approved=await key(),other=await key();
   const issuedAtMs=Date.now();
   const challenge={approvalId,deviceRowId:device,authSubject:actor,driverId:driver,nonce:randomBytes(32).toString("base64url"),keyFingerprint:approved.fingerprint,issuedAtMs,expiresAtMs:issuedAtMs+120000};
@@ -153,6 +160,21 @@ COMMIT;
   assert.deepEqual(await snapshot(),[{authority:1,receipts:1,playback:1}]);
   assert.deepEqual(await rotatingReceiver.receive(signed,body),{protocol:"TAD-POP-RECEIPT-V1",receipts:[{status:"RECEIVED_REPLAY",event}]});
   console.log("TAD_POP_ENROLLED_KEY_ATOMIC_BRIDGE_PASS");
+  assert.deepEqual(await lifecycle(second),[]);
+  await first.$executeRaw`UPDATE public.devices SET status_enum_217=status_enum_217,is_online=true WHERE id=${device}::uuid`;
+  assert.deepEqual(await lifecycle(second),[]);
+  const revoked2={source:"1",generation:"2",authorityDriver:driver,previousOwner:driver,nextOwner:driver,
+    previousStatus:"OPERATIVO",nextStatus:"BLOQUEADO",hardwareChanged:false};
+  const revoked3={...revoked2,source:"2",generation:"3",previousStatus:"BLOQUEADO",nextStatus:"OPERATIVO"};
+  await assert.rejects(first.$transaction(async tx=>{
+    await tx.$executeRaw`UPDATE public.devices SET status_enum_217='BLOQUEADO' WHERE id=${device}::uuid`;
+    assert.deepEqual(await lifecycle(tx),[revoked2]);
+    assert.deepEqual(await lifecycle(second),[]);
+    throw new Error("fixture-lifecycle-provenance-rollback");
+  },{timeout:15000}),/fixture-lifecycle-provenance-rollback/);
+  assert.deepEqual(await lifecycle(second),[]);
+  assert.equal(sql("SELECT generation::text || ':' || (revoked_at IS NOT NULL)::text FROM public.device_credential_authority WHERE device_row_id=:'device'::uuid",{device}),"1:false");
+
   sql("UPDATE public.devices SET status_enum_217='BLOQUEADO' WHERE id=:'device'::uuid; UPDATE public.devices SET status_enum_217='OPERATIVO' WHERE id=:'device'::uuid;",{device});
   assert.equal(sql("SELECT generation::text || ':' || (revoked_at IS NOT NULL)::text FROM public.device_credential_authority WHERE device_row_id=:'device'::uuid",{device}),"3:true");
   assert.deepEqual(await readBinding(second),expected);
@@ -160,6 +182,23 @@ COMMIT;
   await assert.rejects(receiver.receive(await proof(),body),/POP_SIGNED_PROOF_DENIED/);
   assert.deepEqual(await snapshot(),[{authority:1,receipts:1,playback:1}]);
   assert.equal(sql("SELECT count(*) FROM public.playback_events"),"0");
+
+  assert.deepEqual(await lifecycle(second),[revoked2,revoked3]);
+  await assert.rejects(first.$executeRaw`UPDATE public.fixture_device_lifecycle_revocation SET previous_status='ALTERED' WHERE device_row_id=${device}::uuid`);
+  await assert.rejects(first.$executeRaw`DELETE FROM public.fixture_device_lifecycle_revocation WHERE device_row_id=${device}::uuid`);
+  await assert.rejects(first.$executeRaw`TRUNCATE public.fixture_device_lifecycle_revocation`);
+  assert.deepEqual(await lifecycle(second),[revoked2,revoked3]);
+  // Owner/hardware changes are not interchangeable with same-owner status gaps.
+  await assert.rejects(first.$transaction(async tx=>{
+    await tx.$executeRaw`UPDATE public.devices SET driver_id_text_217='fixture-driver-b',device_id='fixture-lifecycle-replacement' WHERE id=${device}::uuid`;
+    assert.deepEqual(await lifecycle(tx),[revoked2,revoked3,{
+      source:"3",generation:"4",authorityDriver:driver,previousOwner:driver,nextOwner:"fixture-driver-b",
+      previousStatus:"OPERATIVO",nextStatus:"OPERATIVO",hardwareChanged:true}]);
+    assert.deepEqual(await lifecycle(second),[revoked2,revoked3]);
+    throw new Error("fixture-owner-hardware-rollback");
+  },{timeout:15000}),/fixture-owner-hardware-rollback/);
+  assert.deepEqual(await lifecycle(second),[revoked2,revoked3]);
+  console.log("TAD_DEVICE_LIFECYCLE_REVOCATION_PROVENANCE_PASS");
   console.log("TAD_POP_ENROLLED_KEY_LIFECYCLE_PASS");
   // The initial enrollment is still immutable, but its authority is revoked.
   // An explicitly approved new key must be proven and committed by rotation.

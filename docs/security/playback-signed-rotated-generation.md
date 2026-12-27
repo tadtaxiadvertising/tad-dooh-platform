@@ -28,3 +28,21 @@ and performance at 10x. The existing expiration test covers device-lock
 contention; expiry after challenge consumption while waiting on the
 fingerprint reservation is not certified here. No production activation,
 migration, billing or queue changes.
+
+## Regression: expiry while reserving a fingerprint
+
+The existing consume writer checks clock_timestamp before setting
+consumed_at, then its AFTER UPDATE trigger reserves the fingerprint.
+That unique-index operation can wait on a different device's transaction.
+Source review identifies a possible gap: no clock recheck follows that
+wait. This draft deliberately adds a fail-closed regression before
+changing the writer. A verified first enrollment holds the same key
+provisionally, a verified rotation blocks on its exact backend while
+still valid, then the holder rolls back only after the database clock
+passes challenge expiry. Require 23514, unchanged authority, no receipt,
+no consumption, no reservation and no commercial write. The observed
+bounded synthetic result is logged before the assertions, to distinguish
+an actual late commit from a fixture failure. No SQL or authorization
+changes yet; a failing regression is not eligible for merge. This is
+statement-level expiry fencing, not a proof of wall-clock-at-COMMIT
+semantics for arbitrary caller-managed transactions.

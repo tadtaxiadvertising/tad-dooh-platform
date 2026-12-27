@@ -2,6 +2,13 @@ name: Enrolled key to signed playback receipt rehearsal
 on:
   push:
     branches: [validation/pop-enrolled-key-bridge-20261226, validation/pop-rotation-key-history-20261227, validation/pop-key-reservation-20261227, validation/pop-key-reservation-reverse-20261227, validation/pop-durable-rotation-challenge-20261227, validation/pop-rotation-challenge-boundaries-20261227, validation/pop-signed-rotated-generation-20261227, validation/pop-reservation-expiry-20261227]
+  pull_request:
+    paths:
+      - 'apps/api/scripts/pop-enrolled-key-bridge-prisma.cjs'
+      - 'apps/api/prisma/candidates/device-*.sql'
+      - 'apps/api/src/modules/device/*.candidate.ts'
+      - 'scripts/device-*-rehearsal.mjs'
+      - '.github/workflows/playback-enrolled-key-bridge-rehearsal.yml'
 permissions:
   contents: read
 jobs:

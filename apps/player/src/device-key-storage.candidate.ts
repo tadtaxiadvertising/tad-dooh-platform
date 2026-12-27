@@ -283,7 +283,14 @@ export async function recordRotationConfirmationCandidate(
   expected: ExpectedRotationConfirmation,
   response: unknown,
 ): Promise<"RECORDED" | "REPLAY"> {
-  const bound = { ...expected };
+  const bound = {
+    requestId: expected.requestId,
+    deviceRowId: expected.deviceRowId,
+    ownerId: expected.ownerId,
+    sourceGeneration: expected.sourceGeneration,
+    sourceFingerprint: expected.sourceFingerprint,
+    fingerprint: expected.fingerprint,
+  };
   const scope = {
     requestId: bound.requestId,
     deviceRowId: bound.deviceRowId,

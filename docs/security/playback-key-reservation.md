@@ -42,3 +42,19 @@ same losing enrollment must fail with SQLSTATE 23505 and exact server
 message PLAYBACK_KEY_ALREADY_RESERVED. All original post-rollback state,
 owner, replay, mutation and grant assertions remain required. No SQL
 constraint, trigger, writer or authorization behavior changed.
+
+## Reverse ordering and blocked contender after rollback
+
+Extend the same isolated full chain with two distinct P-256 keys and
+synthetic approved enrollment/rotation pairs. For both, verify actual
+proofs, hold the enrollment transaction after reservation, and require
+pg_blocking_pids to identify that exact backend as the rotation blocker.
+The independent psql session cannot see the uncommitted reservation.
+When enrollment commits, rotation fails with structured SQLSTATE 23505,
+its generation/receipt/challenge stay unchanged, and revocation of the
+winner does not release the historical reservation. When enrollment
+rolls back, the waiting rotation commits, with no losing enrollment
+records; replay is idempotent and cross-device reuse remains denied.
+No changes to SQL constraints, writer functions, production behavior,
+or existing checks. This adds the two tested orderings; it does not
+certify production writer permissions, all isolation levels or load.

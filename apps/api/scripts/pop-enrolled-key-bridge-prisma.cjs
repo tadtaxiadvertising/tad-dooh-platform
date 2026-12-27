@@ -354,6 +354,112 @@ SELECT public.fixture_enroll_first_key(
   assert.equal(sql("SELECT count(*) FROM (VALUES ('anon'),('authenticated'),('service_role'),('fixture_device_writer'),('fixture_fence_executor')) AS r(name) WHERE has_table_privilege(r.name,'public.fixture_playback_key_reservation','INSERT') OR has_table_privilege(r.name,'public.fixture_playback_key_reservation','UPDATE') OR has_table_privilege(r.name,'public.fixture_playback_key_reservation','DELETE') OR has_function_privilege(r.name,'public.fixture_reserve_playback_key(text,uuid)','EXECUTE')"),"0");
   assert.equal(sql("SELECT count(*) FROM public.playback_events"),"0");
   console.log("TAD_POP_KEY_RESERVATION_CROSS_DEVICE_ATOMIC_PASS");
+  // Reverse ordering, then transfer after an uncommitted reservation rolls
+  // back. Every scenario uses a distinct key, device and approved challenge.
+  async function enrollmentFirstRace(rollbackFirst){
+    const material=await key(),newDevice=randomUUID(),newApproval=randomUUID(),
+      newRequest=randomUUID(),newChallenge=randomUUID(),now=Date.now();
+    const enrollChallenge={approvalId:newApproval,deviceRowId:newDevice,authSubject:actor,
+      driverId:driver,nonce:randomBytes(32).toString("base64url"),keyFingerprint:material.fingerprint,
+      issuedAtMs:now,expiresAtMs:now+120000};
+    const turnChallenge={challengeId:newChallenge,deviceRowId:device,authSubject:actor,
+      driverId:driver,generation:"6",nonce:randomBytes(32).toString("base64url"),keyFingerprint:material.fingerprint,
+      issuedAtMs:now,expiresAtMs:now+120000};
+    const enrollHash=hash(firstKeyChallengeBytes(enrollChallenge));
+    const turnHash=hash(possessionChallengeBytes(turnChallenge));
+    sql(`
+BEGIN;
+INSERT INTO public.devices(id,device_id,driver_id_text_217,status_enum_217,is_online)
+VALUES (:'new_device'::uuid,:'hardware',:'driver','OPERATIVO',false);
+INSERT INTO public.fixture_first_key_approval
+VALUES (:'approval'::uuid,:'new_device'::uuid,:'driver',:'actor'::uuid,:'fingerprint',:'enroll_hash',to_timestamp(:'expiry'::bigint/1000.0),NULL);
+INSERT INTO public.fixture_first_key_material VALUES (:'approval'::uuid,:'nonce',:'issued'::bigint);
+INSERT INTO public.fixture_rotation_approval
+VALUES (:'request'::uuid,:'device'::uuid,:'driver',:'actor',:'turn_hash',6,to_timestamp(:'expiry'::bigint/1000.0));
+INSERT INTO public.fixture_possession_challenge(challenge_id,request_id,nonce_hash,key_fingerprint,transcript_hash,expires_at)
+VALUES (:'challenge'::uuid,:'request'::uuid,:'nonce_hash',:'fingerprint',:'turn_hash',to_timestamp(:'expiry'::bigint/1000.0));
+COMMIT;
+`,{new_device:newDevice,hardware:"fixture-reservation-reverse-"+newDevice,driver,actor,
+      approval:newApproval,fingerprint:material.fingerprint,enroll_hash:enrollHash,
+      expiry:enrollChallenge.expiresAtMs,nonce:enrollChallenge.nonce,issued:now,
+      request:newRequest,device,turn_hash:turnHash,challenge:newChallenge,
+      nonce_hash:hash(Buffer.from(turnChallenge.nonce,"base64url"))});
+    assert.ok(verifyDeviceFirstKey(enrollChallenge,material.fingerprint,material.spki,
+      await sign(material,firstKeyChallengeBytes(enrollChallenge)),Date.now()));
+    assert.ok(verifyDevicePossession(turnChallenge,material.fingerprint,material.spki,
+      await sign(material,possessionChallengeBytes(turnChallenge)),Date.now()));
+    const enroll=client=>client.$queryRaw`SELECT public.fixture_enroll_first_key(
+      ${newApproval}::uuid,${actor}::uuid,${entity}::uuid,${newDevice}::uuid,${driver},${material.fingerprint},${enrollHash}) AS status`;
+    const rotate=client=>client.$queryRaw`SELECT public.fixture_consume_verified_possession(
+      ${newChallenge}::uuid,${newRequest}::uuid,${actor}::uuid,${entity}::uuid,
+      ${device}::uuid,${driver},${turnHash},${material.fingerprint},${turnHash}) AS status`;
+    const owner=client=>client.$queryRaw`SELECT device_row_id AS device FROM public.fixture_playback_key_reservation
+      WHERE key_fingerprint=${material.fingerprint}`;
+    const state=()=>second.$queryRaw`SELECT
+      (SELECT count(*)::int FROM public.device_credential_authority WHERE device_row_id=${newDevice}::uuid) AS authority,
+      (SELECT count(*)::int FROM public.fixture_first_key_receipt WHERE device_row_id=${newDevice}::uuid) AS receipts,
+      (SELECT generation::text FROM public.device_credential_authority WHERE device_row_id=${device}::uuid) AS generation,
+      (SELECT consumed_at IS NOT NULL FROM public.fixture_possession_challenge WHERE challenge_id=${newChallenge}::uuid) AS consumed,
+      (SELECT count(*)::int FROM public.fixture_rotation_receipt WHERE request_id=${newRequest}::uuid) AS rotations`;
+    assert.deepEqual(await state(),[{authority:0,receipts:0,generation:"6",consumed:false,rotations:0}]);
+    assert.deepEqual(await owner(second),[]);
+    let readySignal,unblock;
+    const ready=new Promise(resolve=>{readySignal=resolve;});
+    const hold=new Promise(resolve=>{unblock=resolve;});
+    const holder=first.$transaction(async tx=>{
+      assert.deepEqual(await enroll(tx),[{status:"COMMITTED_NEW"}]);
+      assert.deepEqual(await owner(tx),[{device:newDevice}]);
+      const [{pid}]=await tx.$queryRaw`SELECT pg_backend_pid() AS pid`;
+      readySignal(pid);
+      await hold;
+      if(rollbackFirst)throw new Error("fixture-first-holder-rollback");
+    },{timeout:20000}).then(()=>({ok:true}),error=>({error}));
+    let contender,observed=false;
+    try{
+      const pid=await Promise.race([ready,holder.then(result=>{throw result.error||new Error("Premature holder commit");})]);
+      contender=rotate(second).then(value=>({value}),error=>({error}));
+      for(let i=0;i<60;i++){
+        if(sql("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%fixture_consume_verified_possession%' AND :'pid'::int=ANY(pg_blocking_pids(pid))",{pid})==="1"){
+          observed=true;break;
+        }
+        await new Promise(resolve=>setTimeout(resolve,75));
+      }
+      assert.ok(observed,"Expected rotation blocked by the actual enrollment holder");
+      assert.equal(sql("SELECT count(*) FROM public.fixture_playback_key_reservation WHERE key_fingerprint=:'fp'",{fp:material.fingerprint}),"0");
+    }finally{unblock();}
+    const held=await holder;
+    assert.ok(contender,"Rotation contender missing");
+    const result=await contender;
+    if(rollbackFirst){
+      assert.equal(held.error?.message,"fixture-first-holder-rollback");
+      assert.deepEqual(result,{value:[{status:"COMMITTED_NEW"}]});
+      assert.deepEqual(await state(),[{authority:0,receipts:0,generation:"7",consumed:true,rotations:1}]);
+      assert.deepEqual(await owner(second),[{device}]);
+      assert.deepEqual(await rotate(second),[{status:"COMMITTED_REPLAY"}]);
+      await assert.rejects(enroll(second),uniqueViolation);
+      assert.deepEqual(await state(),[{authority:0,receipts:0,generation:"7",consumed:true,rotations:1}]);
+      console.log("TAD_POP_KEY_RESERVATION_HOLDER_ROLLBACK_PASS");
+    }else{
+      assert.deepEqual(held,{ok:true});
+      assert.ok(uniqueViolation(result.error),"Expected rotation conflict SQLSTATE 23505");
+      assert.deepEqual(await state(),[{authority:1,receipts:1,generation:"6",consumed:false,rotations:0}]);
+      assert.deepEqual(await owner(second),[{device:newDevice}]);
+      assert.deepEqual(await enroll(second),[{status:"COMMITTED_REPLAY"}]);
+      await assert.rejects(rotate(second),uniqueViolation);
+      assert.deepEqual(await state(),[{authority:1,receipts:1,generation:"6",consumed:false,rotations:0}]);
+      // Revoking the winner must not allow the losing device to acquire
+      // the historically reserved fingerprint.
+      sql("UPDATE public.devices SET status_enum_217='BLOQUEADO' WHERE id=:'id'::uuid; UPDATE public.devices SET status_enum_217='OPERATIVO' WHERE id=:'id'::uuid;",{id:newDevice});
+      assert.deepEqual(await owner(second),[{device:newDevice}]);
+      await assert.rejects(rotate(second),uniqueViolation);
+      assert.deepEqual(await state(),[{authority:1,receipts:1,generation:"6",consumed:false,rotations:0}]);
+      console.log("TAD_POP_KEY_RESERVATION_REVERSE_ORDER_PASS");
+    }
+    assert.equal(sql("SELECT count(*) FROM public.playback_events"),"0");
+  }
+  await enrollmentFirstRace(false);
+  await enrollmentFirstRace(true);
+
 
 
 }

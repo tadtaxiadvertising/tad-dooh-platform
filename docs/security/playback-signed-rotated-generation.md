@@ -46,3 +46,21 @@ an actual late commit from a fixture failure. No SQL or authorization
 changes yet; a failing regression is not eligible for merge. This is
 statement-level expiry fencing, not a proof of wall-clock-at-COMMIT
 semantics for arbitrary caller-managed transactions.
+
+### Reproduced defect and minimal correction
+
+Run 52057642195 (job 160963046587) observed the exact blocking scenario
+and then reported COMMITTED_NEW, generationChanged=true, receipts=1,
+reservations=1, consumed=true after expiry. The regression failed as
+intended. This establishes the missing post-trigger clock recheck in the
+fixture, not a live production incident.
+
+The consume function now rechecks clock_timestamp immediately after the
+UPDATE and all synchronous triggers return. Expiry raises SQLSTATE 23514
+rather than returning a normal denial after writes, so the entire
+statement/transaction rolls back. No trigger, uniqueness constraint,
+lock order, authorization rule, receipt timestamp, or expiry interval
+is relaxed. The exact same regression assertions and full inherited
+chain must pass before merge. This protects completion of the writer;
+commit-time semantics for an arbitrarily delayed outer transaction are
+still not guaranteed. No production migration or activation.

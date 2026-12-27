@@ -79,8 +79,7 @@ export class FinanceController {
     const pdf = await this.invoiceService.generateCampaignProofOfPlayPDF(
       campaign,
       {
-        totalImpressions: impressions,
-        assignedTaxis: campaign.media.length, // Using actual media length or we could fetch devices length, keeping it realistic without mock multiplier
+        verifiedPlaybackEvents: impressions,
       },
     );
 
@@ -376,8 +375,7 @@ export class FinanceController {
     const pdf = await this.invoiceService.generateCampaignProofOfPlayPDF(
       campaign,
       {
-        totalImpressions: impressions,
-        assignedTaxis: campaign.media.length,
+        verifiedPlaybackEvents: impressions,
       },
     );
 
@@ -427,8 +425,7 @@ export class FinanceController {
     const pdf = await this.invoiceService.generateCampaignProofOfPlayPDF(
       campaign,
       {
-        totalImpressions: impressions,
-        assignedTaxis: campaign.media.length || 1,
+        verifiedPlaybackEvents: impressions,
       },
     );
 

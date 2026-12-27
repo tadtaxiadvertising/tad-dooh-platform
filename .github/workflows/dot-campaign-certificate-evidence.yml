@@ -1,0 +1,32 @@
+name: Campaign certificate evidence validation
+on:
+  push:
+    branches: [validation/dot-campaign-certificate-evidence-20261227]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install pinned dependencies
+        run: |
+          set -euo pipefail
+          test "$(pnpm --version)" = "10.34.9"
+          pnpm install --frozen-lockfile
+          pnpm --filter @tad/impact-calculator run build
+      - name: Synthetic certificate and existing finance contracts
+        run: pnpm --filter api test --runInBand finance-invoice-regression.spec.ts
+      - name: API TypeScript
+        run: pnpm --filter api exec tsc --noEmit
+      - name: Exact source formatting
+        run: pnpm dlx prettier@3.9.10 --check apps/api/src/modules/finance/invoice.service.ts apps/api/src/modules/finance/finance.controller.ts apps/api/src/modules/finance/finance-invoice-regression.spec.ts

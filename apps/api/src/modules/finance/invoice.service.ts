@@ -23,8 +23,7 @@ interface CampaignInvoiceData {
 }
 
 interface CampaignProofMetrics {
-  totalImpressions: number;
-  assignedTaxis: number;
+  verifiedPlaybackEvents: number;
 }
 
 interface WeeklyPerformanceRow {
@@ -308,7 +307,7 @@ export class InvoiceService implements OnModuleInit {
         { text: `ANUNCIANTE: ${campaignData.advertiser}`, style: "subheader" },
         { text: `CAMPAÑA: ${campaignData.name}`, style: "subheader" },
         {
-          text: `PERIODO: ${new Date(campaignData.startDate).toLocaleDateString()} - ${new Date(campaignData.endDate).toLocaleDateString()}`,
+          text: `PERIODO PROGRAMADO: ${new Date(campaignData.startDate).toLocaleDateString()} - ${new Date(campaignData.endDate).toLocaleDateString()}`,
         },
         { text: "\n" },
         {
@@ -317,27 +316,24 @@ export class InvoiceService implements OnModuleInit {
             body: [
               [
                 {
-                  text: "Métrica de Impacto",
+                  text: "Métrica del registro",
                   bold: true,
                   fillColor: "#f2f2f2",
                 },
-                { text: "Valor Realizado", bold: true, fillColor: "#f2f2f2" },
+                { text: "Valor", bold: true, fillColor: "#f2f2f2" },
               ],
               [
-                "Impactos Totales (Detección GPS)",
-                metrics.totalImpressions.toLocaleString(),
+                "Eventos de reproducción verificados",
+                metrics.verifiedPlaybackEvents.toLocaleString(),
               ],
-              [
-                "Dispositivos Activos en Campaña",
-                metrics.assignedTaxis.toLocaleString(),
-              ],
-              ["Tasa de Cumplimiento", "100%"],
+              ["Dispositivos Activos en Campaña", "No verificado"],
+              ["Tasa de Cumplimiento", "No verificada"],
             ],
           },
         },
         { text: "\n\nVALIDACIÓN TÉCNICA:", style: "subheader" },
         {
-          text: "Este documento certifica que el contenido publicitario fue reproducido en la red de tablets TAD DOOH de acuerdo a la telemetría recolectada en tiempo real por nuestros servidores.",
+          text: "Conteo de eventos play_confirm verificados, asociados a los archivos de la campaña al generar el documento. No está limitado al periodo programado ni mide audiencia, alcance único o cobertura GPS. El conteo no acredita por sí solo el cumplimiento contratado.",
           fontSize: 10,
         },
       ],

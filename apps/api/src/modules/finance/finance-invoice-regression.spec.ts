@@ -631,3 +631,150 @@ describe("invoice PDF public-storage containment (#726)", () => {
     expect(document).toContain("RD$ " + terms.monthlyRate.toLocaleString());
   });
 });
+
+describe("campaign certificate evidence labels", () => {
+  it.each([
+    ["downloadCampaignPdf", 7],
+    ["emailCampaignReport", 7],
+    ["emailInvoice", 7],
+    ["downloadCampaignPdf", 0],
+    ["emailCampaignReport", 0],
+    ["emailInvoice", 0],
+  ] as const)(
+    "preserves verified count and truthful PDF via %s (%i)",
+    async (route, verifiedCount) => {
+      const campaign = {
+        id: "campaign-fixture",
+        name: "Fixture campaign",
+        advertiser: "Fixture advertiser",
+        media: [{ id: "creative-1" }, { id: "creative-2" }],
+        startDate: "2026-12-01",
+        endDate: "2026-12-07",
+      };
+      const pdf = Buffer.from("fixture-pdf");
+      const createPdf = jest.fn((_definition: unknown) => ({
+        getBuffer: async () => pdf,
+      }));
+      const render = loadMethod(
+        path.join(__dirname, "invoice.service.ts"),
+        "InvoiceService",
+        "generateCampaignProofOfPlayPDF",
+        { pdfmake: { createPdf } },
+      );
+      const findUnique = jest.fn(async () => campaign);
+      const rows = [
+        ...Array.from({ length: verifiedCount }, () => ({
+          videoId: "creative-1",
+          deviceId: "device-1",
+          eventType: "play_confirm",
+          verified: true,
+        })),
+        {
+          videoId: "creative-2",
+          deviceId: "device-2",
+          eventType: "play_confirm",
+          verified: false,
+        },
+        {
+          videoId: "other-campaign",
+          deviceId: "device-3",
+          eventType: "play_confirm",
+          verified: true,
+        },
+      ];
+      const count = jest.fn(
+        async ({
+          where,
+        }: {
+          where: {
+            videoId: { in: string[] };
+            eventType: string;
+            verified: boolean;
+          };
+        }) =>
+          rows.filter(
+            (row) =>
+              where.videoId.in.includes(row.videoId) &&
+              row.eventType === where.eventType &&
+              row.verified === where.verified,
+          ).length,
+      );
+      const sendCampaignReport = jest.fn(async () => ({ success: true }));
+      const sendInvoice = jest.fn(async () => ({ success: true }));
+      const mediaSafeSelect = { id: true };
+      const method = loadMethod(
+        path.join(__dirname, "finance.controller.ts"),
+        "FinanceController",
+        route,
+        { mediaSafeSelect },
+      );
+      const context = {
+        prisma: { campaign: { findUnique }, playbackEvent: { count } },
+        invoiceService: { generateCampaignProofOfPlayPDF: render },
+        emailService: { sendCampaignReport, sendInvoice },
+      };
+      const response = { set: jest.fn(), end: jest.fn() };
+      const body = { email: "fixture@example.invalid", amount: 1234 };
+      await method.call(
+        context,
+        campaign.id,
+        route === "downloadCampaignPdf" ? response : body,
+      );
+      expect(findUnique).toHaveBeenCalledWith({
+        where: { id: campaign.id },
+        include: { media: { select: mediaSafeSelect } },
+      });
+      expect(count).toHaveBeenCalledTimes(1);
+      expect(count).toHaveBeenCalledWith({
+        where: {
+          videoId: { in: ["creative-1", "creative-2"] },
+          eventType: "play_confirm",
+          verified: true,
+        },
+      });
+      expect(createPdf).toHaveBeenCalledTimes(1);
+      const document = JSON.stringify(createPdf.mock.calls[0][0]);
+      expect(document).toContain(
+        JSON.stringify([
+          "Eventos de reproducción verificados",
+          String(verifiedCount),
+        ]),
+      );
+      expect(document).toContain(
+        JSON.stringify(["Dispositivos Activos en Campaña", "No verificado"]),
+      );
+      expect(document).toContain(
+        JSON.stringify(["Tasa de Cumplimiento", "No verificada"]),
+      );
+      expect(document).toContain("PERIODO PROGRAMADO");
+      expect(document).toContain("No está limitado al periodo programado");
+      expect(document).not.toContain("Impactos Totales (Detección GPS)");
+      expect(document).not.toContain('"100%"');
+      if (route === "downloadCampaignPdf") {
+        expect(response.end).toHaveBeenCalledWith(pdf);
+        expect(response.set).toHaveBeenCalledWith({
+          "Content-Type": "application/pdf",
+          "Content-Disposition": "attachment; filename=POP_Fixture campaign.pdf",
+          "Content-Length": pdf.length,
+        });
+      } else if (route === "emailCampaignReport") {
+        expect(sendCampaignReport).toHaveBeenCalledWith(
+          body.email,
+          campaign.advertiser,
+          campaign.name,
+          pdf,
+          undefined,
+        );
+      } else {
+        expect(sendInvoice).toHaveBeenCalledWith(
+          body.email,
+          campaign.advertiser,
+          campaign.name,
+          "INV-CAMPAIGN",
+          body.amount,
+          pdf,
+        );
+      }
+    },
+  );
+});

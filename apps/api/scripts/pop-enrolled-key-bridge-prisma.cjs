@@ -244,6 +244,117 @@ COMMIT;
   assert.deepEqual(await snapshot(),[{authority:1,receipts:1,playback:1}]);
   assert.equal(sql("SELECT count(*) FROM public.playback_events"),"0");
   console.log("TAD_POP_ROTATION_KEY_UNPROVEN_GENERATION_DENIED_PASS");
+  // Compete across distinct devices and writers for a fresh actual P-256 key.
+  const shared=await key(),raceDevice=randomUUID(),raceApproval=randomUUID(),
+    raceRequest=randomUUID(),raceChallenge=randomUUID(),raceNow=Date.now();
+  const firstChallenge={approvalId:raceApproval,deviceRowId:raceDevice,authSubject:actor,
+    driverId:driver,nonce:randomBytes(32).toString("base64url"),keyFingerprint:shared.fingerprint,
+    issuedAtMs:raceNow,expiresAtMs:raceNow+120000};
+  const rotateChallenge={challengeId:raceChallenge,deviceRowId:device,authSubject:actor,
+    driverId:driver,generation:"5",nonce:randomBytes(32).toString("base64url"),keyFingerprint:shared.fingerprint,
+    issuedAtMs:raceNow,expiresAtMs:raceNow+120000};
+  const firstHash=hash(firstKeyChallengeBytes(firstChallenge));
+  const rotateHash=hash(possessionChallengeBytes(rotateChallenge));
+  sql(`
+BEGIN;
+INSERT INTO public.devices(id,device_id,driver_id_text_217,status_enum_217,is_online)
+VALUES (:'new_device'::uuid,'fixture-key-reservation-race',:'driver','OPERATIVO',false);
+INSERT INTO public.fixture_first_key_approval
+VALUES (:'approval'::uuid,:'new_device'::uuid,:'driver',:'actor'::uuid,:'fingerprint',:'first_hash',to_timestamp(:'expiry'::bigint/1000.0),NULL);
+INSERT INTO public.fixture_first_key_material VALUES (:'approval'::uuid,:'first_nonce',:'issued'::bigint);
+INSERT INTO public.fixture_rotation_approval
+VALUES (:'request'::uuid,:'device'::uuid,:'driver',:'actor',:'rotation_hash',5,to_timestamp(:'expiry'::bigint/1000.0));
+INSERT INTO public.fixture_possession_challenge(challenge_id,request_id,nonce_hash,key_fingerprint,transcript_hash,expires_at)
+VALUES (:'challenge'::uuid,:'request'::uuid,:'nonce_hash',:'fingerprint',:'rotation_hash',to_timestamp(:'expiry'::bigint/1000.0));
+COMMIT;
+`,{new_device:raceDevice,driver,actor,approval:raceApproval,fingerprint:shared.fingerprint,
+    first_hash:firstHash,expiry:firstChallenge.expiresAtMs,first_nonce:firstChallenge.nonce,issued:raceNow,
+    request:raceRequest,device,rotation_hash:rotateHash,challenge:raceChallenge,
+    nonce_hash:hash(Buffer.from(rotateChallenge.nonce,"base64url"))});
+  assert.ok(verifyDeviceFirstKey(firstChallenge,shared.fingerprint,shared.spki,
+    await sign(shared,firstKeyChallengeBytes(firstChallenge)),Date.now()));
+  assert.ok(verifyDevicePossession(rotateChallenge,shared.fingerprint,shared.spki,
+    await sign(shared,possessionChallengeBytes(rotateChallenge)),Date.now()));
+  const enrollRace=client=>client.$queryRaw`SELECT public.fixture_enroll_first_key(
+    ${raceApproval}::uuid,${actor}::uuid,${entity}::uuid,${raceDevice}::uuid,${driver},${shared.fingerprint},${firstHash}) AS status`;
+  const rotateRace=client=>client.$queryRaw`SELECT public.fixture_consume_verified_possession(
+    ${raceChallenge}::uuid,${raceRequest}::uuid,${actor}::uuid,${entity}::uuid,
+    ${device}::uuid,${driver},${rotateHash},${shared.fingerprint},${rotateHash}) AS status`;
+  const reservation=client=>client.$queryRaw`SELECT device_row_id AS device FROM public.fixture_playback_key_reservation WHERE key_fingerprint=${shared.fingerprint}`;
+  const raceState=()=>second.$queryRaw`SELECT
+    (SELECT count(*)::int FROM public.device_credential_authority WHERE device_row_id=${raceDevice}::uuid) AS authority,
+    (SELECT count(*)::int FROM public.fixture_first_key_receipt WHERE device_row_id=${raceDevice}::uuid) AS receipts,
+    (SELECT generation::text FROM public.device_credential_authority WHERE device_row_id=${device}::uuid) AS generation,
+    (SELECT consumed_at IS NOT NULL FROM public.fixture_possession_challenge WHERE challenge_id=${raceChallenge}::uuid) AS consumed,
+    (SELECT count(*)::int FROM public.fixture_rotation_receipt WHERE request_id=${raceRequest}::uuid) AS rotations`;
+  const raceBefore=[{authority:0,receipts:0,generation:"5",consumed:false,rotations:0}];
+  assert.deepEqual(await raceState(),raceBefore);
+  assert.deepEqual(await reservation(second),[]);
+  // A reservation and receipt may be visible inside the transaction, but
+  // must disappear together after rollback.
+  await assert.rejects(first.$transaction(async tx=>{
+    assert.deepEqual(await enrollRace(tx),[{status:"COMMITTED_NEW"}]);
+    assert.deepEqual(await reservation(tx),[{device:raceDevice}]);
+    assert.deepEqual(await reservation(second),[]);
+    assert.deepEqual(await raceState(),raceBefore);
+    throw new Error("fixture-key-reservation-rollback");
+  },{timeout:15000}),/fixture-key-reservation-rollback/);
+  assert.deepEqual(await reservation(second),[]);
+  assert.deepEqual(await raceState(),raceBefore);
+  let markReady,release;
+  const ready=new Promise(resolve=>{markReady=resolve;});
+  const gate=new Promise(resolve=>{release=resolve;});
+  const winner=first.$transaction(async tx=>{
+    assert.deepEqual(await rotateRace(tx),[{status:"COMMITTED_NEW"}]);
+    assert.deepEqual(await reservation(tx),[{device}]);
+    markReady();
+    await gate;
+  },{timeout:20000}).then(()=>({ok:true}),error=>({error}));
+  let loser;
+  try{
+    await Promise.race([ready,winner.then(result=>{throw result.error||new Error("Premature rotation commit");})]);
+    loser=enrollRace(second).then(value=>({value}),error=>({error}));
+    let locked=false;
+    for(let i=0;i<60;i++){
+      if(sql("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%fixture_enroll_first_key%'")==="1"){
+        locked=true;break;
+      }
+      await new Promise(resolve=>setTimeout(resolve,75));
+    }
+    assert.ok(locked,"Expected cross-device reservation contention");
+    // Use independent psql, not the blocked Prisma client, for visibility.
+    assert.equal(sql("SELECT count(*) FROM public.fixture_playback_key_reservation WHERE key_fingerprint=:'fp'",{fp:shared.fingerprint}),"0");
+  }finally{release();}
+  assert.deepEqual(await winner,{ok:true});
+  assert.ok(loser,"Enrollment contender missing");
+  const rejected=await loser;
+  // Prisma can omit custom PostgreSQL messages (P2010, meta.code 23505).
+  // Require the structured SQLSTATE, not a generic rejected Promise.
+  const uniqueViolation=error=>error?.code==="P2010"&&String(error.meta?.code)==="23505";
+  assert.ok(uniqueViolation(rejected.error),"Expected Prisma P2010 with SQLSTATE 23505");
+  assert.deepEqual(await raceState(),[{authority:0,receipts:0,generation:"6",consumed:true,rotations:1}]);
+  assert.deepEqual(await reservation(second),[{device}]);
+  assert.deepEqual(await rotateRace(second),[{status:"COMMITTED_REPLAY"}]);
+  await assert.rejects(enrollRace(second),uniqueViolation);
+  // Independently verify the exact server-side reason on the same losing
+  // enrollment. psql does not discard PostgreSQL's MESSAGE_TEXT.
+  assert.throws(()=>sql(`
+\\set VERBOSITY verbose
+SELECT public.fixture_enroll_first_key(
+  :'approval'::uuid,:'actor'::uuid,:'entity'::uuid,:'device'::uuid,
+  :'driver',:'fingerprint',:'transcript');
+`,{approval:raceApproval,actor,entity,device:raceDevice,driver,
+    fingerprint:shared.fingerprint,transcript:firstHash}),
+    error=>error?.status===3&&/ERROR:\s+23505:\s+PLAYBACK_KEY_ALREADY_RESERVED/.test(String(error.stderr)));
+  console.log("TAD_POP_KEY_RESERVATION_SQLSTATE_AND_REASON_PASS");
+  assert.deepEqual(await raceState(),[{authority:0,receipts:0,generation:"6",consumed:true,rotations:1}]);
+  await assert.rejects(first.$executeRaw`UPDATE public.fixture_playback_key_reservation SET device_row_id=${raceDevice}::uuid WHERE key_fingerprint=${shared.fingerprint}`);
+  await assert.rejects(first.$executeRaw`DELETE FROM public.fixture_playback_key_reservation WHERE key_fingerprint=${shared.fingerprint}`);
+  await assert.rejects(first.$executeRaw`TRUNCATE public.fixture_playback_key_reservation`);
+  assert.equal(sql("SELECT count(*) FROM (VALUES ('anon'),('authenticated'),('service_role'),('fixture_device_writer'),('fixture_fence_executor')) AS r(name) WHERE has_table_privilege(r.name,'public.fixture_playback_key_reservation','INSERT') OR has_table_privilege(r.name,'public.fixture_playback_key_reservation','UPDATE') OR has_table_privilege(r.name,'public.fixture_playback_key_reservation','DELETE') OR has_function_privilege(r.name,'public.fixture_reserve_playback_key(text,uuid)','EXECUTE')"),"0");
+  assert.equal(sql("SELECT count(*) FROM public.playback_events"),"0");
+  console.log("TAD_POP_KEY_RESERVATION_CROSS_DEVICE_ATOMIC_PASS");
+
 
 }
 main().finally(async()=>{

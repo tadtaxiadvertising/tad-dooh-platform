@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes, webcrypto } from "node:crypto";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import {
   possessionChallengeBytes,
   verifyDevicePossession,
@@ -33,6 +35,61 @@ const entity = "20000000-0000-4000-8000-000000000004";
 const request = "40000000-0000-4000-8000-000000000006";
 const challengeId = "50000000-0000-4000-8000-000000000006";
 const driver = "fixture-driver-a";
+// Fresh verifier process knows no in-memory issuer state or private key.
+// Actor/entity are synthetic trusted context, not request fields.
+function consume(input) {
+  if (!input || typeof input !== "object" ||
+      typeof input.challengeId !== "string" ||
+      input.challengeId.length !== 36 ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(input.challengeId)) return "DENIED";
+  const raw=sql(`
+SELECT json_build_object(
+  'request',a.request_id,'device',a.device_row_id,'driver',a.driver_id,
+  'actor',a.actor_id,'generation',a.expected_generation::text,
+  'requestHash',a.request_hash,'challenge',c.challenge_id,
+  'nonceHash',c.nonce_hash,'fingerprint',c.key_fingerprint,
+  'transcript',c.transcript_hash,'expiry',(extract(epoch FROM c.expires_at)*1000)::bigint,
+  'nonce',m.nonce,'issuedAtMs',m.issued_at_ms
+)
+FROM public.fixture_possession_challenge c
+JOIN public.fixture_rotation_approval a ON a.request_id=c.request_id
+JOIN public.fixture_rotation_challenge_material m ON m.challenge_id=c.challenge_id
+WHERE c.challenge_id=:'challenge'::uuid;
+`,{challenge:input.challengeId});
+  if(!raw)return "DENIED";
+  const stored=JSON.parse(raw);
+  if(stored.actor!==actor||input.nonce!==stored.nonce||
+      hash(Buffer.from(stored.nonce,"base64url"))!==stored.nonceHash)return "DENIED";
+  const challenge=Object.freeze({
+    challengeId:stored.challenge,deviceRowId:stored.device,
+    authSubject:stored.actor,driverId:stored.driver,generation:stored.generation,
+    nonce:stored.nonce,keyFingerprint:stored.fingerprint,
+    issuedAtMs:stored.issuedAtMs,expiresAtMs:stored.expiry,
+  });
+  if(!verifyDevicePossession(challenge,stored.fingerprint,input.spki,input.signature,Date.now()))return "DENIED";
+  const verifiedTranscript=hash(possessionChallengeBytes(challenge));
+  if(verifiedTranscript!==stored.transcript||verifiedTranscript!==stored.requestHash)return "DENIED";
+  return sql(`
+SELECT public.fixture_consume_verified_possession(
+  :'challenge'::uuid,:'request'::uuid,:'actor'::uuid,:'entity'::uuid,
+  :'device'::uuid,:'driver',:'request_hash',:'fingerprint',:'transcript'
+);
+`,{challenge:stored.challenge,request:stored.request,actor,entity,
+    device:stored.device,driver:stored.driver,request_hash:stored.requestHash,
+    fingerprint:stored.fingerprint,transcript:verifiedTranscript});
+}
+if(process.argv[3]==="consume"){
+  assert.equal(process.argv.length,4);
+  console.log(consume(JSON.parse(readFileSync(0,"utf8"))));
+  process.exit(0);
+}
+assert.equal(process.argv.length,3);
+sql(readFileSync(new URL("../apps/api/prisma/candidates/device-rotation-challenge-material.contract.sql",import.meta.url),"utf8"));
+function invoke(input){
+  return execFileSync(process.execPath,["--experimental-strip-types",fileURLToPath(import.meta.url),container,"consume"],{
+    input:JSON.stringify(input),encoding:"utf8",timeout:30000
+  }).trim();
+}
 const pair = await webcrypto.subtle.generateKey(
   { name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"],
 );
@@ -57,9 +114,11 @@ INSERT INTO public.fixture_possession_challenge
 (challenge_id,request_id,nonce_hash,key_fingerprint,transcript_hash,expires_at)
 VALUES (:'challenge'::uuid,:'request'::uuid,:'nonce',:'fingerprint',:'transcript',
   to_timestamp(:'expiry'::bigint / 1000.0));
+INSERT INTO public.fixture_rotation_challenge_material(challenge_id,nonce,issued_at_ms)
+VALUES (:'challenge'::uuid,:'material_nonce',:'issued'::bigint);
 COMMIT;
 `, {request,device,driver,actor,transcript,challenge:challengeId,nonce:nonceHash,
-  fingerprint,expiry:issued.expiresAtMs});
+  fingerprint,expiry:issued.expiresAtMs,material_nonce:issued.nonce,issued:issued.issuedAtMs});
 function snapshot() {
   return JSON.parse(sql(`
 SELECT json_build_object(
@@ -78,57 +137,25 @@ const proof = Buffer.from(await webcrypto.subtle.sign(
   pair.privateKey, Uint8Array.from(possessionChallengeBytes(issued)),
 )).toString("base64url");
 
-// Simulates the server-only bridge. The client never supplies an authorization
-// boolean, trusted fingerprint, transcript hash, actor or expected generation.
-// The nonce and issue time are retained by this disposable server fixture.
-// Production needs durable server-issued challenge material and actor/session binding.
-function consume(input) {
-  const raw = sql(`
-SELECT json_build_object(
-  'request',a.request_id,'device',a.device_row_id,'driver',a.driver_id,
-  'actor',a.actor_id,'generation',a.expected_generation::text,
-  'requestHash',a.request_hash,'challenge',c.challenge_id,
-  'nonceHash',c.nonce_hash,'fingerprint',c.key_fingerprint,
-  'transcript',c.transcript_hash,'expiry',(extract(epoch FROM c.expires_at)*1000)::bigint
-)
-FROM public.fixture_possession_challenge c
-JOIN public.fixture_rotation_approval a ON a.request_id=c.request_id
-WHERE c.challenge_id=:'challenge'::uuid;
-`, {challenge:challengeId});
-  if (!raw) return "DENIED";
-  const stored = JSON.parse(raw);
-  if (stored.actor !== actor || stored.request !== request ||
-      input.nonce !== issued.nonce ||
-      hash(Buffer.from(input.nonce, "base64url")) !== stored.nonceHash) {
-    return "DENIED";
-  }
-  const challenge = Object.freeze({
-    challengeId: stored.challenge, deviceRowId: stored.device,
-    authSubject: stored.actor, driverId: stored.driver, generation: stored.generation,
-    nonce: issued.nonce, keyFingerprint: stored.fingerprint,
-    issuedAtMs: issued.issuedAtMs, expiresAtMs: stored.expiry,
-  });
-  if (!verifyDevicePossession(challenge, stored.fingerprint,
-    input.spki, input.signature, Date.now())) return "DENIED";
-  const verifiedTranscript = hash(possessionChallengeBytes(challenge));
-  if (verifiedTranscript !== stored.transcript ||
-      verifiedTranscript !== stored.requestHash) return "DENIED";
-  // All mutable authorization conditions are rechecked in the SQL transaction.
-  // Immutable challenge/approval rows bind the verified transcript to this call.
-  return sql(`
-SELECT public.fixture_consume_verified_possession(
-  :'challenge'::uuid,:'request'::uuid,:'actor'::uuid,:'entity'::uuid,
-  :'device'::uuid,:'driver',:'request_hash',:'fingerprint',:'transcript'
-);
-`, {challenge:stored.challenge,request:stored.request,actor,entity,
-    device:stored.device,driver:stored.driver,request_hash:stored.requestHash,
-    fingerprint:stored.fingerprint,transcript:verifiedTranscript});
+const input = {challengeId,nonce:issued.nonce,spki:der.toString("base64url"),signature:proof};
+const absent="50000000-0000-4000-8000-000000000005";
+assert.equal(invoke({...input,challengeId:absent}),"DENIED");
+assert.equal(invoke({...input,challengeId:"invalid"}),"DENIED");
+assert.equal(invoke({...input,challengeId:"50000000-0000-4000-8000-000000000099"}),"DENIED");
+// Mutation attempts must fail even for the disposable privileged principal.
+for(const statement of [
+  "UPDATE public.fixture_rotation_challenge_material SET issued_at_ms=issued_at_ms+1",
+  "DELETE FROM public.fixture_rotation_challenge_material",
+  "TRUNCATE public.fixture_rotation_challenge_material"
+]){
+  assert.throws(()=>sql(statement),error=>error?.status===3&&/Receipt history is immutable/.test(String(error.stderr)));
 }
-const input = {nonce:issued.nonce,spki:der.toString("base64url"),signature:proof};
+assert.equal(sql("SELECT count(*) FROM (VALUES ('anon'),('authenticated'),('service_role'),('fixture_device_writer'),('fixture_fence_executor')) AS r(name) WHERE has_table_privilege(r.name,'public.fixture_rotation_challenge_material','SELECT') OR has_table_privilege(r.name,'public.fixture_rotation_challenge_material','INSERT') OR has_table_privilege(r.name,'public.fixture_rotation_challenge_material','UPDATE') OR has_table_privilege(r.name,'public.fixture_rotation_challenge_material','DELETE')"),"0");
+
 const corrupted = Buffer.from(proof,"base64url");
 corrupted[0] ^= 1;
-assert.equal(consume({...input,signature:corrupted.toString("base64url"),verified:true}),"DENIED");
-assert.equal(consume({...input,nonce:randomBytes(32).toString("base64url")}),"DENIED");
+assert.equal(invoke({...input,signature:corrupted.toString("base64url"),verified:true}),"DENIED");
+assert.equal(invoke({...input,nonce:randomBytes(32).toString("base64url")}),"DENIED");
 const other = await webcrypto.subtle.generateKey(
   { name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"],
 );
@@ -137,15 +164,16 @@ const otherProof = Buffer.from(await webcrypto.subtle.sign(
   { name:"ECDSA", hash:"SHA-256" },other.privateKey,
   Uint8Array.from(possessionChallengeBytes(issued)),
 ));
-assert.equal(consume({...input,spki:otherDer.toString("base64url"),
+assert.equal(invoke({...input,spki:otherDer.toString("base64url"),
   signature:otherProof.toString("base64url")}),"DENIED");
 assert.deepEqual(snapshot(),before);
-assert.equal(consume(input),"COMMITTED_NEW");
+assert.equal(invoke(input),"COMMITTED_NEW");
 const committed = {generation:"25",receiptCount:5,consumed:true,revoked:false};
 assert.deepEqual(snapshot(),committed);
-assert.equal(consume(input),"COMMITTED_REPLAY");
+assert.equal(invoke(input),"COMMITTED_REPLAY");
 assert.deepEqual(snapshot(),committed);
 sql("UPDATE public.devices SET status_enum_217='BLOQUEADO' WHERE device_id='fixture-hardware'; UPDATE public.devices SET status_enum_217='OPERATIVO' WHERE device_id='fixture-hardware';");
-assert.equal(consume(input),"DENIED");
+assert.equal(invoke(input),"DENIED");
 assert.deepEqual(snapshot(),{generation:"27",receiptCount:5,consumed:true,revoked:true});
+console.log("TAD_DEVICE_ROTATION_DURABLE_CHALLENGE_RESTART_PASS");
 console.log("TAD_DEVICE_POSSESSION_CRYPTO_SQL_BRIDGE_PASS");

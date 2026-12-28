@@ -67,6 +67,11 @@ test("seed and cleanup entrypoints enforce gate before constructing PrismaClient
     "seed-nationwide.ts",
     "cleanup-legacy.js",
     "cleanup_devices.js",
+    "sync-all.js",
+    "update-all-data.js",
+    "seed-sti.js",
+    "seed-dev.js",
+    "seed_testing.js",
   ];
   for (const name of entrypoints) {
     const file = fs.readFileSync(path.join(root, "apps/api", name), "utf8");

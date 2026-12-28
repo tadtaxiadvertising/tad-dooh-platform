@@ -1,5 +1,4 @@
 import type { Advertiser, Driver, Device, Campaign } from "@prisma/client";
-import { PrismaClient } from "@prisma/client";
 import * as bcrypt from "bcrypt";
 
 const { assertLocalSeedAllowed } =
@@ -8,6 +7,7 @@ const { assertLocalSeedAllowed } =
   };
 assertLocalSeedAllowed(process.env);
 
+const { PrismaClient } = require("@prisma/client") as typeof import("@prisma/client");
 const prisma = new PrismaClient();
 
 // Business constants matching the service layer

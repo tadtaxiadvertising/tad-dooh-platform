@@ -3,7 +3,9 @@ import { SimulationService } from "../simulation.service";
 describe("SimulationService destructive data boundary", () => {
   it("deletes only rows explicitly marked as simulated", async () => {
     const prisma = {
-      driverLocation: { deleteMany: jest.fn().mockResolvedValue({ count: 2 }) },
+      driverLocation: {
+        deleteMany: jest.fn().mockResolvedValue({ count: 2 }),
+      },
       device: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
       driver: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
     };
@@ -25,43 +27,43 @@ describe("SimulationService destructive data boundary", () => {
   it(
     "clears prior simulation state before creating scenario fixtures",
     async () => {
-    const calls: string[] = [];
-    const prisma = {
-      driverLocation: {
-        deleteMany: jest.fn(async () => {
-          calls.push("delete-locations");
-          return { count: 0 };
-        }),
-      },
-      device: {
-        deleteMany: jest.fn(async () => {
-          calls.push("delete-devices");
-          return { count: 0 };
-        }),
-      },
-      driver: {
-        deleteMany: jest.fn(async () => {
-          calls.push("delete-drivers");
-          return { count: 0 };
-        }),
-        create: jest.fn(async () => {
-          calls.push("create-driver");
-          return { id: "sim-driver", devices: [{ id: "sim-device" }] };
-        }),
-      },
-    };
-    const service = new SimulationService(prisma as never);
+      const calls: string[] = [];
+      const prisma = {
+        driverLocation: {
+          deleteMany: jest.fn(async () => {
+            calls.push("delete-locations");
+            return { count: 0 };
+          }),
+        },
+        device: {
+          deleteMany: jest.fn(async () => {
+            calls.push("delete-devices");
+            return { count: 0 };
+          }),
+        },
+        driver: {
+          deleteMany: jest.fn(async () => {
+            calls.push("delete-drivers");
+            return { count: 0 };
+          }),
+          create: jest.fn(async () => {
+            calls.push("create-driver");
+            return { id: "sim-driver", devices: [{ id: "sim-device" }] };
+          }),
+        },
+      };
+      const service = new SimulationService(prisma as never);
 
-    await service.loadScenario({
-      name: "test",
-      activeNodes: 1,
-      centerLat: 19.4517,
-      centerLng: -70.697,
-      radiusKm: 1,
-      minSpeed: 1,
-      maxSpeed: 2,
-      anomalyRate: 0,
-    });
+      await service.loadScenario({
+        name: "test",
+        activeNodes: 1,
+        centerLat: 19.4517,
+        centerLng: -70.697,
+        radiusKm: 1,
+        minSpeed: 1,
+        maxSpeed: 2,
+        anomalyRate: 0,
+      });
 
       expect(calls).toEqual([
         "delete-locations",

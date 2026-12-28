@@ -9,6 +9,7 @@ const {createRequire}=require("node:module");
 const {randomUUID,randomBytes,createHash,generateKeyPairSync}=require("node:crypto");
 const jwt=require("jsonwebtoken");
 const {PlaybackDeviceCredentialCandidate}=require("../src/modules/telemetry/playback-device-credential.candidate.ts");
+const {PlaybackCredentialGrantCandidate,playbackCredentialChallengeBytes}=require("../src/modules/telemetry/playback-credential-grant.candidate.ts");
 const {execFileSync}=require("node:child_process");
 const hash=bytes=>createHash("sha256").update(bytes).digest("hex");
 
@@ -230,6 +231,70 @@ COMMIT;
     assert.equal(sql("SELECT count(*) FROM public.playback_event_receipts WHERE device_row_id=:'id'::uuid",{id:device}),"0");
     console.log("TAD_POP_CREDENTIAL_GRANT_ATOMIC_SINGLE_USE_PASS");
 
+    const grantVerifier=new PlaybackCredentialGrantCandidate(second);
+    const concurrentVerifier=new PlaybackCredentialGrantCandidate(first);
+    const asWire=c=>({...c,issuedAtMs:Number(c.issuedAtMs),expiresAtMs:Number(c.expiresAtMs)});
+    // Independently assemble the exact purpose-bound transcript in Chromium.
+    // Load the confirmed key, never the first or a merely staged key.
+    const signGrant=(c,purpose="TAD-POP-CREDENTIAL-GRANT-V1")=>page.evaluate(async({c,purpose,identity})=>{
+      const key=await window.identity.loadConfirmedRotationDeviceKey(identity);
+      if(key.privateKey.extractable)throw Error("Unexpected extractable fixture key");
+      const bytes=new TextEncoder().encode(JSON.stringify([purpose,c.challengeId,c.deviceRowId,
+        c.deviceId,c.driverId,c.generation,c.fingerprint,c.nonce,c.issuedAtMs,c.expiresAtMs]));
+      const signature=await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},key.privateKey,bytes);
+      const encode=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+      return {challengeId:c.challengeId,spki:encode(key.publicKeySpki),signature:encode(signature)};
+    },{c:asWire(c),purpose,identity});
+    const freshGrant=async()=>{
+      const id=randomUUID();
+      assert.deepEqual(await issueGrant(first,id),createdGrant);
+      return grantChallenge(second,id);
+    };
+    const proofGrant=await freshGrant(),otherGrant=await freshGrant();
+    const proof=await signGrant(proofGrant);
+    assert.equal(grantCount(proofGrant.challengeId),"0");
+    const oldProof=await sign(playbackCredentialChallengeBytes(asWire(proofGrant)),initialFp,null);
+    const wrongPurpose=await signGrant(proofGrant,"TAD-DEVICE-POSSESSION-V1");
+    const wrongReceiptPurpose=await signGrant(proofGrant,"TAD-POP-SIGNED-RECEIPT-V1");
+    for(const invalid of [null,[],{}, {...proof,extra:true},
+      {...proof,challengeId:randomUUID()},{...proof,challengeId:otherGrant.challengeId},
+      {...proof,spki:oldProof.spki,signature:oldProof.signature},
+      {...proof,signature:proof.signature+"="},{...proof,spki:proof.spki+"="},
+      {...proof,signature:(proof.signature[0]==="A"?"B":"A")+proof.signature.slice(1)},
+      wrongPurpose,wrongReceiptPurpose]){
+      assert.equal(await grantVerifier.consume(invalid),"DENIED");
+      assert.equal(grantCount(proofGrant.challengeId),"0");
+      assert.equal(grantCount(otherGrant.challengeId),"0");
+    }
+    for(const altered of [{deviceRowId:randomUUID()},{deviceId:"wrong"},{driverId:"wrong"},
+      {generation:"3"},{fingerprint:initialFp},{nonce:randomBytes(32).toString("base64url")},
+      {issuedAtMs:proofGrant.issuedAtMs-1n},{expiresAtMs:proofGrant.expiresAtMs+1n}]){
+      assert.equal(await grantVerifier.consume(await signGrant({...proofGrant,...altered})),"DENIED");
+      assert.equal(grantCount(proofGrant.challengeId),"0");
+    }
+    const expiredProof=await signGrant(await grantChallenge(second,expiredId));
+    assert.equal(await grantVerifier.consume(expiredProof),"DENIED");
+    assert.equal(grantCount(expiredId),"0");
+    await assert.rejects(first.$transaction(async tx=>{
+      const verifier=new PlaybackCredentialGrantCandidate(tx);
+      assert.equal(await verifier.consume(proof),"COMMITTED_NEW");
+      assert.equal(grantCount(proofGrant.challengeId),"0");
+      throw new Error("fixture-verified-pop-grant-rollback");
+    },{timeout:15000}),/fixture-verified-pop-grant-rollback/);
+    assert.equal(grantCount(proofGrant.challengeId),"0");
+    assert.deepEqual((await Promise.all([grantVerifier.consume(proof),concurrentVerifier.consume(proof)])).sort(),
+      ["COMMITTED_NEW","DENIED"]);
+    assert.equal(grantCount(proofGrant.challengeId),"1");
+    assert.equal(await grantVerifier.consume(proof),"DENIED");
+    // A lost answer cannot replay a grant; fresh proof for a new challenge
+    // is required. No JWT is issued and no bearer material is persisted.
+    assert.equal(await grantVerifier.consume(await signGrant(otherGrant)),"COMMITTED_NEW");
+    assert.equal(grantCount(otherGrant.challengeId),"1");
+    const staleGrantProof=await signGrant(staleGrant);
+    assert.equal(grantCount(staleGrantId),"0");
+    assert.equal(sql("SELECT count(*) FROM public.playback_event_receipts WHERE device_row_id=:'id'::uuid",{id:device}),"0");
+    console.log("TAD_POP_CREDENTIAL_GRANT_CRYPTO_ATOMIC_SINGLE_USE_PASS");
+
     const capture=scope=>page.evaluate(async scope=>{
       const event=window.storage.prepareIndividualPlayback(scope,{videoId:"fixture-recovered-http",eventType:"END",occurredAtMs:1700000000123,lat:null,lng:null});
       await window.storage.persistIndividualPlayback(event);return event;
@@ -370,6 +435,8 @@ COMMIT;
     token=mint();
     await first.$executeRaw`UPDATE public.devices SET status_enum_217='BLOQUEADO' WHERE id=${device}::uuid`;
     assert.deepEqual(await consumeGrant(second,staleGrant),deniedGrant);
+    assert.equal(await grantVerifier.consume(staleGrantProof),"DENIED");
+    console.log("TAD_POP_CREDENTIAL_GRANT_CRYPTO_REVOKED_DENIED_PASS");
     assert.deepEqual(await issueGrant(first,randomUUID()),deniedGrant);
     assert.equal(grantCount(staleGrantId),"0");
     console.log("TAD_POP_CREDENTIAL_GRANT_REVOKED_AUTHORITY_DENIED_PASS");

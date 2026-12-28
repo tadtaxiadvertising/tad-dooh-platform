@@ -87,6 +87,30 @@ The risk is configuration drift: a future operator can run a historical SQL file
 - The active project's catalog inspection found RLS disabled on 24 relations but no effective `anon` or `authenticated` schema USAGE/table DML privileges for those relations at inspection time.
 - No production or staging deployment history was inspected. Absence of a repository reference is not proof that an operator never ran a script manually.
 
+
+### [P2] The current admin telemetry client cannot write analytics_events
+
+**Repository evidence**
+- `packages/ui/hooks/useTADAction.ts` calls `supabase.from('analytics_events').insert(...)` from the UI when cookie analytics consent is present and an action is marked critical.
+- `packages/services/supabase.ts` constructs that client with `NEXT_PUBLIC_SUPABASE_ANON_KEY`; this is a public client, not a privileged server client.
+- The hook intentionally absorbs telemetry exceptions and ignores PostgreSQL permission-denied errors so the primary user action is not blocked.
+
+**Active-project evidence (read-only catalog inspection, 2026-12-28 UTC)**
+- `public.analytics_events` exists and has RLS enabled.
+- `pg_policies` returned no policies for `public.analytics_events`.
+- `anon` and `authenticated` have no `public` schema USAGE and no table SELECT/INSERT/UPDATE/DELETE privileges on this relation. The only table grants returned by `information_schema.role_table_grants` were for `postgres`.
+- Therefore the UI's direct insert is currently denied by the active database privileges. The hook catches/absorbs that failure; telemetry is silently dropped rather than reaching the table.
+
+**Impact**
+- Admin critical-action telemetry is not a dependable audit or observability record in the inspected active project. This is a functional/observability gap, not evidence of public data exposure.
+- The old migration's permissive policies do not describe the currently inspected live state and must not be re-applied merely to make the UI insert work.
+
+**Required remediation**
+- Decide whether these events are operational telemetry or an audit trail. Do not use best-effort client telemetry as a security or financial audit log.
+- If retained as telemetry, route writes through an authenticated, rate-limited backend endpoint with server-derived actor identity, strict event allowlists and bounded payloads; keep the primary action independent of telemetry availability.
+- If a direct client write is intentionally retained, design a narrowly scoped insert-only policy and grants after verifying actor identity, payload ownership and abuse limits. Do not add broad SELECT or unrestricted global read access.
+- Add an integration test that asserts the intended write path succeeds and that unauthorized reads/writes fail.
+
 ## Safe next steps
 
 1. Inventory every historical SQL/JS setup artifact and classify it as deployable migration, local fixture, or archived reference.

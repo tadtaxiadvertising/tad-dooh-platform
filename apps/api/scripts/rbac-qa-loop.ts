@@ -7,6 +7,6 @@
 // safe test harness and must never be executed against shared environments.
 // Preserve the original implementation in Git history for forensic review.
 console.error(
-  "[migration] REFUSED — rbac-qa-loop is retired; no database or provider connection attempted.",
+  "[migration] REFUSED — RBAC QA loop retired; no DB/provider connection.",
 );
 process.exitCode = 1;

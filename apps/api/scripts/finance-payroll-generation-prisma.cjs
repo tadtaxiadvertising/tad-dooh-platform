@@ -74,6 +74,63 @@ function selectFixtureDDL(full) {
   return selected.join(";\n") + ";";
 }
 
+// OPS-002: record the actual failing process, not a separate preflight.
+// Never log raw process maps, addresses, environment contents or DB URLs.
+function nativeProvenance() {
+  try {
+    const root = path.resolve(api, "../..");
+    const boundedPath = value => {
+      const relative = path.relative(root, value);
+      const safe = relative === ".." || relative.startsWith(".." + path.sep) ||
+        path.isAbsolute(relative) ? path.basename(value) : relative;
+      return safe.replace(/[^A-Za-z0-9_.@/+~-]/g, "_").slice(0, 350);
+    };
+    const file = value => {
+      const real = fs.realpathSync(value);
+      const stat = fs.statSync(real);
+      return { entry: boundedPath(value), real: boundedPath(real),
+        size: stat.size, inode: stat.ino, device: stat.dev };
+    };
+    const entry = require.resolve("@prisma/client");
+    const generated = require("node:module").createRequire(entry);
+    const generatedPath = generated.resolve(".prisma/client/default");
+    const runtime = Object.keys(require.cache)
+      .filter(name => /\/@prisma\/client\/runtime\/(library|binary)\.js$/.test(name))
+      .map(file);
+    // Read only file-backed mappings for selected native libraries, never
+    // print addresses or contents. This is a snapshot before first connect.
+    const paths = new Set();
+    for (const line of fs.readFileSync("/proc/self/maps", "utf8").split("\n")) {
+      const match = line.match(/^[0-9a-f]+-[0-9a-f]+\s+\S+\s+\S+\s+\S+\s+\d+\s+(\/[^\n]+)$/);
+      if (!match) continue;
+      const value = match[1];
+      if (/(?:libquery_engine[^/]*\.so\.node|lib(?:ssl|crypto|node|c|gcc_s|stdc\+\+)\.so(?:\.[0-9]+)*)$/.test(path.basename(value))) {
+        paths.add(value);
+      }
+    }
+    const native = [...paths].sort().slice(0, 24).map(value => {
+      try { return file(value); }
+      catch (error) { return { entry: boundedPath(value), code: error.code || "STAT_FAILED" }; }
+    });
+    const flag = name => new RegExp("(?:^|\\s)--" + name + "(?:\\s|=|$)").test(process.env.NODE_OPTIONS || "") ||
+      process.execArgv.some(arg => arg === "--" + name || arg.startsWith("--" + name + "="));
+    const image = value => typeof value === "string" && /^[A-Za-z0-9_.-]{1,100}$/.test(value) ? value : "unknown";
+    fs.writeSync(1, "TAD_FIN003_NATIVE_PROVENANCE " + JSON.stringify({
+      client: file(entry), generated: file(generatedPath), runtime, native,
+      node: file(process.execPath), runnerOS: image(process.env.ImageOS),
+      runnerImage: image(process.env.ImageVersion),
+      preserveSymlinks: flag("preserve-symlinks"), preserveMain: flag("preserve-symlinks-main"),
+      engineOverridePresent: Boolean(process.env.PRISMA_QUERY_ENGINE_LIBRARY || process.env.PRISMA_QUERY_ENGINE_BINARY),
+      loaderOverridePresent: Boolean(process.env.LD_PRELOAD || process.env.LD_LIBRARY_PATH),
+    }) + "\n");
+  } catch (error) {
+    // Diagnostics must not replace or suppress the real financial contract.
+    const code = typeof error.code === "string" && /^[A-Z0-9_]+$/.test(error.code)
+      ? error.code : "UNAVAILABLE";
+    fs.writeSync(1, "TAD_FIN003_NATIVE_PROVENANCE_UNAVAILABLE " + code + "\n");
+  }
+}
+
 async function verify() {
   stage("fixture-start");
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "tad-finance-payroll-"));
@@ -106,6 +163,7 @@ async function verify() {
     clients.push(new PrismaClient({ datasources: { db: { url: url.href } } }));
     clients.push(new PrismaClient({ datasources: { db: { url: url.href } } }));
     const [first, second] = clients;
+    nativeProvenance();
     stage("first-client-connect-start");
     await first.$connect();
     stage("first-client-connected");

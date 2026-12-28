@@ -72,7 +72,7 @@ test("seed and cleanup entrypoints enforce gate before constructing PrismaClient
     const file = fs.readFileSync(path.join(root, "apps/api", name), "utf8");
     assert.match(file, /assertLocalSeedAllowed\(process\.env\)/, name);
     const gate = file.indexOf("assertLocalSeedAllowed(process.env)");
-    const prismaImport = file.search(/(?:require\(["']@prisma\/client["']\)|from ["']@prisma\/client["'])/);
+    const prismaImport = file.search(/(?:require\(["']@prisma\/client["']\)|import\s+(?!type\b)[^;]*?\sfrom\s+["']@prisma\/client["'])/);
     assert.ok(gate >= 0 && prismaImport > gate, name);
     const construction = file.indexOf("new PrismaClient()");
     assert.ok(construction < 0 || construction > gate, name);

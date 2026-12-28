@@ -45,12 +45,6 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Temporary formatter diagnosis for analytics specs
-        run: |
-          set -euo pipefail
-          pnpm dlx prettier@3.9.10 --write apps/api/src/modules/analytics/analytics-batch-limit.spec.ts apps/api/src/modules/analytics/analytics-ingest-ack.spec.ts
-          git diff -- apps/api/src/modules/analytics/analytics-batch-limit.spec.ts apps/api/src/modules/analytics/analytics-ingest-ack.spec.ts
-
       - name: Format check (prettier)
         run: |
           set -euo pipefail

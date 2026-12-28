@@ -5,6 +5,6 @@
 // The former job incremented aggregate metrics on every run and deleted raw
 // PoP/GPS evidence without a verified immutable archive or reconciliation gate.
 console.error(
-  "[cleanup] REFUSED — log cleanup is suspended pending retention controls; no database connection attempted.",
+  "[migration] REFUSED — log cleanup is suspended pending retention controls; no database connection attempted.",
 );
 process.exitCode = 1;

@@ -1,3 +1,6 @@
+const { assertLocalSeedAllowed } = require("./assert-local-seed.cjs");
+assertLocalSeedAllowed(process.env);
+
 import { PrismaClient } from "@prisma/client";
 
 const prisma = new PrismaClient();

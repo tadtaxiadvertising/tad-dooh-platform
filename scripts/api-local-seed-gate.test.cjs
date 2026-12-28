@@ -32,7 +32,7 @@ test("explicit operator opt-in is mandatory", () => {
   assert.throws(() => assertLocalSeedAllowed({ ...permitted, TAD_APPROVE_LOCAL_SEED: undefined }), /EXPLICIT_LOCAL_APPROVAL_REQUIRED/);
 });
 
-test("remote Supabase pools and database hosts are blocked", () => {
+test("remote database and direct URLs are blocked", () => {
   for (const host of [
     "db.aaaaaaaaaaaaaaaaaaaa.supabase.co",
     "aws-0-us-west-2.pooler.supabase.com",
@@ -42,6 +42,7 @@ test("remote Supabase pools and database hosts are blocked", () => {
   ]) {
     const target = `postgres://postgres:synthetic-password@${host}:5432/postgres`;
     assert.throws(() => assertLocalSeedAllowed({ ...permitted, DATABASE_URL: target }), /NON_LOCAL_DATABASE_TARGET/);
+    assert.throws(() => assertLocalSeedAllowed({ ...permitted, DIRECT_URL: target }), /NON_LOCAL_DIRECT_DATABASE_TARGET/);
   }
 });
 
@@ -57,10 +58,23 @@ test("missing or malformed URLs are refused without echoing passwords", () => {
   }
 });
 
-test("seed entrypoints enforce gate before constructing PrismaClient", () => {
-  for (const name of ["prisma/seed.ts", "prisma/simulate-data.ts", "scripts/seed-fleet.ts"]) {
+test("seed and cleanup entrypoints enforce gate before constructing PrismaClient", () => {
+  const entrypoints = [
+    "prisma/seed.ts",
+    "prisma/simulate-data.ts",
+    "scripts/seed-fleet.ts",
+    "scripts/seed_benchmark.ts",
+    "seed-nationwide.ts",
+    "cleanup-legacy.js",
+    "cleanup_devices.js",
+  ];
+  for (const name of entrypoints) {
     const file = fs.readFileSync(path.join(root, "apps/api", name), "utf8");
     assert.match(file, /assertLocalSeedAllowed\(process\.env\)/, name);
-    assert.ok(file.indexOf("assertLocalSeedAllowed(process.env)") < file.indexOf("new PrismaClient()"), name);
+    const gate = file.indexOf("assertLocalSeedAllowed(process.env)");
+    const prismaImport = file.search(/(?:require\(["']@prisma\/client["']\)|from ["']@prisma\/client["'])/);
+    assert.ok(gate >= 0 && prismaImport > gate, name);
+    const construction = file.indexOf("new PrismaClient()");
+    assert.ok(construction < 0 || construction > gate, name);
   }
 });

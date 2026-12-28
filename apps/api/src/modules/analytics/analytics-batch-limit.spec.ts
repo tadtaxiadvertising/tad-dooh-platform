@@ -41,7 +41,10 @@ describe("AnalyticsService public batch cardinality", () => {
   it("accepts a batch at the exact configured ceiling", async () => {
     const events = Array.from(
       { length: ANALYTICS_MAX_BATCH_SIZE },
-      (_, index) => ({ deviceId: `device-${index}`, eventType: "play" }),
+      (_, index) => ({
+        deviceId: `device-${index}`,
+        eventType: "play",
+      }),
     );
 
     await expect(service.ingestBatchEvents(events)).resolves.toEqual({

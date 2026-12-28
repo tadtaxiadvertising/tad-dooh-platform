@@ -1,5 +1,6 @@
 import { BadRequestException } from "@nestjs/common";
 import { AnalyticsController } from "./analytics.controller";
+import { ANALYTICS_MAX_BATCH_SIZE } from "./analytics.service";
 
 describe("Public analytics ingest ACK integrity", () => {
   const ingestEvent = jest.fn();
@@ -53,6 +54,21 @@ describe("Public analytics ingest ACK integrity", () => {
       expect(ingestBatchEvents).not.toHaveBeenCalled();
     },
   );
+
+  it("rejects oversized raw-array and wrapped batches without ACK or service calls", async () => {
+    const events = Array.from({ length: ANALYTICS_MAX_BATCH_SIZE + 1 }, (_, i) => ({
+      deviceId: `device-${i}`,
+      eventType: "play",
+    }));
+
+    await expect(controller.ingestBatchEvents(events)).rejects.toThrow(
+      "ANALYTICS_BATCH_TOO_LARGE",
+    );
+    await expect(
+      controller.ingestBatchEvents({ events } as never),
+    ).rejects.toThrow("ANALYTICS_BATCH_TOO_LARGE");
+    expect(ingestBatchEvents).not.toHaveBeenCalled();
+  });
 
   it("accepts valid raw-array offline batches without changing payloads", async () => {
     const events = [{ deviceId: "device-1", eventType: "play" }];

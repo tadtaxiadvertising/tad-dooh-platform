@@ -16,7 +16,10 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import type { Response } from "express";
-import { AnalyticsService } from "./analytics.service";
+import {
+  ANALYTICS_MAX_BATCH_SIZE,
+  AnalyticsService,
+} from "./analytics.service";
 import { WhatsAppService } from "../notifications/whatsapp.service";
 import { InvoiceService } from "../finance/invoice.service";
 import { DeviceTokenGuard } from "../device/guards/device-token.guard";
@@ -139,6 +142,11 @@ export class AnalyticsController {
     const events = Array.isArray(body) ? body : body?.events;
     if (!Array.isArray(events)) {
       throw new BadRequestException("Analytics batch must be an array");
+    }
+    // Reject the complete batch before per-event validation or DB work. Never
+    // ACK a truncated prefix: tablets must retain and split the offline queue.
+    if (events.length > ANALYTICS_MAX_BATCH_SIZE) {
+      throw new BadRequestException("ANALYTICS_BATCH_TOO_LARGE");
     }
     for (const event of events) {
       this.assertIngestEventShape(event, true);

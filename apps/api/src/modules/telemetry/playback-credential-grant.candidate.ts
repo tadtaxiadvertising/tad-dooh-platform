@@ -18,8 +18,7 @@ type StoredChallenge = Omit<
   "issuedAtMs" | "expiresAtMs"
 > & { issuedAtMs: bigint; expiresAtMs: bigint };
 
-const uuid =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function isUuid(value: unknown): value is string {
   return typeof value === "string" && value.length === 36 && uuid.test(value);

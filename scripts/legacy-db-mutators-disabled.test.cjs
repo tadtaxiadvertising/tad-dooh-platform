@@ -13,6 +13,8 @@ const retired = [
   "apps/api/scripts/clean-db.ts",
   "apps/api/scripts/cleanup-old-logs.ts",
   "apps/api/setup-rls.js",
+  "apps/api/scripts/cleanup-old-logs.ts",
+  "apps/api/setup-rls.js",
   "apps/api/scripts/rbac-qa-loop.ts",
   "apps/api/scripts/purge-db.ts",
   "apps/api/deep_clean.js",

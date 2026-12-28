@@ -26,12 +26,12 @@ describe("AnalyticsService batch limit", () => {
       }),
     );
 
-    await expect(
-      service.ingestBatchEvents(events),
-    ).rejects.toBeInstanceOf(BadRequestException);
-    await expect(
-      service.ingestBatchEvents(events),
-    ).rejects.toThrow("ANALYTICS_BATCH_TOO_LARGE");
+    await expect(service.ingestBatchEvents(events)).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    await expect(service.ingestBatchEvents(events)).rejects.toThrow(
+      "ANALYTICS_BATCH_TOO_LARGE",
+    );
     expect(createMany).not.toHaveBeenCalled();
   });
 

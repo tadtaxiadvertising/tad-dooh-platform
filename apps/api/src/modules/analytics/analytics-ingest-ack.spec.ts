@@ -66,12 +66,12 @@ describe("Public analytics ingest ACK integrity", () => {
         }),
       );
 
-    await expect(controller.ingestBatchEvents(events)).rejects.toThrow(
-      "ANALYTICS_BATCH_TOO_LARGE",
-    );
-    await expect(
-      controller.ingestBatchEvents({ events } as never),
-    ).rejects.toThrow("ANALYTICS_BATCH_TOO_LARGE");
+      await expect(controller.ingestBatchEvents(events)).rejects.toThrow(
+        "ANALYTICS_BATCH_TOO_LARGE",
+      );
+      await expect(
+        controller.ingestBatchEvents({ events } as never),
+      ).rejects.toThrow("ANALYTICS_BATCH_TOO_LARGE");
       expect(ingestBatchEvents).not.toHaveBeenCalled();
     },
   );

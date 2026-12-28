@@ -79,11 +79,11 @@ describe("Public analytics ingest ACK integrity", () => {
   it(
     "accepts valid raw-array offline batches without changing payloads",
     async () => {
-    const events = [{ deviceId: "device-1", eventType: "play" }];
-    await expect(controller.ingestBatchEvents(events)).resolves.toEqual({
-      success: true,
-    });
-    expect(ingestBatchEvents).toHaveBeenCalledTimes(1);
+      const events = [{ deviceId: "device-1", eventType: "play" }];
+      await expect(controller.ingestBatchEvents(events)).resolves.toEqual({
+        success: true,
+      });
+      expect(ingestBatchEvents).toHaveBeenCalledTimes(1);
       expect(ingestBatchEvents).toHaveBeenCalledWith(events);
     },
   );

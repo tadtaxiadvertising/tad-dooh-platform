@@ -7,7 +7,8 @@ const { assertLocalSeedAllowed } =
   };
 assertLocalSeedAllowed(process.env);
 
-const { PrismaClient } = require("@prisma/client") as typeof import("@prisma/client");
+const prismaClientModule = require("@prisma/client") as typeof import("@prisma/client");
+const { PrismaClient } = prismaClientModule;
 const prisma = new PrismaClient();
 
 // Business constants matching the service layer

@@ -1,4 +1,4 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { BadRequestException, Injectable, Logger } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { assertNoDeviceHardwareUuidAlias } from "../device/device-identity-collision.guard";
 import { Prisma } from "@prisma/client";
@@ -10,6 +10,10 @@ import { BUSINESS_RULES } from "../../common/constants/business-rules";
 // ordinary web URLs; never pass arbitrary schemes or credentials to Express.
 // This does not authorize the campaign or verify ownership of the domain.
 const QR_FALLBACK_URL = "https://tad.do";
+
+// Bound unauthenticated analytics writes before mapping or allocating DB payloads.
+// Keep aligned with the tablet playback batch ceiling; oversized batches must retry in chunks.
+export const ANALYTICS_MAX_BATCH_SIZE = 200;
 
 export function safeQrDestinationUrl(value: string | null | undefined): string {
   if (
@@ -162,6 +166,9 @@ export class AnalyticsService {
   }
 
   async ingestBatchEvents(dtos: IngestEventDto[]) {
+    if (dtos && dtos.length > ANALYTICS_MAX_BATCH_SIZE) {
+      throw new BadRequestException("ANALYTICS_BATCH_TOO_LARGE");
+    }
     if (!dtos || dtos.length === 0) {
       return { count: 0 };
     }

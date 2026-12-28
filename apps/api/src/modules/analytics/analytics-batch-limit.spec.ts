@@ -1,5 +1,8 @@
 import { BadRequestException } from "@nestjs/common";
-import { ANALYTICS_MAX_BATCH_SIZE, AnalyticsService } from "./analytics.service";
+import {
+  ANALYTICS_MAX_BATCH_SIZE,
+  AnalyticsService,
+} from "./analytics.service";
 
 describe("AnalyticsService public batch cardinality", () => {
   const createMany = jest.fn();
@@ -14,20 +17,23 @@ describe("AnalyticsService public batch cardinality", () => {
     );
   });
 
-  it("rejects oversized direct service batches before allocation or persistence", async () => {
-    const events = Array.from(
-      { length: ANALYTICS_MAX_BATCH_SIZE + 1 },
-      (_, index) => ({ deviceId: `device-${index}`, eventType: "play" }),
-    );
+  it(
+    "rejects oversized direct service batches before allocation or persistence",
+    async () => {
+      const events = Array.from(
+        { length: ANALYTICS_MAX_BATCH_SIZE + 1 },
+        (_, index) => ({ deviceId: `device-${index}`, eventType: "play" }),
+      );
 
-    await expect(service.ingestBatchEvents(events)).rejects.toBeInstanceOf(
-      BadRequestException,
-    );
-    await expect(service.ingestBatchEvents(events)).rejects.toThrow(
-      "ANALYTICS_BATCH_TOO_LARGE",
-    );
-    expect(createMany).not.toHaveBeenCalled();
-  });
+      await expect(service.ingestBatchEvents(events)).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      await expect(service.ingestBatchEvents(events)).rejects.toThrow(
+        "ANALYTICS_BATCH_TOO_LARGE",
+      );
+      expect(createMany).not.toHaveBeenCalled();
+    },
+  );
 
   it("accepts a batch at the exact configured ceiling", async () => {
     const events = Array.from(

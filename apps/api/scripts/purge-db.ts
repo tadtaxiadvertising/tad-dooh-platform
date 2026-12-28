@@ -5,6 +5,6 @@
 // financial, device and evidence tables without validating its database target.
 // Preserve the original implementation in Git history for forensic review.
 console.error(
-  "[migration] REFUSED — purge-db is retired; no database connection attempted.",
+  "[migration] REFUSED — purge-db retired; no DB connection attempted.",
 );
 process.exitCode = 1;

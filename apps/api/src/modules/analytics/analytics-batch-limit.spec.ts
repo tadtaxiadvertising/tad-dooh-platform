@@ -22,7 +22,10 @@ describe("AnalyticsService public batch cardinality", () => {
     async () => {
       const events = Array.from(
         { length: ANALYTICS_MAX_BATCH_SIZE + 1 },
-        (_, index) => ({ deviceId: `device-${index}`, eventType: "play" }),
+        (_, index) => ({
+          deviceId: `device-${index}`,
+          eventType: "play",
+        }),
       );
 
       await expect(service.ingestBatchEvents(events)).rejects.toBeInstanceOf(

@@ -22,7 +22,9 @@ describe("SimulationService destructive data boundary", () => {
     });
   });
 
-  it("clears prior simulation state before creating scenario fixtures", async () => {
+  it(
+    "clears prior simulation state before creating scenario fixtures",
+    async () => {
     const calls: string[] = [];
     const prisma = {
       driverLocation: {
@@ -61,11 +63,12 @@ describe("SimulationService destructive data boundary", () => {
       anomalyRate: 0,
     });
 
-    expect(calls).toEqual([
-      "delete-locations",
-      "delete-devices",
-      "delete-drivers",
-      "create-driver",
-    ]);
-  });
+      expect(calls).toEqual([
+        "delete-locations",
+        "delete-devices",
+        "delete-drivers",
+        "create-driver",
+      ]);
+    },
+  );
 });

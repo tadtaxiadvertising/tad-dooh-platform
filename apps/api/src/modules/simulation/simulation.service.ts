@@ -1,6 +1,7 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { Interval } from "@nestjs/schedule";
+import { validateSimulationNodeCount } from "./simulation-limits";
 
 export interface ScenarioConfig {
   name: string;
@@ -97,6 +98,7 @@ export class SimulationService {
 
   // Endpoint para inyectar un escenario desde el Panel de Control
   async loadScenario(config: ScenarioConfig) {
+    validateSimulationNodeCount(config.activeNodes);
     this.logger.log(`Cargando escenario: ${config.name} en Santiago...`);
     this.currentScenario = config;
     await this.clearTestData(); // Limpiamos BD previa

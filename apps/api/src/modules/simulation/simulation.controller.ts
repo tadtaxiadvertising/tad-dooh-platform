@@ -1,6 +1,7 @@
 import { Controller, Post, Body, Delete, Get } from "@nestjs/common";
 import { SkipThrottle } from "@nestjs/throttler";
 import { SimulationService, ScenarioConfig } from "./simulation.service";
+import { validateSimulationNodeCount } from "./simulation-limits";
 import { Roles, UserRole } from "../auth/decorators/roles.decorator";
 
 @SkipThrottle()
@@ -18,7 +19,9 @@ export class SimulationController {
   async startScenario(@Body() config: Partial<ScenarioConfig>) {
     const defaultSantiagoScenario: ScenarioConfig = {
       name: config.name || "Santiago Default",
-      activeNodes: config.activeNodes || 50,
+      activeNodes: validateSimulationNodeCount(
+        config.activeNodes === undefined ? 50 : config.activeNodes,
+      ),
       centerLat: config.centerLat || 19.4517, // Monumento Santiago
       centerLng: config.centerLng || -70.697,
       radiusKm: config.radiusKm || 8, // Cubre el área metropolitana de STI

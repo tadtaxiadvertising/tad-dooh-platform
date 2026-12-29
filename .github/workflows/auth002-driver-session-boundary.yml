@@ -1,0 +1,28 @@
+name: AUTH-002 isolated driver session boundary
+on:
+  push:
+    branches: [validation/auth002-driver-session-chain-20261223]
+permissions:
+  contents: read
+jobs:
+  characterize:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install pinned workspace dependencies
+        run: |
+          set -euo pipefail
+          test "$(pnpm --version)" = "10.34.9"
+          pnpm install --frozen-lockfile
+          pnpm --filter @tad/impact-calculator run build
+      - name: Driver signup, login and authorization boundary (synthetic)
+        run: pnpm --filter api test --runInBand --runTestsByPath src/modules/auth/driver-registration-session-boundary.spec.ts

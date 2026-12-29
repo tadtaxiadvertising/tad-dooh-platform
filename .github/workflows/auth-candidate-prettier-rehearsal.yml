@@ -1,0 +1,41 @@
+name: Auth candidate exact Prettier rehearsal
+on:
+  push:
+    branches: [validation/auth-candidate-prettier-20261223]
+permissions:
+  contents: read
+jobs:
+  format:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install pinned formatter without lifecycle scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Generate exact formatting for allowlisted public source files
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=(apps/api/src/modules/auth/driver-phone-session.candidate.spec.ts apps/api/src/modules/auth/driver-registration-finalizer.candidate.ts)
+          pnpm dlx prettier@3.9.10 --write "${files[@]}"
+          pnpm dlx prettier@3.9.10 --check "${files[@]}"
+          git diff --check
+          test "$(git diff --name-only | LC_ALL=C sort)" = "$(printf '%s\n' "${files[@]}" | LC_ALL=C sort)"
+          git diff --binary -- "${files[@]}" > "$RUNNER_TEMP/auth-format.patch"
+          sha256sum "$RUNNER_TEMP/auth-format.patch"
+          node <<'NODE'
+          const fs = require("node:fs");
+          const assert = require("node:assert/strict");
+          const patch = fs.readFileSync(process.env.RUNNER_TEMP + "/auth-format.patch", "utf8");
+          assert.ok(patch.length < 32000);
+          assert.doesNotMatch(patch, /https?:\/\/[^\s\/]+@|-----BEGIN .*PRIVATE KEY-----|_authToken/i);
+          console.log("TAD_AUTH_FORMAT_PATCH_JSON " + JSON.stringify(patch));
+          NODE

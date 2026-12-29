@@ -79,6 +79,7 @@ describe("AUTH-002 verified linked-driver phone session candidate", () => {
       input: unknown = phone,
       password: unknown = "fixture-password",
     ) =>
+      verifyDriverPhoneSession(provider as never, prisma as never, input, password);
       verifyDriverPhoneSession(
         provider as never,
         prisma as never,
@@ -169,6 +170,13 @@ describe("AUTH-002 verified linked-driver phone session candidate", () => {
     { id: "another-driver" },
     { phone: "8295550100" },
     { status: "BLOQUEADO" },
+  ])("denies missing or inconsistent durable driver link: %p", async (change) => {
+    const f = fixture();
+    f.findUnique.mockResolvedValue(
+      change === null ? null : { ...f.driver, ...change },
+    );
+    expect(await f.run()).toEqual({ kind: "denied" });
+  });
   ])(
     "denies missing or inconsistent durable driver link: %p",
     async (change) => {
@@ -191,6 +199,7 @@ describe("AUTH-002 verified linked-driver phone session candidate", () => {
     f.getUser.mockRejectedValueOnce(new Error("fixture provider unavailable"));
     expect(await f.run()).toEqual({ kind: "unavailable" });
     expect(f.findUnique).not.toHaveBeenCalled();
+    f.findUnique.mockRejectedValueOnce(new Error("fixture database unavailable"));
     f.findUnique.mockRejectedValueOnce(
       new Error("fixture database unavailable"),
     );

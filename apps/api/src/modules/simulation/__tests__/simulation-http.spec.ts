@@ -87,6 +87,40 @@ describe("Simulation HTTP authorization (isolated)", () => {
     jest.clearAllMocks();
   });
 
+  it.each([0, -1, 1.5, 51, 1000000, "50", null, true, {}])(
+    "rejects invalid scenario node count %j before calling the service",
+    async (activeNodes) => {
+      const response = await fetch(base + "scenario", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + token("ADMIN"),
+        },
+        body: JSON.stringify({ activeNodes }),
+      });
+      expect(response.status).toBe(400);
+      expect(service.loadScenario).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([1, 50])(
+    "accepts valid scenario node count %i",
+    async (activeNodes) => {
+      const response = await fetch(base + "scenario", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + token("ADMIN"),
+        },
+        body: JSON.stringify({ activeNodes }),
+      });
+      expect(response.status).toBe(201);
+      expect(service.loadScenario).toHaveBeenCalledWith(
+        expect.objectContaining({ activeNodes }),
+      );
+    },
+  );
+
   describe.each([
     ["GET", "state", "getState", 200],
     ["POST", "scenario", "loadScenario", 201],

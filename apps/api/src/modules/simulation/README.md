@@ -31,6 +31,10 @@ Clase interna que simula la física del movimiento:
 
 `POST /api/simulation/scenario`
 
+`activeNodes` must be an integer from 1 to 50 (default: 50 when omitted).
+Invalid explicit values return HTTP 400 before any simulated data is cleared.
+The conservative ceiling matches the existing default; it is not a measured capacity guarantee.
+
 **Payload:**
 ```json
 {

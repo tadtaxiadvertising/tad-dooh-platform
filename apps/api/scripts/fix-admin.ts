@@ -43,7 +43,10 @@ async function main() {
 
 main()
   .catch((error) => {
-    console.error("Admin reset failed:", error instanceof Error ? error.message : "unknown error");
+    console.error(
+      "Admin reset failed:",
+      error instanceof Error ? error.message : "unknown error",
+    );
     process.exitCode = 1;
   })
   .finally(() => prisma.$disconnect());

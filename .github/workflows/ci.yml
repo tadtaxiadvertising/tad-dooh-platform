@@ -53,15 +53,6 @@ jobs:
           fi
           pnpm dlx prettier@3.9.10 --check "apps/**/*.{ts,tsx}"
 
-      - name: Diagnose Simulation Prettier differences
-        if: failure()
-        run: |
-          set -euo pipefail
-          pnpm dlx prettier@3.9.10 --write \
-            apps/api/src/modules/simulation/__tests__/simulation-http.spec.ts \
-            apps/api/src/modules/simulation/__tests__/simulation.controller.spec.ts
-          git diff -- apps/api/src/modules/simulation/__tests__/simulation-http.spec.ts apps/api/src/modules/simulation/__tests__/simulation.controller.spec.ts
-
       - name: Lint (ESLint)
         run: |
           set -euo pipefail

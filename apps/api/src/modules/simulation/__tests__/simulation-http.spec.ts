@@ -103,20 +103,23 @@ describe("Simulation HTTP authorization (isolated)", () => {
     },
   );
 
-  it.each([1, 50])("accepts valid scenario node count %i", async (activeNodes) => {
-    const response = await fetch(base + "scenario", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: "Bearer " + token("ADMIN"),
-      },
-      body: JSON.stringify({ activeNodes }),
-    });
-    expect(response.status).toBe(201);
-    expect(service.loadScenario).toHaveBeenCalledWith(
-      expect.objectContaining({ activeNodes }),
-    );
-  });
+  it.each([1, 50])(
+    "accepts valid scenario node count %i",
+    async (activeNodes) => {
+      const response = await fetch(base + "scenario", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + token("ADMIN"),
+        },
+        body: JSON.stringify({ activeNodes }),
+      });
+      expect(response.status).toBe(201);
+      expect(service.loadScenario).toHaveBeenCalledWith(
+        expect.objectContaining({ activeNodes }),
+      );
+    },
+  );
 
   describe.each([
     ["GET", "state", "getState", 200],

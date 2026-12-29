@@ -86,7 +86,9 @@ describe("SimulationController Security & Authorization", () => {
     it.each([0, -1, 1.5, 51, Number.NaN, Infinity])(
       "rejects invalid node count %s before calling the service",
       async (activeNodes) => {
-        await expect(controller.startScenario({ activeNodes })).rejects.toThrow();
+        await expect(
+          controller.startScenario({ activeNodes }),
+        ).rejects.toThrow();
         expect(service.loadScenario).not.toHaveBeenCalled();
       },
     );

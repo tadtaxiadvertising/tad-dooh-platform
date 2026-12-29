@@ -6,8 +6,12 @@ describe("SimulationService destructive data boundary", () => {
       driverLocation: {
         deleteMany: jest.fn().mockResolvedValue({ count: 2 }),
       },
-      device: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
-      driver: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      device: {
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      driver: {
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
     };
     const service = new SimulationService(prisma as never);
 

@@ -53,18 +53,6 @@ jobs:
           fi
           pnpm dlx prettier@3.9.10 --check "apps/**/*.{ts,tsx}"
 
-      - name: Diagnose Prettier differences in security scripts
-        if: failure()
-        run: |
-          set -euo pipefail
-          pnpm dlx prettier@3.9.10 --write \
-            apps/api/scripts/fix-admin.ts \
-            apps/api/scripts/fix-adv.ts \
-            apps/api/scripts/list-admins.ts \
-            apps/api/scripts/seed-fleet.ts \
-            apps/api/src/modules/simulation/__tests__/simulation.service.spec.ts
-          git diff -- apps/api/scripts/fix-admin.ts apps/api/scripts/fix-adv.ts apps/api/scripts/list-admins.ts apps/api/scripts/seed-fleet.ts apps/api/src/modules/simulation/__tests__/simulation.service.spec.ts
-
       - name: Lint (ESLint)
         run: |
           set -euo pipefail

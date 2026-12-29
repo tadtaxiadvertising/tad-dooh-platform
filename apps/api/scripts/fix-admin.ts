@@ -1,16 +1,22 @@
-import { PrismaClient } from "@prisma/client";
-import * as bcrypt from "bcrypt";
+const { assertLocalSeedAllowed } = require("./assert-local-seed.cjs") as {
+  assertLocalSeedAllowed: (env: NodeJS.ProcessEnv) => void;
+};
+assertLocalSeedAllowed(process.env);
+
+const { PrismaClient } =
+  require("@prisma/client") as typeof import("@prisma/client");
+const bcrypt = require("bcrypt") as typeof import("bcrypt");
 
 const prisma = new PrismaClient();
 
 async function main() {
-  // SEC: la password se lee de env (nunca hardcodeada ni logueada).
   const secret = process.env.RESET_PASSWORD;
   if (!secret || secret.length < 8) {
     console.error(
-      "❌ Define RESET_PASSWORD (mín. 8 caracteres) para usar este script.",
+      "Define RESET_PASSWORD (minimum 8 characters) to use this script.",
     );
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
   const adminEmail = process.env.RESET_EMAIL || "admin@tad.do";
   const hashed = await bcrypt.hash(secret, 10);
@@ -31,8 +37,16 @@ async function main() {
   });
 
   console.log(
-    `✅ Admin user "${adminEmail}" actualizado (password desde RESET_PASSWORD).`,
+    `Admin user "${adminEmail}" updated (password supplied via RESET_PASSWORD).`,
   );
 }
 
-main().finally(() => prisma.$disconnect());
+main()
+  .catch((error) => {
+    console.error(
+      "Admin reset failed:",
+      error instanceof Error ? error.message : "unknown error",
+    );
+    process.exitCode = 1;
+  })
+  .finally(() => prisma.$disconnect());

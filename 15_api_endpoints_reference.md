@@ -365,14 +365,14 @@
 
 ## 18. SIMULATION MODULE (`/api/v1/simulation`)
 
-### `SimulationController` — Load Testing (No Auth, No Throttle)
+### `SimulationController` — Load Testing (ADMIN required; throttle skipped)
 
 | Method | Route | Auth | Description | Request Body |
 | --- | --- | --- | --- | --- |
-| `GET` | `/simulation/state` | `@Public` (@SkipThrottle) | Get current simulation state | — |
-| `POST` | `/simulation/scenario` | `@Public` (@SkipThrottle) | Start simulation scenario | `ScenarioConfig` |
-| `POST` | `/simulation/stop` | `@Public` (@SkipThrottle) | Stop simulation | — |
-| `DELETE` | `/simulation/purge` | `@Public` (@SkipThrottle) | Purge all simulated data | — |
+| `GET` | `/simulation/state` | `ADMIN` (@SkipThrottle) | Get current simulation state | — |
+| `POST` | `/simulation/scenario` | `ADMIN` (@SkipThrottle) | Start simulation scenario; clears prior simulated rows only | `ScenarioConfig` |
+| `POST` | `/simulation/stop` | `ADMIN` (@SkipThrottle) | Stop simulation | — |
+| `DELETE` | `/simulation/purge` | `ADMIN` (@SkipThrottle) | Delete rows marked `isSimulated=true` only | — |
 
 ---
 
@@ -586,7 +586,7 @@
 | **Advertisers** | `/advertisers` | 9 | Mixed |
 | **Referral** | `/referral` | 3 | — |
 | **Onboarding** | `/onboarding` | 1 | Public |
-| **Simulation** | `/simulation` | 4 | Public (SkipThrottle) |
+| **Simulation** | `/simulation` | 4 | ADMIN (SkipThrottle) |
 | **Notifications** | `/notifications` | 5 | JWT |
 | **Portal Requests** | `/portal-requests` | 6 | Mixed |
 | **Sheets** | `/sheets` | 3 | Mixed |

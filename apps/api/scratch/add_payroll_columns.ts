@@ -1,23 +1,9 @@
+#!/usr/bin/env node
+"use strict";
 
-import { PrismaClient } from '@prisma/client';
-
-async function main() {
-  const prisma = new PrismaClient();
-  
-  console.log('Adding columns to payroll_payments...');
-  
-  try {
-    await prisma.$executeRawUnsafe(`
-      ALTER TABLE "payroll_payments" 
-      ADD COLUMN IF NOT EXISTS "active_ads" INTEGER DEFAULT 0,
-      ADD COLUMN IF NOT EXISTS "gps_points" INTEGER DEFAULT 0;
-    `);
-    console.log('Columns added successfully.');
-  } catch (err) {
-    console.error('Error adding columns:', err);
-  } finally {
-    await prisma.$disconnect();
-  }
-}
-
-main();
+// RETIRED — payroll schema changes must ship through reviewed, versioned
+// migrations, not ad-hoc scratch scripts against a potentially shared database.
+console.error(
+  "[migration] REFUSED — scratch payroll DDL retired; use reviewed migrations only.",
+);
+process.exitCode = 1;

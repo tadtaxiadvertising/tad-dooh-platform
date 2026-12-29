@@ -9,25 +9,13 @@
  *
  * Requiere: DATABASE_URL configurada en .env o env vars
  */
-
-/**
- * TAD DOOH Platform - Fleet Seed Script
- *
- * Registra 10 dispositivos de prueba STI0001-STI0010 con conductores dummy
- * para el Santiago Pilot.
- *
- * Ejecutar: npx ts-node scripts/seed-fleet.ts
- * O:        npm run seed:devices
- *
- * Requiere: DATABASE_URL configurada en .env o env vars
- */
-import { PrismaClient } from "@prisma/client";
-
 const { assertLocalSeedAllowed } = require("./assert-local-seed.cjs") as {
   assertLocalSeedAllowed: (env: NodeJS.ProcessEnv) => void;
 };
 assertLocalSeedAllowed(process.env);
 
+const { PrismaClient } =
+  require("@prisma/client") as typeof import("@prisma/client");
 const prisma = new PrismaClient();
 
 const DEVICES = [

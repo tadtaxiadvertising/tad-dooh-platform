@@ -1,5 +1,4 @@
 import type { Prisma } from "@prisma/client";
-import { PrismaClient } from "@prisma/client";
 import * as bcrypt from "bcrypt";
 
 const { assertLocalSeedAllowed } =
@@ -8,6 +7,9 @@ const { assertLocalSeedAllowed } =
   };
 assertLocalSeedAllowed(process.env);
 
+type PrismaClientModule = typeof import("@prisma/client");
+const prismaClientModule: PrismaClientModule = require("@prisma/client");
+const { PrismaClient } = prismaClientModule;
 const prisma = new PrismaClient();
 
 async function main() {

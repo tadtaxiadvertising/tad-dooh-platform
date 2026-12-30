@@ -370,9 +370,9 @@
 | Method | Route | Auth | Description | Request Body |
 | --- | --- | --- | --- | --- |
 | `GET` | `/simulation/state` | `ADMIN` (@SkipThrottle) | Get current simulation state | — |
-| `POST` | `/simulation/scenario` | `ADMIN` (@SkipThrottle) | Start simulation scenario; clears prior simulated rows only | `ScenarioConfig` |
+| `POST` | `/simulation/scenario` | `ADMIN` (@SkipThrottle) | Scenario start blocked (409) to preserve history | `ScenarioConfig` |
 | `POST` | `/simulation/stop` | `ADMIN` (@SkipThrottle) | Stop simulation | — |
-| `DELETE` | `/simulation/purge` | `ADMIN` (@SkipThrottle) | Delete rows marked `isSimulated=true` only | — |
+| `DELETE` | `/simulation/purge` | `ADMIN` (@SkipThrottle) | Purge blocked (409); no physical deletion | — |
 
 ---
 

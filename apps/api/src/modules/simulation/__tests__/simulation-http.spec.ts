@@ -25,11 +25,20 @@ describe("Simulation HTTP authorization (isolated)", () => {
   let base: string;
   const secret = randomBytes(32).toString("hex");
   const committed = committedDriverHttpFixture(secret, "synthetic-user");
+  const write = jest.fn();
+  const prisma = {
+    driver: { ...committed.driver, deleteMany: write, create: write },
+    idempotencyKey: committed.receipt,
+    driverLocation: { deleteMany: write, createMany: write },
+    device: { deleteMany: write },
+    $transaction: write,
+  };
+  const realService = new SimulationService(prisma as never);
   const service = {
-    getState: jest.fn(() => ({ running: false })),
-    loadScenario: jest.fn().mockResolvedValue(undefined),
-    stopSimulation: jest.fn().mockResolvedValue(undefined),
-    clearTestData: jest.fn().mockResolvedValue(undefined),
+    getState: jest.spyOn(realService, "getState"),
+    loadScenario: jest.spyOn(realService, "loadScenario"),
+    stopSimulation: jest.spyOn(realService, "stopSimulation"),
+    clearTestData: jest.spyOn(realService, "clearTestData"),
   };
   const token = (role: string, expiresIn = 60) =>
     jwt.sign(
@@ -48,14 +57,8 @@ describe("Simulation HTTP authorization (isolated)", () => {
       imports: [ThrottlerModule.forRoot([{ ttl: 60000, limit: 120 }])],
       controllers: [SimulationController],
       providers: [
-        { provide: SimulationService, useValue: service },
-        {
-          provide: PrismaService,
-          useValue: {
-            driver: committed.driver,
-            idempotencyKey: committed.receipt,
-          },
-        },
+        { provide: SimulationService, useValue: realService },
+        { provide: PrismaService, useValue: prisma },
         { provide: AdvertisersService, useValue: {} },
         {
           provide: SupabaseService,
@@ -87,6 +90,10 @@ describe("Simulation HTTP authorization (isolated)", () => {
     jest.clearAllMocks();
   });
 
+  afterEach(() => {
+    expect(write).not.toHaveBeenCalled();
+  });
+
   it.each([0, -1, 1.5, 51, 1000000, "50", null, true, {}])(
     "rejects invalid scenario node count %j before calling the service",
     async (activeNodes) => {
@@ -104,7 +111,7 @@ describe("Simulation HTTP authorization (isolated)", () => {
   );
 
   it.each([1, 50])(
-    "accepts valid scenario node count %i",
+    "validates node count %i but refuses unsafe scenario replacement",
     async (activeNodes) => {
       const response = await fetch(base + "scenario", {
         method: "POST",
@@ -114,7 +121,7 @@ describe("Simulation HTTP authorization (isolated)", () => {
         },
         body: JSON.stringify({ activeNodes }),
       });
-      expect(response.status).toBe(201);
+      expect(response.status).toBe(409);
       expect(service.loadScenario).toHaveBeenCalledWith(
         expect.objectContaining({ activeNodes }),
       );
@@ -123,9 +130,9 @@ describe("Simulation HTTP authorization (isolated)", () => {
 
   describe.each([
     ["GET", "state", "getState", 200],
-    ["POST", "scenario", "loadScenario", 201],
+    ["POST", "scenario", "loadScenario", 409],
     ["POST", "stop", "stopSimulation", 201],
-    ["DELETE", "purge", "clearTestData", 200],
+    ["DELETE", "purge", "clearTestData", 409],
   ] as const)("%s /simulation/%s", (method, path, operation, successStatus) => {
     const request = (bearer?: string) => {
       const headers: Record<string, string> = {
@@ -157,12 +164,19 @@ describe("Simulation HTTP authorization (isolated)", () => {
       },
     );
 
-    it("allows only the expected operation for an administrator", async () => {
+    it("enforces the operation boundary for an administrator", async () => {
       const response = await request(token("ADMIN"));
       expect(response.status).toBe(successStatus);
-      expect(await response.json()).toMatchObject({ success: true });
+      if (successStatus === 409) {
+        expect(await response.json()).toMatchObject({ statusCode: 409 });
+      } else {
+        expect(await response.json()).toMatchObject({ success: true });
+      }
       for (const key of Object.keys(service) as (keyof typeof service)[]) {
-        expect(service[key]).toHaveBeenCalledTimes(key === operation ? 1 : 0);
+        const expected =
+          key === operation ||
+          (operation === "loadScenario" && key === "clearTestData");
+        expect(service[key]).toHaveBeenCalledTimes(expected ? 1 : 0);
       }
     });
   });

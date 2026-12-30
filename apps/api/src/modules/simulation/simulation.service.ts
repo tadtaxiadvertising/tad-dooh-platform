@@ -1,4 +1,4 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { ConflictException, Injectable, Logger } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { Interval } from "@nestjs/schedule";
 import { validateSimulationNodeCount } from "./simulation-limits";
@@ -99,9 +99,10 @@ export class SimulationService {
   // Endpoint para inyectar un escenario desde el Panel de Control
   async loadScenario(config: ScenarioConfig) {
     validateSimulationNodeCount(config.activeNodes);
+    // Fail closed before mutating state or creating fixtures. #994
+    await this.clearTestData();
     this.logger.log(`Cargando escenario: ${config.name} en Santiago...`);
     this.currentScenario = config;
-    await this.clearTestData(); // Limpiamos BD previa
 
     // Generar Nodos
     for (let i = 0; i < config.activeNodes; i++) {
@@ -182,13 +183,11 @@ export class SimulationService {
     return { success: true };
   }
 
-  async clearTestData() {
-    this.isRunning = false;
-    this.fleetState.clear();
-    await this.prisma.driverLocation.deleteMany({
-      where: { isSimulated: true },
-    });
-    await this.prisma.device.deleteMany({ where: { isSimulated: true } });
-    await this.prisma.driver.deleteMany({ where: { isSimulated: true } });
+  async clearTestData(): Promise<void> {
+    // A simulated parent does not prove that its dependent history is synthetic.
+    // Do not restore this purge without an isolated, reviewed recovery contract.
+    throw new ConflictException(
+      "Limpieza de simulación deshabilitada para preservar el historial",
+    );
   }
 }

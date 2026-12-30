@@ -1,6 +1,8 @@
 # Simulation Module (TAD Simulator Engine)
 
-Este módulo implementa un motor de simulación de alta fidelidad basado en escenarios para generar telemetría y comportamiento de flota realista dentro de la plataforma TAD DOOH.
+Este módulo contiene un motor de simulación de alta fidelidad.
+
+**Contención #994:** iniciar/reemplazar escenarios y purgar datos devuelve HTTP 409 incluso para ADMIN. No se permite borrar historial ni crear fixtures mediante estas rutas hasta disponer de aislamiento y una recuperación revisada. Consultar estado y detener siguen disponibles.
 
 ## Arquitectura
 
@@ -21,9 +23,9 @@ Clase interna que simula la física del movimiento:
 
 ### `SimulationService`
 
-* **`loadScenario(config)`**: Inicializa un escenario. Limpia datos de prueba previos y crea N conductores y dispositivos virtuales.
+* **`loadScenario(config)`**: Valida la capacidad y rechaza el inicio antes de cualquier escritura mientras la limpieza no sea segura.
 * **`handleSimulationTick()`**: Ejecutado automáticamente mediante `@Interval`. Procesa el movimiento de toda la flota y persiste los resultados.
-* **`clearTestData()`**: Método quirúrgico para eliminar registros con el flag `isSimulated: true`.
+* **`clearTestData()`**: Rechaza la operación con conflicto; no elimina registros.
 
 ## API Endpoints
 
@@ -53,10 +55,10 @@ The conservative ceiling matches the existing default; it is not a measured capa
 
 `DELETE /api/simulation/purge`
 
-Limpia todos los registros de `Driver`, `Device` y `DriverLocation` que tengan `isSimulated: true`.
+Devuelve HTTP 409. No elimina datos: un padre simulado puede tener dependencias históricas no simuladas.
 
 ## Consideraciones de SRE
 
 * **Flag `isSimulated`**: Todos los datos generados están marcados con `isSimulated: true` para evitar contaminar las analíticas de producción reales.
-* **Aislamiento**: Los escenarios limpian automáticamente los datos de pruebas anteriores antes de iniciar uno nuevo.
+* **Aislamiento**: No se autoriza la generación ni limpieza de escenarios en el runtime compartido hasta acreditar una frontera aislada.
 * **Rendimiento**: El uso de inserciones en lote protege el rendimiento del VPS durante pruebas de carga masivas.

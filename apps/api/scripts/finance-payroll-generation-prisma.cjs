@@ -47,7 +47,8 @@ function selectFixtureDDL(full) {
   const statements = full.split(";").map(part =>
     part.split("\n").filter(line => !line.trim().startsWith("--")).join("\n").trim()
   ).filter(Boolean);
-  const tables = ["drivers", "payroll_payments", "financial_transactions", "wallets"];
+  const tables = ["drivers", "payroll_payments", "financial_transactions", "wallets",
+    "devices", "campaigns", "device_campaigns", "media", "driver_locations", "playback_events"];
   const selected = [];
   for (const type of ['CREATE TYPE "SystemStatus" AS ENUM', 'CREATE TYPE "Currency" AS ENUM']) {
     const matches = statements.filter(statement => statement.startsWith(type));
@@ -188,8 +189,8 @@ async function verify() {
     require("ts-node").register({ transpileOnly: true, project: path.join(api, "tsconfig.json") });
     const { FinanceService } = require("../src/modules/finance/finance.service.ts");
     stage("service-import-complete");
-    // Exercise the real bulk generation method with synthetic calculation results.
-    // The production calculation dependencies are deliberately not in this fixture.
+    // Existing generation recovery cases stub calculation. The mixed-evidence
+    // case below exercises both the real calculation and the generation path.
     const failures = [];
     let sequence = 1000000;
     async function driver() {
@@ -316,6 +317,113 @@ async function verify() {
       assert.ok(outcome[0].status === "rejected" || outcome[0].value.success === false,
         "A calculation error is not the same as a legitimately zero payroll");
       assert.equal((await rows(10)).length, 0);
+    });
+
+    await runCase("mixed real and simulated evidence cannot inflate or generate payroll", async () => {
+      const { PayrollAuditService } = require("../src/modules/drivers/payroll-audit.service.ts");
+      const instance = new FinanceService(first, {}, {}, {}, {}, new PayrollAuditService(first));
+      const month = 11;
+      const year = 2026;
+      const createDriver = (isSimulated) => first.driver.create({ data: {
+        fullName: "Synthetic Test Identity",
+        phone: "809" + String(sequence++),
+        subscriptionPaid: true,
+        isSimulated,
+      } });
+      const real = await createDriver(false);
+      const simulated = await createDriver(true);
+      const paidDriver = await createDriver(false);
+      const device = (owner, isSimulated) => first.device.create({ data: {
+        deviceId: "fixture-" + randomUUID(), driverId: owner.id, isSimulated,
+      } });
+      const realDevice = await device(real, false);
+      const simulatedDevice = await device(real, true);
+      const deviceOfSimulated = await device(simulated, false);
+      const startDate = new Date(year, month - 1, 1);
+      const endDate = new Date(year, month, 0, 23, 59, 59);
+      async function media() {
+        const campaign = await first.campaign.create({ data: {
+          name: "Synthetic Campaign", advertiser: "Fixture", status: "ACTIVE",
+          startDate, endDate,
+        } });
+        return first.media.create({ data: { campaign_id: campaign.id } });
+      }
+      const eligible = await media();
+      const syntheticEvent = await media();
+      const syntheticScreen = await media();
+      const syntheticOwner = await media();
+      const unverified = await media();
+      const otherEvent = await media();
+      const outside = await media();
+      let offset = 0;
+      const timestamp = () => new Date(year, month - 1, 15, 12, 0, offset++);
+      const play = (screen, asset, options = {}) => ({
+        deviceId: screen.deviceId, videoId: asset.id, eventType: "play_confirm",
+        verified: true, isSimulated: false, timestamp: timestamp(), ...options,
+      });
+      await first.playbackEvent.createMany({ data: [
+        play(realDevice, eligible), play(realDevice, eligible),
+        play(realDevice, syntheticEvent, { isSimulated: true }),
+        play(simulatedDevice, syntheticScreen),
+        play(deviceOfSimulated, syntheticOwner),
+        play(realDevice, unverified, { verified: false }),
+        play(realDevice, otherEvent, { eventType: "END" }),
+        play(realDevice, outside, { timestamp: new Date(year, month, 1, 12) }),
+      ] });
+      const gps = (owner, screen, isSimulated = false) => ({
+        driverId: owner.id, deviceId: screen.id, latitude: 19.45,
+        longitude: -70.69, timestamp: timestamp(), isSimulated,
+      });
+      await first.driverLocation.createMany({ data: [
+        gps(real, realDevice),
+        gps(real, realDevice, true),
+        gps(real, simulatedDevice),
+        gps(simulated, deviceOfSimulated),
+      ] });
+      const priorPaid = await first.payrollPayment.create({ data: {
+        driverId: paidDriver.id, month, year, amount: 123.45,
+        status: "PAID", activeAds: 3, gpsPoints: 17,
+        referenceNum: "FIXTURE-MIXED-PAID", paidAt: new Date(),
+      } });
+      const priorSimulated = await first.payrollPayment.create({ data: {
+        driverId: simulated.id, month, year, amount: 999,
+        status: "PENDING",
+      } });
+      const before = await Promise.all([
+        first.driver.count(), first.device.count(), first.driverLocation.count(),
+        first.playbackEvent.count(), first.payrollPayment.count(),
+      ]);
+      const calculated = await instance.calculateMonthlyPayroll(month, year);
+      assert.ok(calculated.every(row => row.status !== "ERROR"));
+      assert.ok(!calculated.some(row => row.driverId === simulated.id));
+      const realRow = calculated.find(row => row.driverId === real.id);
+      assert.ok(realRow, "Eligible real driver missing");
+      assert.equal(realRow.activeAds, 1);
+      assert.equal(realRow.gpsPoints, 1);
+      assert.equal(realRow.totalAmount, instance.PAY_PER_AD);
+      const paidRow = calculated.find(row => row.driverId === paidDriver.id);
+      assert.ok(paidRow, "Paid history missing");
+      assert.equal(paidRow.status, "PAID");
+      assert.equal(paidRow.totalAmount, priorPaid.amount);
+      assert.equal(paidRow.activeAds, priorPaid.activeAds);
+      assert.equal(paidRow.gpsPoints, priorPaid.gpsPoints);
+      assert.deepEqual(await Promise.all([
+        first.driver.count(), first.device.count(), first.driverLocation.count(),
+        first.playbackEvent.count(), first.payrollPayment.count(),
+      ]), before, "Calculation must not mutate source data");
+      assert.equal((await instance.triggerMonthlyBilling(month, year)).count, 1);
+      const generated = await rows(month);
+      assert.equal(generated.length, 3);
+      assert.deepEqual(generated.find(row => row.id === priorPaid.id), priorPaid);
+      assert.deepEqual(generated.find(row => row.id === priorSimulated.id), priorSimulated);
+      assert.equal(generated.find(row => row.driverId === real.id).amount, realRow.totalAmount);
+      assert.equal((await instance.triggerMonthlyBilling(month, year)).count, 0);
+      assert.deepEqual(await rows(month), generated);
+      assert.deepEqual(await Promise.all([
+        first.driver.count(), first.device.count(), first.driverLocation.count(),
+        first.playbackEvent.count(),
+      ]), before.slice(0, 4));
+      console.log("TAD_PAYROLL_MIXED_EVIDENCE_PASS");
     });
 
     assert.equal(await first.financialTransaction.count(), 0);

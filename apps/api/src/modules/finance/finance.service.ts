@@ -204,7 +204,9 @@ export class FinanceService {
       where: { status: "ACTIVE", active: true },
     });
 
+    // Simulated identities and evidence must not contribute to real payroll.
     const drivers = await this.prisma.driver.findMany({
+      where: { isSimulated: false },
       select: {
         id: true,
         fullName: true,
@@ -214,6 +216,7 @@ export class FinanceService {
         subscriptionPaid: true,
         subscriptionEnd: true,
         devices: {
+          where: { isSimulated: false },
           select: {
             deviceId: true,
             city: true,
@@ -236,7 +239,12 @@ export class FinanceService {
     const [gpsCountsRaw, playbackEventsRaw] = await Promise.all([
       this.prisma.driverLocation.groupBy({
         by: ["driverId"],
-        where: { timestamp: { gte: periodStart, lte: periodEnd } },
+        where: {
+          timestamp: { gte: periodStart, lte: periodEnd },
+          isSimulated: false,
+          driver: { isSimulated: false },
+          device: { isSimulated: false },
+        },
         _count: { _all: true },
       }),
       this.prisma.playbackEvent.findMany({
@@ -244,6 +252,11 @@ export class FinanceService {
           timestamp: { gte: periodStart, lte: periodEnd },
           eventType: "play_confirm",
           verified: true, // REVENUE SHIELD: Only count validated playback events
+          isSimulated: false,
+          device: {
+            isSimulated: false,
+            driver: { isSimulated: false },
+          },
         },
         select: { deviceId: true, videoId: true },
         distinct: ["deviceId", "videoId"], // ANTIDOTE-OOM: deduplica en DB, evita millones de filas en RAM

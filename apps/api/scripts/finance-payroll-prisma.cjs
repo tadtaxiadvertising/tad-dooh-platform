@@ -195,8 +195,9 @@ async function verify() {
         gatedPrisma(client, wait, afterWalletWrite), {}, {}, {}, notificationSink, {});
       return instance;
     }
-    async function driver() {
+    async function driver(isSimulated = false) {
       return first.driver.create({ data: {
+        isSimulated,
         fullName: "Synthetic Payroll Driver",
         phone: "809" + String(Math.floor(Math.random() * 10000000)).padStart(7, "0"),
       } });
@@ -233,6 +234,90 @@ async function verify() {
       assert.equal(calculations, 0, "Payment path must not recalculate or create payroll");
       assert.equal(await first.payrollPayment.count({ where: { driverId: person.id } }), 0);
       console.log("PASS missing payroll is rejected without calculation or creation");
+    });
+
+    // Existing simulated payroll is historical evidence, not a payable balance.
+    await runCase("simulated pending concurrent settlement", async () => {
+      const person = await driver(true);
+      const record = await payroll(person.id, 875.25);
+      const beforeNotifications = notifications.length;
+      const wait = twoPartyBarrier();
+      const outcomes = await Promise.allSettled([
+        invoke(service(first, wait), person.id),
+        invoke(service(second, wait), person.id),
+      ]);
+      assert.ok(outcomes.every(row =>
+        row.status === "rejected" && expectConflict(row.reason)),
+      "Both simulated settlement attempts must reject with HTTP 409");
+      assert.deepEqual(await first.payrollPayment.findUniqueOrThrow({
+        where: { id: record.id },
+      }), record, "Rejected settlement must preserve the complete payroll row");
+      assert.equal(await first.financialTransaction.count({
+        where: { entityId: person.id },
+      }), 0);
+      assert.equal(await first.wallet.count({ where: { driverId: person.id } }), 0);
+      assert.equal(notifications.length, beforeNotifications);
+      console.log("PASS simulated pending payroll remains unchanged under concurrent attempts");
+    });
+
+    await runCase("simulation flag changes after payroll read", async () => {
+      const person = await driver();
+      const record = await payroll(person.id, 500);
+      const beforeNotifications = notifications.length;
+      let flipped = false;
+      const instance = service(first, async () => {
+        if (!flipped) {
+          flipped = true;
+          await second.driver.update({
+            where: { id: person.id }, data: { isSimulated: true },
+          });
+        }
+      });
+      await assert.rejects(invoke(instance, person.id), expectConflict);
+      assert.ok(flipped);
+      assert.deepEqual(await first.payrollPayment.findUniqueOrThrow({
+        where: { id: record.id },
+      }), record);
+      assert.equal(await first.financialTransaction.count({
+        where: { entityId: person.id },
+      }), 0);
+      assert.equal(await first.wallet.count({ where: { driverId: person.id } }), 0);
+      assert.equal(notifications.length, beforeNotifications);
+      console.log("PASS eligibility is checked after the initial payroll read");
+    });
+
+    await runCase("driver eligibility locked until settlement commit", async () => {
+      const person = await driver();
+      const record = await payroll(person.id, 500);
+      const beforeNotifications = notifications.length;
+      let lockChecked = false;
+      const instance = service(first, async () => {}, async () => {
+        // An ordinary non-key UPDATE requires a conflicting row lock.
+        await assert.rejects(
+          second.$queryRaw`SELECT "id" FROM "drivers" WHERE "id" = ${person.id} FOR NO KEY UPDATE NOWAIT`,
+          error => error?.code === "P2010" && error?.meta?.code === "55P03",
+        );
+        lockChecked = true;
+      });
+      const result = await invoke(instance, person.id);
+      assert.ok(lockChecked);
+      assert.equal(result.id, record.id);
+      assert.equal(result.status, "PAID");
+      assert.equal(await first.financialTransaction.count({
+        where: { entityId: person.id },
+      }), 1);
+      assert.equal((await first.wallet.findUniqueOrThrow({
+        where: { driverId: person.id },
+      })).availableBalance, 500);
+      assert.equal(notifications.length, beforeNotifications + 1);
+      // The row lock must be released after commit.
+      await second.driver.update({
+        where: { id: person.id }, data: { isSimulated: true },
+      });
+      const replay = await invoke(service(second), person.id);
+      assert.deepEqual(replay, result);
+      assert.equal(notifications.length, beforeNotifications + 1);
+      console.log("PASS driver eligibility lock spans settlement, PAID replay stays read-only");
     });
 
     // Persisted PayrollPayment.amount is authoritative, not a fresh calculation.

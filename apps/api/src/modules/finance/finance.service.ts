@@ -536,6 +536,20 @@ export class FinanceService {
           throw new ConflictException("La nómina no puede liquidarse.");
         }
 
+        // Lock the eligible driver until the settlement commits. FOR SHARE
+        // conflicts with non-key updates (including is_simulated), while
+        // allowing concurrent settlement readers. PAID replays above stay read-only.
+        const eligibleDrivers = await tx.$queryRaw<{ id: string }[]>`
+          SELECT "id" FROM "drivers"
+          WHERE "id" = ${driverId} AND "is_simulated" = false
+          FOR SHARE
+        `;
+        if (eligibleDrivers.length !== 1) {
+          throw new ConflictException(
+            "La nómina de un conductor simulado o inexistente no puede liquidarse.",
+          );
+        }
+
         // Claim the persisted amount once. PostgreSQL rechecks the predicate
         // after a concurrent row writer commits; only the winner may credit.
         const reference = `PAY-${String(year).slice(2)}${String(month).padStart(2, "0")}-${crypto.randomUUID().slice(0, 8)}`;

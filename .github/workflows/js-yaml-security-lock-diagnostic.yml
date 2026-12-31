@@ -1,0 +1,46 @@
+name: js-yaml security lockfile candidate
+on:
+  push:
+    branches: [validation/js-yaml-security-lock-20261230]
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: "10.34.9"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Verify patched releases and prepare same-major overrides
+        run: |
+          set -euo pipefail
+          npm view js-yaml@3.15.3 version dist.integrity
+          npm view js-yaml@4.3.3 version dist.integrity
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("pnpm-workspace.yaml")
+          old = "  '@nestjs/swagger>js-yaml': 4.3.2"
+          new = "  'js-yaml@3': 3.15.3\n  'js-yaml@4': 4.3.3"
+          text = p.read_text()
+          assert text.count(old) == 1
+          p.write_text(text.replace(old, new))
+          PY
+      - name: Generate candidate with exact package manager
+        run: |
+          set -euo pipefail
+          pnpm install --lockfile-only --ignore-scripts --reporter append-only
+          node scripts/check-pnpm-lockfile-snapshots.cjs
+          git diff --check
+          git diff --stat
+          git diff -- pnpm-workspace.yaml pnpm-lock.yaml
+      - name: Verify frozen candidate install
+        run: pnpm install --frozen-lockfile --ignore-scripts --reporter append-only
+      - name: Audit candidate without exclusions
+        run: pnpm audit --audit-level high

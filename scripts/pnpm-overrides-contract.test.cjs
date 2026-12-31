@@ -11,7 +11,11 @@ const root = path.resolve(__dirname, "..");
 test("the workspace and frozen lockfile pin exactly the same dependency overrides", () => {
   const workspace = readOverrides();
   const locked = readOverrides("pnpm-lock.yaml");
-  assert.equal(Object.keys(workspace).length, 20);
+  assert.equal(Object.keys(workspace).length, 21);
+  assert.equal(workspace["js-yaml@3"], "3.15.3");
+  assert.equal(workspace["js-yaml@4"], "4.3.3");
+  assert.equal(Object.hasOwn(workspace, "@nestjs/swagger>js-yaml"), false);
+  assert.equal(Object.hasOwn(workspace, "js-yaml"), false);
   assert.equal(workspace.axios, "1.21.0");
   assert.equal(workspace["google-spreadsheet>es-toolkit"], "1.53.1");
   assert.deepEqual(workspace, locked);

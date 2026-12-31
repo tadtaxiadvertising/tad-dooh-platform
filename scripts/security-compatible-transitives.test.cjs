@@ -20,8 +20,7 @@ const expected = {
   "@nestjs/cli>glob": "10.5.0",
   "@angular-devkit/core>picomatch": "4.0.7",
   "@nestjs/config>lodash": "4.18.1",
-  "@nestjs/swagger>lodash": "4.18.1",
-  "@nestjs/swagger>js-yaml": "4.3.2"
+  "@nestjs/swagger>lodash": "4.18.1"
 };
 
 test("actual Nest and MCP parsers preserve JSON while rejecting malformed or oversized gzip", { timeout: 10000 }, async () => {
@@ -74,7 +73,7 @@ test("overrides affect only identified vulnerable package versions, preserving m
       : selector.endsWith(">postcss") ? 8
       : selector.endsWith(">glob") ? 10
       : selector.endsWith(">picomatch") ? 4
-      : selector.endsWith(">lodash") || selector.endsWith(">js-yaml") ? 4
+      : selector.endsWith(">lodash") ? 4
       : NaN;
     assert.equal(Number(version.split(".")[0]), targetMajor);
   }
@@ -86,7 +85,7 @@ test("pnpm generated lock no longer contains the targeted unsafe resolutions", (
   const vulnerable = [
     "body-parser@1.20.4", "body-parser@1.20.8", "body-parser@2.3.0",
     "postcss@8.4.31", "glob@10.4.5", "picomatch@4.0.1",
-    "lodash@4.17.21", "js-yaml@4.1.0"
+    "lodash@4.17.21", "js-yaml@4.1.0", "js-yaml@3.15.2", "js-yaml@4.3.2"
   ];
   for (const installed of vulnerable) {
     assert.ok(!lock.includes("\n  " + installed + ":"),
@@ -97,6 +96,41 @@ test("pnpm generated lock no longer contains the targeted unsafe resolutions", (
   for (const patched of new Set(Object.entries(expected).map(([k,v]) => k.slice(k.indexOf(">")+1) + "@" + v))) {
     assert.ok(lock.includes("\n  " + patched + ":"),
       "Expected fixed package resolution: " + patched);
+  }
+});
+
+test("js-yaml resolves only patched versions in both existing major lines", () => {
+  // GHSA-2xrw-5p2q-h55j affects both majors, not just Swagger.
+  assert.equal(overrides["js-yaml@3"], "3.15.3");
+  assert.equal(overrides["js-yaml@4"], "4.3.3");
+  assert.equal(Object.hasOwn(overrides, "js-yaml"), false);
+  assert.equal(Object.hasOwn(overrides, "@nestjs/swagger>js-yaml"), false);
+  const sections = lock.split("\nsnapshots:\n");
+  assert.equal(sections.length, 2);
+  for (const section of sections) {
+    const versions = [...section.matchAll(/^  js-yaml@([^:\n]+):$/gm)]
+      .map(match => match[1]).sort();
+    assert.deepEqual(versions, ["3.15.3", "4.3.3"]);
+  }
+  const snapshots = sections[1];
+  const references = [...snapshots.matchAll(/^      js-yaml: (.+)$/gm)];
+  assert.ok(references.length >= 2);
+  assert.deepEqual([...new Set(references.map(match => match[1]))].sort(),
+    ["3.15.3", "4.3.3"]);
+  for (const [prefix, version] of [
+    ["'@eslint/eslintrc@", "4.3.3"],
+    ["'@istanbuljs/load-nyc-config@", "3.15.3"],
+    ["'@nestjs/swagger@", "4.3.3"],
+    ["cosmiconfig@", "4.3.3"],
+  ]) {
+    const entries = snapshots.split(/(?=^  \S)/m)
+      .filter(block => block.startsWith("  " + prefix) &&
+        /^      js-yaml: /m.test(block));
+    assert.ok(entries.length > 0, "Expected js-yaml parent: " + prefix);
+    for (const entry of entries) {
+      assert.ok(entry.split("\n").includes("      js-yaml: " + version),
+        "Wrong js-yaml major or patch for " + prefix);
+    }
   }
 });
 

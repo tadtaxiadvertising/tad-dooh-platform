@@ -388,8 +388,7 @@ export default function ReconciliationPage() {
                           {r.revenueContracted.toLocaleString()}
                         </span>
                         <span className="text-xs font-black text-zinc-300 tracking-tight">
-                          Ingreso registrado (sin atribución individual): RD$
-                          {" "}
+                          Ingreso registrado (sin atribución individual): RD${" "}
                           {r.revenueReceived.toLocaleString()}
                         </span>
                       </div>

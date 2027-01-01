@@ -49,9 +49,8 @@ export async function resolveRecordedPayrollPhone(
 
     const client = provider.getClient();
     if (!client) return { kind: "unavailable" };
-    const { data, error } = await client.auth.admin.getUserById(
-      driver.authUserId,
-    );
+    const admin = client.auth.admin;
+    const { data, error } = await admin.getUserById(driver.authUserId);
     if (error) return { kind: "unavailable" };
     const user = data?.user;
     if (!user) return { kind: "denied" };
@@ -59,15 +58,14 @@ export async function resolveRecordedPayrollPhone(
     const confirmedAt = Date.parse(user.phone_confirmed_at || "");
     const pendingPhone = "new_phone" in user ? user.new_phone : undefined;
     const bannedUntil = "banned_until" in user ? user.banned_until : undefined;
+    const hasPendingPhone = pendingPhone != null && pendingPhone !== "";
     if (
       user.id !== driver.authUserId ||
       user.is_anonymous !== false ||
       canonicalDriverPhone(user.phone) !== phone ||
       !Number.isFinite(confirmedAt) ||
       confirmedAt > now ||
-      (pendingPhone !== undefined &&
-        pendingPhone !== null &&
-        pendingPhone !== "") ||
+      hasPendingPhone ||
       (bannedUntil != null &&
         (typeof bannedUntil !== "string" ||
           !Number.isFinite(Date.parse(bannedUntil)) ||

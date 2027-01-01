@@ -544,6 +544,56 @@ async function verify() {
       console.log("TAD_RECORDED_PAYROLL_EVIDENCE_PASS");
     });
 
+    await runCase("durable delivery claim laboratory", async () => {
+      const { claimRecordedPayrollDelivery, recordPayrollDeliveryOutcome } =
+        require("../src/modules/finance/payroll-delivery-claim.candidate.ts");
+      await sql(fs.readFileSync(path.join(api, "scripts/fixtures/payroll-delivery-claim.candidate.sql"), "utf8"));
+      const person = await driver();
+      await payroll(person.id, 125);
+      const paid = await invoke(service(first), person.id);
+      const ledger = await first.financialTransaction.findUniqueOrThrow({
+        where: { reference: paid.referenceNum },
+      });
+      const wallet = await first.wallet.findUniqueOrThrow({ where: { driverId: person.id } });
+      const count = notifications.length;
+      const input = {
+        payrollId: paid.id, ledgerId: ledger.id, channel: "WHATSAPP",
+        evidenceDigest: "a".repeat(64), recipientDigest: "b".repeat(64),
+      };
+      const claims = await Promise.all(Array.from({ length: 10 }, (_, i) =>
+        claimRecordedPayrollDelivery(i % 2 ? first : second, input)));
+      const winner = claims.filter(row => row.kind === "claimed");
+      assert.equal(winner.length, 1);
+      assert.equal(claims.filter(row => row.kind === "existing").length, 9);
+      assert.ok(claims.filter(row => row.kind === "existing").every(row => !("claimId" in row)));
+      const claimId = winner[0].claimId;
+      assert.equal(await recordPayrollDeliveryOutcome(second, claimId, "UNKNOWN"), "recorded");
+      assert.equal(await recordPayrollDeliveryOutcome(first, claimId, "ACCEPTED"), "not-claimed");
+      assert.deepEqual(await claimRecordedPayrollDelivery(first, input), { kind: "existing", state: "UNKNOWN" });
+      assert.deepEqual(await claimRecordedPayrollDelivery(second, {
+        ...input, recipientDigest: "c".repeat(64),
+      }), { kind: "conflict" });
+      assert.deepEqual(await claimRecordedPayrollDelivery(second, {
+        ...input, evidenceDigest: "d".repeat(64),
+      }), { kind: "conflict" });
+      const email = await claimRecordedPayrollDelivery(first, { ...input, channel: "EMAIL" });
+      assert.equal(email.kind, "claimed");
+      assert.equal(await recordPayrollDeliveryOutcome(first, email.claimId, "ACCEPTED"), "recorded");
+      assert.deepEqual(await claimRecordedPayrollDelivery(second, {
+        ...input, channel: "EMAIL",
+      }), { kind: "existing", state: "ACCEPTED" });
+      await assert.rejects(claimRecordedPayrollDelivery(first, { ...input, channel: "SMS" }));
+      await assert.rejects(claimRecordedPayrollDelivery(first, { ...input, recipientDigest: "raw-phone" }));
+      await assert.rejects(recordPayrollDeliveryOutcome(first, claimId, "CLAIMED"));
+      assert.equal(await recordPayrollDeliveryOutcome(first, randomUUID(), "UNKNOWN"), "not-claimed");
+      assert.equal(await sql('SELECT count(*) FROM "tad_payroll_delivery_claim_lab"'), "2");
+      assert.deepEqual(await first.payrollPayment.findUniqueOrThrow({ where: { id: paid.id } }), paid);
+      assert.deepEqual(await first.financialTransaction.findUniqueOrThrow({ where: { id: ledger.id } }), ledger);
+      assert.deepEqual(await first.wallet.findUniqueOrThrow({ where: { id: wallet.id } }), wallet);
+      assert.equal(notifications.length, count);
+      console.log("TAD_PAYROLL_DELIVERY_CLAIM_LAB_PASS");
+    });
+
     if (failures.length) {
       throw new Error("RED payroll contracts: " + failures.length + "\n" + failures.join("\n"));
     }

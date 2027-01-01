@@ -1003,7 +1003,10 @@ export class AdvertisersService {
   private async getVerifiedPortalPlaybackEvidence(
     videoIds: string[],
     today: Date,
-  ): Promise<{ liveVerifiedImpressions: number; allTimeVerifiedNodes: number }> {
+  ): Promise<{
+    liveVerifiedImpressions: number;
+    allTimeVerifiedNodes: number;
+  }> {
     if (videoIds.length === 0) {
       return { liveVerifiedImpressions: 0, allTimeVerifiedNodes: 0 };
     }

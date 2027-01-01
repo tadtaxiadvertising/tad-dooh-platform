@@ -5,6 +5,7 @@ import { Test } from "@nestjs/testing";
 import { randomBytes } from "node:crypto";
 import { AddressInfo } from "node:net";
 import * as jwt from "jsonwebtoken";
+import { AdvertisersService } from "../advertisers/advertisers.service";
 import { committedDriverHttpFixture } from "../auth/committed-driver-http.fixture";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { SupabaseAuthGuard } from "../auth/guards/supabase-auth.guard";
@@ -65,6 +66,7 @@ describe("Legacy Sheets settlement PDF containment (#657)", () => {
             }),
           },
         },
+        { provide: AdvertisersService, useValue: {} },
         { provide: ConfigService, useValue: { get: () => secret } },
         { provide: APP_GUARD, useClass: SupabaseAuthGuard },
         { provide: APP_GUARD, useClass: RolesGuard },
@@ -121,7 +123,9 @@ describe("Legacy Sheets settlement PDF containment (#657)", () => {
       headers: { Authorization: "Bearer " + token("ADMIN") },
     });
     expect(response.status).toBe(503);
-    expect(response.headers.get("content-type")).not.toContain("application/pdf");
+    expect(response.headers.get("content-type")).not.toContain(
+      "application/pdf",
+    );
     expect(await response.json()).toMatchObject({
       message: "DRIVER_SETTLEMENT_CANONICAL_SOURCE_REQUIRED",
     });

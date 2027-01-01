@@ -574,6 +574,88 @@ async function verify() {
       console.log("TAD_ADVERTISER_VERIFIED_PORTAL_EVIDENCE_PASS");
     });
 
+    await runCase("verified reporting excludes simulated evidence across scopes", async () => {
+      const { VerifiedMetricsService } = require("../src/modules/verified-metrics/verified-metrics.service.ts");
+      const { UserRole } = require("../src/modules/auth/decorators/roles.decorator.ts");
+      const instance = new VerifiedMetricsService(first);
+      const from = new Date("2025-01-01T00:00:00Z");
+      const to = new Date("2025-01-31T23:59:59Z");
+      const owner = await first.advertiser.create({ data: {
+        companyName: "Synthetic Verified Client", contactName: "Fixture",
+        email: "fixture-" + randomUUID() + "@example.invalid",
+      } });
+      const other = await first.advertiser.create({ data: {
+        companyName: "Other Verified Client", contactName: "Fixture",
+        email: "fixture-" + randomUUID() + "@example.invalid",
+      } });
+      const campaign = await first.campaign.create({ data: {
+        name: "Synthetic Verified Campaign", advertiser: owner.companyName,
+        advertiserId: owner.id, status: "ACTIVE", startDate: from, endDate: to,
+      } });
+      const asset = await first.mediaAsset.create({ data: {
+        campaignId: campaign.id, type: "video/mp4", filename: "fixture.mp4",
+        url: "https://example.invalid/verified", fileSize: 10, checksum: "fixture",
+      } });
+      const createDriver = isSimulated => first.driver.create({ data: {
+        fullName: "Synthetic Verified Driver", phone: "809" + String(sequence++),
+        isSimulated,
+      } });
+      const real = await createDriver(false);
+      const simulated = await createDriver(true);
+      const createDevice = (driverId, isSimulated, taxiNumber) => first.device.create({ data: {
+        deviceId: "fixture-" + randomUUID(), driverId, isSimulated, taxiNumber,
+      } });
+      const screen = await createDevice(real.id, false, "VERIFIED-REAL");
+      const syntheticScreen = await createDevice(real.id, true, "VERIFIED-SIM");
+      const syntheticOwner = await createDevice(simulated.id, false, "VERIFIED-OWNER");
+      const unassigned = await createDevice(null, false, "VERIFIED-UNASSIGNED");
+      await first.deviceCampaign.createMany({ data: [screen, syntheticScreen, syntheticOwner, unassigned].map(d => ({
+        campaign_id: campaign.id, device_id: d.id,
+      })) });
+      let offset = 0;
+      const play = (device, options = {}) => ({
+        deviceId: device.deviceId, videoId: asset.id, eventType: "play_confirm",
+        verified: true, isSimulated: false,
+        timestamp: new Date(Date.UTC(2025, 0, 15, 12, 0, offset++)), ...options,
+      });
+      await first.playbackEvent.createMany({ data: [
+        play(screen), play(screen), play(unassigned),
+        play(screen, { isSimulated: true }), play(syntheticScreen),
+        play(syntheticOwner), play(screen, { verified: false }),
+        play(screen, { eventType: "END" }),
+        play(screen, { timestamp: new Date("2025-02-01T00:00:00Z") }),
+      ] });
+      const snapshot = () => first.playbackEvent.findMany({
+        where: { videoId: asset.id }, orderBy: { timestamp: "asc" },
+      });
+      const before = await snapshot();
+      const report = await instance.getCampaignVerifiedStats(campaign.id, from, to, {
+        role: UserRole.ADVERTISER, advertiserId: owner.id,
+      });
+      assert.equal(report.totalVerifiedPlays, 3);
+      assert.equal(report.byMediaAsset[0].verifiedPlays, 3);
+      assert.equal(report.byDevice.find(d => d.deviceId === screen.id).verifiedPlays, 2);
+      assert.equal(report.byDevice.find(d => d.deviceId === syntheticScreen.id).verifiedPlays, 0);
+      assert.equal(report.byDevice.find(d => d.deviceId === syntheticOwner.id).verifiedPlays, 0);
+      await assert.rejects(instance.getCampaignVerifiedStats(campaign.id, from, to, {
+        role: UserRole.ADVERTISER, advertiserId: other.id,
+      }), err => err?.getStatus?.() === 404);
+      const driverReport = await instance.getDriverVerifiedStats(real.id, from, to);
+      assert.equal(driverReport.totalVerifiedPlays, 2);
+      assert.equal(driverReport.campaignsPlayed, 1);
+      assert.equal((await instance.getDriverVerifiedStats(simulated.id, from, to)).totalVerifiedPlays, 0);
+      const global = await instance.getGlobalVerificationSummary(from, to);
+      assert.equal(global.totalVerifiedPlays, 3);
+      assert.equal(global.topDevices.length, 2);
+      const top = global.topDevices.find(d => d.deviceId === screen.deviceId);
+      assert.ok(top, "Global response must retain hardware device ID");
+      assert.equal(top.taxiNumber, "VERIFIED-REAL");
+      assert.equal(top.driverName, real.fullName);
+      assert.equal(top.verifiedPlays, 2);
+      assert.deepEqual(await snapshot(), before, "Verified reports are read-only");
+      console.log("TAD_VERIFIED_METRICS_SIMULATION_PASS");
+    });
+
     assert.equal(await first.financialTransaction.count(), 0);
     assert.equal(await first.wallet.count(), 0);
     if (failures.length) throw new Error("FIN003 RED contracts: " + failures.length + " " + failures.join(" | "));

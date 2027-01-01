@@ -365,9 +365,21 @@ export class BiService {
    * de counts por driver y el aggregate repetido de revenue.
    */
   async generateReconciliationReport(period: string) {
+    if (
+      typeof period !== "string" ||
+      !/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(period) ||
+      period.length !== 7
+    ) {
+      throw new HttpException(
+        "Formato de período inválido (YYYY-MM)",
+        HttpStatus.BAD_REQUEST,
+      );
+    }
     const [year, month] = period.split("-").map(Number);
     const periodStart = new Date(year, month - 1, 1);
-    const periodEnd = new Date(year, month, 0, 23, 59, 59);
+    // Preserve the server's local calendar; the exclusive upper bound includes
+    // all fractional-second events at the end of the month.
+    const nextMonthStart = new Date(year, month, 1);
 
     const drivers = await this.prisma.driver.findMany({
       include: {
@@ -375,7 +387,7 @@ export class BiService {
         campaigns: true,
         subscriptions: {
           where: {
-            startDate: { lte: periodEnd },
+            startDate: { lt: nextMonthStart },
             dueDate: { gte: periodStart },
           },
         },
@@ -394,7 +406,7 @@ export class BiService {
       where: {
         eventType: "play_confirm",
         verified: true,
-        timestamp: { gte: periodStart, lte: periodEnd },
+        timestamp: { gte: periodStart, lt: nextMonthStart },
       },
       _count: { _all: true },
     });
@@ -408,7 +420,7 @@ export class BiService {
         type: "INCOMING",
         status: "COMPLETED",
         category: "PUBLICIDAD",
-        createdAt: { gte: periodStart, lte: periodEnd },
+        createdAt: { gte: periodStart, lt: nextMonthStart },
       },
       _sum: { amount: true },
     });

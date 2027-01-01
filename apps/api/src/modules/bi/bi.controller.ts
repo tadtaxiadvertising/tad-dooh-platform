@@ -43,7 +43,7 @@ export class BiController {
 
   @Post("reconciliation/generate")
   async generateReconciliation(@Body() dto: { period: string }) {
-    if (!dto.period || !dto.period.match(/^\d{4}-\d{2}$/)) {
+    if (typeof dto?.period !== "string") {
       throw new HttpException(
         "Formato de período inválido (YYYY-MM)",
         HttpStatus.BAD_REQUEST,

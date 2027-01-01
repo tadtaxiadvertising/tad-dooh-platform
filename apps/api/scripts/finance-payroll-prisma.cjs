@@ -493,6 +493,57 @@ async function verify() {
       assert.equal(notifications.length, notificationsBefore + 1);
       console.log("PASS rollback after wallet write preserves payroll and retry credits once");
     });
+    await runCase("canonical recorded payroll evidence is read-only", async () => {
+      const person = await driver();
+      const pending = await payroll(person.id, 123.45);
+      const instance = new FinanceService(first, {}, {}, {}, {
+        async sendDriverNotification(...args) { notifications.push(args); },
+      }, {});
+      await assert.rejects(instance.getRecordedPayrollSettlement(randomUUID()),
+        error => error?.getStatus?.() === 404);
+      await assert.rejects(instance.getRecordedPayrollSettlement(pending.id), expectConflict);
+      const paid = await invoke(instance, person.id);
+      const ledger = await first.financialTransaction.findUniqueOrThrow({
+        where: { reference: paid.referenceNum },
+      });
+      const wallet = await first.wallet.findUniqueOrThrow({ where: { driverId: person.id } });
+      const notificationCount = notifications.length;
+      const evidence = await instance.getRecordedPayrollSettlement(paid.id);
+      assert.deepEqual(evidence, {
+        payrollId: paid.id, driverId: person.id, month: 11, year: 2026,
+        amount: 123.45, currency: "DOP", recordedAt: paid.paidAt.toISOString(),
+        reference: paid.referenceNum, ledgerId: ledger.id,
+        evidenceType: "RECORDED_PAYROLL_SETTLEMENT",
+        bankTransferEvidence: "NOT_ESTABLISHED",
+      });
+      assert.deepEqual(await instance.getRecordedPayrollSettlement(paid.id), evidence);
+      assert.deepEqual(await first.payrollPayment.findUniqueOrThrow({ where: { id: paid.id } }), paid);
+      assert.deepEqual(await first.financialTransaction.findUniqueOrThrow({ where: { id: ledger.id } }), ledger);
+      assert.deepEqual(await first.wallet.findUniqueOrThrow({ where: { id: wallet.id } }), wallet);
+      assert.equal(notifications.length, notificationCount);
+      const duplicate = await first.payrollPayment.create({ data: {
+        driverId: person.id, month: 12, year: 2026, status: "PAID",
+        amount: paid.amount, referenceNum: paid.referenceNum, paidAt: paid.paidAt,
+      } });
+      await assert.rejects(instance.getRecordedPayrollSettlement(paid.id), expectConflict);
+      await assert.rejects(instance.getRecordedPayrollSettlement(duplicate.id), expectConflict);
+      const legacy = await driver();
+      const incomplete = await payroll(legacy.id, 123, "PAID", null);
+      await assert.rejects(instance.getRecordedPayrollSettlement(incomplete.id), expectConflict);
+      const invalid = await driver();
+      const invalidRecord = await payroll(invalid.id, 123, "PAID", "FIXTURE-EVIDENCE-" + randomUUID());
+      await first.payrollPayment.update({ where: { id: invalidRecord.id }, data: { paidAt: new Date() } });
+      await first.wallet.create({ data: { driverId: invalid.id, availableBalance: 123 } });
+      await first.financialTransaction.create({ data: {
+        type: "OUTGOING", category: "OPEX_DRIVER_PAYOUT", amount: 124,
+        netAmount: 124, taxAmount: 0, currency: "DOP", entityId: invalid.id,
+        reference: invalidRecord.referenceNum, status: "COMPLETED",
+      } });
+      await assert.rejects(instance.getRecordedPayrollSettlement(invalidRecord.id), expectConflict);
+      assert.equal(notifications.length, notificationCount);
+      console.log("TAD_RECORDED_PAYROLL_EVIDENCE_PASS");
+    });
+
     if (failures.length) {
       throw new Error("RED payroll contracts: " + failures.length + "\n" + failures.join("\n"));
     }

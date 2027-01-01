@@ -123,6 +123,11 @@ export class VerifiedMetricsService {
         videoId: { in: mediaAssetIds },
         eventType: "play_confirm",
         verified: true,
+        isSimulated: false,
+        device: {
+          isSimulated: false,
+          OR: [{ driverId: null }, { driver: { isSimulated: false } }],
+        },
         timestamp: { gte: dateFrom, lte: dateTo },
       },
       select: {
@@ -229,6 +234,12 @@ export class VerifiedMetricsService {
         deviceId: { in: deviceIds },
         eventType: "play_confirm",
         verified: true,
+        isSimulated: false,
+        device: {
+          isSimulated: false,
+          driverId,
+          driver: { isSimulated: false },
+        },
         timestamp: { gte: dateFrom, lte: dateTo },
       },
       select: {
@@ -279,6 +290,11 @@ export class VerifiedMetricsService {
       where: {
         eventType: "play_confirm",
         verified: true,
+        isSimulated: false,
+        device: {
+          isSimulated: false,
+          OR: [{ driverId: null }, { driver: { isSimulated: false } }],
+        },
         timestamp: { gte: dateFrom, lte: dateTo },
       },
     });
@@ -311,6 +327,11 @@ export class VerifiedMetricsService {
       where: {
         eventType: "play_confirm",
         verified: true,
+        isSimulated: false,
+        device: {
+          isSimulated: false,
+          OR: [{ driverId: null }, { driver: { isSimulated: false } }],
+        },
         timestamp: { gte: dateFrom, lte: dateTo },
       },
       _count: { id: true },
@@ -321,15 +342,15 @@ export class VerifiedMetricsService {
     // Enriquecer con info de dispositivo
     const deviceIds = topDevices.map((d) => d.deviceId);
     const devices = await this.prisma.device.findMany({
-      where: { id: { in: deviceIds } },
+      where: { deviceId: { in: deviceIds } },
       select: {
-        id: true,
+        deviceId: true,
         taxiNumber: true,
         driver: { select: { id: true, fullName: true } },
       },
     });
 
-    const deviceMap = new Map(devices.map((d) => [d.id, d]));
+    const deviceMap = new Map(devices.map((d) => [d.deviceId, d]));
 
     return {
       period: { from: dateFrom, to: dateTo },

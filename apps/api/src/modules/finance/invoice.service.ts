@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleInit } from "@nestjs/common";
 import { TDocumentDefinitions } from "pdfmake/interfaces";
 import { BUSINESS_RULES } from "../../common/constants/business-rules";
+import type { FinanceService } from "./finance.service";
 const pdfmake = require("pdfmake");
 
 interface DriverInvoiceData {
@@ -66,6 +67,56 @@ export class InvoiceService implements OnModuleInit {
       },
     };
     pdfmake.setFonts(fonts);
+  }
+
+  /**
+   * Informational record of a reconciled internal payroll settlement only.
+   * Never represents a bank transfer, fiscal invoice or new payment.
+   */
+  async generateRecordedPayrollSettlementPDF(
+    evidence: Awaited<
+      ReturnType<FinanceService["getRecordedPayrollSettlement"]>
+    >,
+  ): Promise<Buffer> {
+    const period = [
+      evidence.year,
+      String(evidence.month).padStart(2, "0"),
+    ].join("-");
+    const docDefinition: TDocumentDefinitions = {
+      defaultStyle: { font: "Helvetica", fontSize: 10 },
+      content: [
+        { text: "TAD DOOH NETWORK", bold: true, fontSize: 16 },
+        {
+          text: "CONSTANCIA DE LIQUIDACIÓN REGISTRADA",
+          bold: true,
+          fontSize: 15,
+          margin: [0, 12, 0, 12],
+        },
+        {
+          table: {
+            widths: [130, "*"],
+            body: [
+              ["ID nómina", evidence.payrollId],
+              ["ID conductor", evidence.driverId],
+              ["Período", period],
+              ["Fecha registrada (UTC)", evidence.recordedAt],
+              ["Referencia", evidence.reference],
+              ["ID ledger", evidence.ledgerId],
+              ["Importe registrado", `${evidence.currency} ${evidence.amount}`],
+              ["Estado registrado", "PAID"],
+              ["Transferencia bancaria", "NO ACREDITADA"],
+            ],
+          },
+          layout: "lightHorizontalLines",
+        },
+        {
+          text: "Constancia informativa de registros internos consistentes al momento de la consulta. No acredita una transferencia bancaria ni un saldo histórico de wallet. No constituye factura fiscal ni orden de pago.",
+          margin: [0, 16, 0, 0],
+          fontSize: 10,
+        },
+      ],
+    };
+    return await pdfmake.createPdf(docDefinition).getBuffer();
   }
 
   /**

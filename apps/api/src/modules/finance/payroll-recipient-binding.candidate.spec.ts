@@ -1,3 +1,4 @@
+import { BUSINESS_RULES } from "../../common/constants/business-rules";
 import { resolveRecordedPayrollPhone } from "./payroll-recipient-binding.candidate";
 
 describe("Recorded payroll recipient binding candidate", () => {
@@ -11,7 +12,7 @@ describe("Recorded payroll recipient binding candidate", () => {
       id: driverId,
       authUserId: authId,
       phone: "809-555-0100",
-      status: "ACTIVE",
+      status: BUSINESS_RULES.STATUS.DRIVER.ACTIVE,
       isSimulated: false,
     };
     const user = {
@@ -50,11 +51,7 @@ describe("Recorded payroll recipient binding candidate", () => {
       idempotencyKey: { findUnique: findReceipt },
     };
     const run = () =>
-      resolveRecordedPayrollPhone(
-        provider as never,
-        prisma as never,
-        driverId,
-      );
+      resolveRecordedPayrollPhone(provider as never, prisma as never, driverId);
     return {
       driver,
       user,
@@ -82,6 +79,7 @@ describe("Recorded payroll recipient binding candidate", () => {
     ["unlinked", { authUserId: null }],
     ["invalid phone", { phone: "invalid" }],
     ["wrong driver", { id: "different" }],
+    ["blocked", { status: "BLOCKED" }],
   ])("denies %s local identity", async (_label, change) => {
     const f = fixture();
     Object.assign(f.driver, change);

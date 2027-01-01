@@ -149,7 +149,15 @@ describe("Recorded payroll settlement PDF HTTP", () => {
 
   it("renders a real PDF only from the recorded evidence", async () => {
     const spy = jest.spyOn(pdf, "generateRecordedPayrollSettlementPDF");
-    const render = jest.spyOn(require("pdfmake"), "createPdf");
+    const pdfmake = require("pdfmake");
+    const createPdf = pdfmake.createPdf.bind(pdfmake);
+    let definition = "";
+    const render = jest
+      .spyOn(pdfmake, "createPdf")
+      .mockImplementation((...args: unknown[]) => {
+        definition = JSON.stringify(args[0]);
+        return createPdf(...args);
+      });
     try {
       const response = await fetch(url(id) + "?amount=999999", {
         headers: admin(),
@@ -162,7 +170,6 @@ describe("Recorded payroll settlement PDF HTTP", () => {
       expect(read).toHaveBeenCalledWith(id);
       expect(spy).toHaveBeenCalledWith(evidence);
       expect(render).toHaveBeenCalledTimes(1);
-      const definition = JSON.stringify(render.mock.calls[0][0]);
       expect(definition).toContain("DOP 123.45");
       expect(definition).toContain("2026-11");
       expect(definition).toContain("NO ACREDITADA");

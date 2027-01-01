@@ -78,10 +78,8 @@ export class InvoiceService implements OnModuleInit {
       ReturnType<FinanceService["getRecordedPayrollSettlement"]>
     >,
   ): Promise<Buffer> {
-    const period = [
-      evidence.year,
-      String(evidence.month).padStart(2, "0"),
-    ].join("-");
+    const month = String(evidence.month).padStart(2, "0");
+    const period = `${evidence.year}-${month}`;
     const docDefinition: TDocumentDefinitions = {
       defaultStyle: { font: "Helvetica", fontSize: 10 },
       content: [

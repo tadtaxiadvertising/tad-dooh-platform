@@ -48,7 +48,7 @@ function selectFixtureDDL(full) {
     part.split("\n").filter(line => !line.trim().startsWith("--")).join("\n").trim()
   ).filter(Boolean);
   const tables = ["drivers", "payroll_payments", "financial_transactions", "wallets",
-    "devices", "campaigns", "device_campaigns", "media", "driver_locations", "playback_events"];
+    "devices", "campaigns", "device_campaigns", "media", "driver_locations", "playback_events", "advertisers"];
   const selected = [];
   for (const type of ['CREATE TYPE "SystemStatus" AS ENUM', 'CREATE TYPE "Currency" AS ENUM']) {
     const matches = statements.filter(statement => statement.startsWith(type));
@@ -424,6 +424,77 @@ async function verify() {
         first.playbackEvent.count(),
       ]), before.slice(0, 4));
       console.log("TAD_PAYROLL_MIXED_EVIDENCE_PASS");
+    });
+
+    await runCase("commercial reports exclude simulated playback evidence", async () => {
+      const instance = new FinanceService(first, {}, {}, {}, {}, {});
+      const createDriver = isSimulated => first.driver.create({ data: {
+        fullName: "Synthetic Commercial Identity",
+        phone: "809" + String(sequence++), isSimulated,
+      } });
+      const real = await createDriver(false);
+      const simulated = await createDriver(true);
+      const device = (driverId, isSimulated) => first.device.create({ data: {
+        deviceId: "fixture-" + randomUUID(), driverId, isSimulated,
+      } });
+      const realDevice = await device(real.id, false);
+      const simulatedDevice = await device(real.id, true);
+      const deviceOfSimulated = await device(simulated.id, false);
+      const unassigned = await device(null, false);
+      const advertiser = await first.advertiser.create({ data: {
+        companyName: "Synthetic Commercial Client",
+        contactName: "Fixture Contact",
+        email: "fixture-" + randomUUID() + "@example.invalid",
+      } });
+      const campaign = await first.campaign.create({ data: {
+        name: "Synthetic Commercial Campaign", advertiser: advertiser.companyName,
+        advertiserId: advertiser.id, status: "ACTIVE",
+        startDate: new Date("2026-11-01T00:00:00Z"),
+        endDate: new Date("2026-12-01T00:00:00Z"),
+      } });
+      const asset = await first.media.create({ data: {
+        campaign_id: campaign.id, durationSeconds: 30,
+      } });
+      let offset = 0;
+      const play = (screen, options = {}) => ({
+        deviceId: screen.deviceId, videoId: asset.id, eventType: "play_confirm",
+        verified: true, isSimulated: false,
+        timestamp: new Date(Date.UTC(2026, 10, 15, 12, 0, offset++)), ...options,
+      });
+      await first.playbackEvent.createMany({ data: [
+        play(realDevice), play(realDevice), play(unassigned),
+        play(realDevice, { isSimulated: true }),
+        play(simulatedDevice), play(deviceOfSimulated),
+        play(realDevice, { verified: false }), play(realDevice, { eventType: "END" }),
+      ] });
+      const snapshot = () => first.playbackEvent.findMany({
+        where: { videoId: asset.id }, orderBy: { timestamp: "asc" },
+      });
+      const before = await snapshot();
+      const reports = await instance.getCampaignBillingReport();
+      const report = reports.find(row => row.campaignId === campaign.id);
+      assert.ok(report);
+      assert.equal(report.totalImpressions, 3);
+      assert.equal(report.estimatedRevenue, 1500);
+      let invoiceData;
+      const originalTemplate = instance.generateInvoiceTemplate.bind(instance);
+      instance.generateInvoiceTemplate = data => {
+        invoiceData = data;
+        return originalTemplate(data);
+      };
+      const html = await instance.generateInvoiceHtml(campaign.id);
+      assert.equal(invoiceData.impressions, 3);
+      assert.equal(invoiceData.subtotal, 1500);
+      assert.equal(invoiceData.taxes, 270);
+      assert.equal(invoiceData.total, 1770);
+      assert.ok(html.includes('<td style="text-align: right">3</td>'));
+      const csv = await instance.exportCampaignCsv(campaign.id);
+      assert.ok(csv.includes("Impactos Totales,3\n"));
+      assert.ok(csv.includes("Monto Total,RD$ 1500\n"));
+      const allCsv = await instance.exportCampaignsCsv();
+      assert.ok(allCsv.includes(campaign.id + ",Synthetic Commercial Campaign,ACTIVE,0,3,1500\n"));
+      assert.deepEqual(await snapshot(), before, "Reports must not change playback evidence");
+      console.log("TAD_COMMERCIAL_POP_SIMULATION_PASS");
     });
 
     assert.equal(await first.financialTransaction.count(), 0);

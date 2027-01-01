@@ -18,7 +18,15 @@ describe("BI reconciliation period integrity", () => {
 
   beforeEach(() => jest.clearAllMocks());
 
-  it.each(["2026-00", "2026-13", "0000-01", "0099-12", "2026-1", "2026-01\n", ""])(
+  it.each([
+    "2026-00",
+    "2026-13",
+    "0000-01",
+    "0099-12",
+    "2026-1",
+    "2026-01\n",
+    "",
+  ])(
     "rejects invalid period %p before accessing the database",
     async (period) => {
       await expect(
@@ -48,7 +56,9 @@ describe("BI reconciliation period integrity", () => {
   ] as const)(
     "uses one half-open local month window for %s",
     async (period, start, nextMonth) => {
-      await expect(service.generateReconciliationReport(period)).resolves.toEqual({
+      await expect(
+        service.generateReconciliationReport(period),
+      ).resolves.toEqual({
         period,
         total: 0,
       });

@@ -121,7 +121,7 @@ describe("Recorded payroll settlement PDF HTTP", () => {
     ["anonymous", undefined, 401],
     ["driver", "DRIVER", 403],
     ["advertiser", "ADVERTISER", 403],
-  ] as const)("rejects %s before reading evidence", async (_name, role, code) => {
+  ] as const)("rejects %s", async (_name, role, code) => {
     const response = await fetch(url(id), {
       headers: role ? { Authorization: "Bearer " + token(role) } : {},
     });
@@ -149,6 +149,7 @@ describe("Recorded payroll settlement PDF HTTP", () => {
 
   it("renders a real PDF only from the recorded evidence", async () => {
     const spy = jest.spyOn(pdf, "generateRecordedPayrollSettlementPDF");
+    const render = jest.spyOn(require("pdfmake"), "createPdf");
     try {
       const response = await fetch(url(id) + "?amount=999999", {
         headers: admin(),
@@ -160,8 +161,17 @@ describe("Recorded payroll settlement PDF HTTP", () => {
       expect(buffer.subarray(0, 4).toString()).toBe("%PDF");
       expect(read).toHaveBeenCalledWith(id);
       expect(spy).toHaveBeenCalledWith(evidence);
+      expect(render).toHaveBeenCalledTimes(1);
+      const definition = JSON.stringify(render.mock.calls[0][0]);
+      expect(definition).toContain("DOP 123.45");
+      expect(definition).toContain("2026-11");
+      expect(definition).toContain("NO ACREDITADA");
+      expect(definition).toContain("No acredita una transferencia bancaria");
+      expect(definition).not.toContain("999999");
+      expect(definition).not.toContain("TOTAL A PAGAR");
       expect(transport).not.toHaveBeenCalled();
     } finally {
+      render.mockRestore();
       spy.mockRestore();
     }
   });

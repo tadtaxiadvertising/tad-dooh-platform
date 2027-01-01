@@ -22,6 +22,7 @@ jest.mock("../../utils/env.util", () => ({
 describe("Legacy Sheets settlement PDF containment (#657)", () => {
   let app: INestApplication;
   let base: string;
+  const invoicePath = "/api/v1/sheets/invoice/synthetic-id";
   const secret = randomBytes(32).toString("hex");
   const committed = committedDriverHttpFixture(secret, "synthetic-user");
   const read = jest.fn();
@@ -93,17 +94,14 @@ describe("Legacy Sheets settlement PDF containment (#657)", () => {
     ["expired", token("ADMIN", -60), 401],
     ["driver", token("DRIVER"), 403],
     ["advertiser", token("ADVERTISER"), 403],
-  ] as const)(
-    "rejects unauthorized %s requests",
-    async (_label, bearer, status) => {
-      const response = await fetch(base + "/api/v1/sheets/invoice/synthetic-id", {
-        headers: bearer ? { Authorization: "Bearer " + bearer } : {},
-      });
-      expect(response.status).toBe(status);
-      expect(read).not.toHaveBeenCalled();
-      expect(pdf).not.toHaveBeenCalled();
-    },
-  );
+  ] as const)("rejects %s requests", async (_label, bearer, status) => {
+    const response = await fetch(base + invoicePath, {
+      headers: bearer ? { Authorization: "Bearer " + bearer } : {},
+    });
+    expect(response.status).toBe(status);
+    expect(read).not.toHaveBeenCalled();
+    expect(pdf).not.toHaveBeenCalled();
+  });
 
   it.each([
     ["unavailable", null],
@@ -119,13 +117,12 @@ describe("Legacy Sheets settlement PDF containment (#657)", () => {
     ],
   ])("fails closed for %s secondary data", async (_label, rows) => {
     read.mockResolvedValue(rows);
-    const response = await fetch(base + "/api/v1/sheets/invoice/synthetic-id", {
+    const response = await fetch(base + invoicePath, {
       headers: { Authorization: "Bearer " + token("ADMIN") },
     });
     expect(response.status).toBe(503);
-    expect(response.headers.get("content-type")).not.toContain(
-      "application/pdf",
-    );
+    const contentType = response.headers.get("content-type");
+    expect(contentType).not.toContain("application/pdf");
     expect(await response.json()).toMatchObject({
       message: "DRIVER_SETTLEMENT_CANONICAL_SOURCE_REQUIRED",
     });

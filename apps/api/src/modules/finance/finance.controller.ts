@@ -4,6 +4,7 @@ import {
   Post,
   Body,
   Param,
+  ParseUUIDPipe,
   Query,
   Res,
   HttpStatus,
@@ -124,6 +125,27 @@ export class FinanceController {
       "Content-Type": "application/pdf",
       "Content-Disposition": `attachment; filename=Recibo_${tx.id.substring(0, 8)}.pdf`,
       "Content-Length": pdf.length,
+    });
+    res.end(pdf);
+  }
+
+  /**
+   * Administrative, read-only record of an explicitly identified settlement.
+   */
+  @Get("payroll/:payrollId/recorded.pdf")
+  async downloadRecordedPayrollPdf(
+    @Param("payrollId", new ParseUUIDPipe()) payrollId: string,
+    @Res() res: Response,
+  ) {
+    const evidence =
+      await this.financeService.getRecordedPayrollSettlement(payrollId);
+    const pdf =
+      await this.invoiceService.generateRecordedPayrollSettlementPDF(evidence);
+    res.set({
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `attachment; filename=TAD_Liquidacion_${payrollId}.pdf`,
+      "Content-Length": pdf.length,
+      "Cache-Control": "no-store",
     });
     res.end(pdf);
   }

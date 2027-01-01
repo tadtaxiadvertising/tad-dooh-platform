@@ -662,7 +662,15 @@ export class FinanceService {
     this.logger.log("🔍 [OPTIMIZACIÓN] Pre-calculando impresiones totales...");
     const impressionCountsRaw = await this.prisma.playbackEvent.groupBy({
       by: ["videoId"],
-      where: { eventType: "play_confirm", verified: true },
+      where: {
+        eventType: "play_confirm",
+        verified: true,
+        isSimulated: false,
+        device: {
+          isSimulated: false,
+          OR: [{ driverId: null }, { driver: { isSimulated: false } }],
+        },
+      },
       _count: { _all: true },
     });
 
@@ -726,6 +734,11 @@ export class FinanceService {
         videoId: { in: campaign.media.map((m) => m.id) },
         eventType: "play_confirm",
         verified: true,
+        isSimulated: false,
+        device: {
+          isSimulated: false,
+          OR: [{ driverId: null }, { driver: { isSimulated: false } }],
+        },
       },
     });
 
@@ -826,6 +839,11 @@ export class FinanceService {
         videoId: { in: campaign.media.map((m) => m.id) },
         eventType: "play_confirm",
         verified: true,
+        isSimulated: false,
+        device: {
+          isSimulated: false,
+          OR: [{ driverId: null }, { driver: { isSimulated: false } }],
+        },
       },
     });
 

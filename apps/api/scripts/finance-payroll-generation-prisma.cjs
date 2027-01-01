@@ -48,7 +48,7 @@ function selectFixtureDDL(full) {
     part.split("\n").filter(line => !line.trim().startsWith("--")).join("\n").trim()
   ).filter(Boolean);
   const tables = ["drivers", "payroll_payments", "financial_transactions", "wallets",
-    "devices", "campaigns", "device_campaigns", "media", "driver_locations", "playback_events", "advertisers", "videos", "media_assets"];
+    "devices", "campaigns", "device_campaigns", "media", "driver_locations", "playback_events", "advertisers", "videos", "media_assets", "subscriptions", "reconciliation_reports", "_CampaignToDriver"];
   const selected = [];
   for (const type of ['CREATE TYPE "SystemStatus" AS ENUM', 'CREATE TYPE "Currency" AS ENUM']) {
     const matches = statements.filter(statement => statement.startsWith(type));
@@ -715,6 +715,90 @@ async function verify() {
       assert.equal(top.verifiedPlays, 2);
       assert.deepEqual(await snapshot(), before, "Verified reports are read-only");
       console.log("TAD_VERIFIED_METRICS_SIMULATION_PASS");
+    });
+
+    await runCase("BI reconciliation excludes simulated playback and includes final millisecond", async () => {
+      const { BiService } = require("../src/modules/bi/bi.service.ts");
+      const instance = new BiService(first);
+      const start = new Date(2023, 11, 1);
+      const next = new Date(2024, 0, 1);
+      const last = new Date(next.getTime() - 1);
+      const createDriver = isSimulated => first.driver.create({ data: {
+        fullName: "Synthetic Reconciliation Driver", phone: "809" + String(sequence++),
+        isSimulated,
+      } });
+      const real = await createDriver(false);
+      const simulated = await createDriver(true);
+      const other = await createDriver(false);
+      const device = (driverId, isSimulated) => first.device.create({ data: {
+        deviceId: "fixture-" + randomUUID(), driverId, isSimulated,
+      } });
+      const realDevice = await device(real.id, false);
+      const simulatedDevice = await device(other.id, true);
+      const simulatedOwnerDevice = await device(simulated.id, false);
+      const unassigned = await device(null, false);
+      const campaign = await first.campaign.create({ data: {
+        name: "Synthetic Reconciliation Campaign", advertiser: "Fixture",
+        status: "ACTIVE", startDate: start, endDate: last,
+      } });
+      const asset = await first.mediaAsset.create({ data: {
+        campaignId: campaign.id, type: "video/mp4", filename: "fixture.mp4",
+        url: "https://example.invalid/reconciliation", fileSize: 10, checksum: "fixture",
+      } });
+      await first.subscription.create({ data: {
+        driverId: real.id, plan: "FIXTURE", amount: 6000, status: "ACTIVE",
+        startDate: last, dueDate: next, validUntil: next,
+      } });
+      const pay = await first.payrollPayment.create({ data: {
+        driverId: real.id, month: 12, year: 2023, amount: 123.45, status: "PENDING",
+      } });
+      let offset = 0;
+      const play = (screen, options = {}) => ({
+        deviceId: screen.deviceId, videoId: asset.id, eventType: "play_confirm",
+        verified: true, isSimulated: false,
+        timestamp: new Date(start.getTime() + 1000 * offset++), ...options,
+      });
+      await first.playbackEvent.createMany({ data: [
+        play(realDevice), play(realDevice, { timestamp: last }),
+        play(realDevice, { timestamp: next }),
+        play(realDevice, { isSimulated: true }),
+        play(realDevice, { verified: false }),
+        play(realDevice, { eventType: "END" }),
+        play(simulatedDevice), play(simulatedOwnerDevice), play(unassigned),
+      ] });
+      const snapshot = () => first.playbackEvent.findMany({
+        where: { videoId: asset.id }, orderBy: { timestamp: "asc" },
+      });
+      const before = await snapshot();
+      const report = () => first.reconciliationReport.findMany({
+        where: { period: "2023-12", driverId: { in: [real.id, simulated.id, other.id] } },
+      });
+      await instance.generateReconciliationReport("2023-12");
+      const rows = await report();
+      assert.equal(rows.length, 3);
+      const realRow = rows.find(row => row.driverId === real.id);
+      assert.equal(realRow.totalPlaybacks, 2);
+      assert.equal(realRow.subscriptionStatus, "ACTIVE");
+      assert.equal(realRow.payrollDue, 123.45);
+      assert.equal(realRow.payrollPaid, 0);
+      assert.equal(realRow.revenueReceived, 0);
+      assert.equal(realRow.discrepancyType, "LOW_DELIVERY");
+      assert.equal(rows.find(row => row.driverId === simulated.id).totalPlaybacks, 0);
+      assert.equal(rows.find(row => row.driverId === other.id).totalPlaybacks, 0);
+      await instance.generateReconciliationReport("2023-12");
+      const replay = await report();
+      assert.equal(replay.length, 3);
+      for (const row of rows) {
+        const repeated = replay.find(item => item.id === row.id);
+        assert.ok(repeated);
+        assert.equal(repeated.totalPlaybacks, row.totalPlaybacks);
+        assert.equal(repeated.payrollDue, row.payrollDue);
+      }
+      assert.deepEqual(await snapshot(), before);
+      assert.deepEqual(await first.payrollPayment.findUniqueOrThrow({
+        where: { id: pay.id },
+      }), pay);
+      console.log("TAD_BI_RECONCILIATION_SIMULATION_PASS");
     });
 
     assert.equal(await first.financialTransaction.count(), 0);

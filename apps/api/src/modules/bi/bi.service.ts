@@ -406,6 +406,11 @@ export class BiService {
       where: {
         eventType: "play_confirm",
         verified: true,
+        isSimulated: false,
+        device: {
+          isSimulated: false,
+          driver: { isSimulated: false },
+        },
         timestamp: { gte: periodStart, lt: nextMonthStart },
       },
       _count: { _all: true },

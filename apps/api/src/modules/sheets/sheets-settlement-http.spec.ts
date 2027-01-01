@@ -107,10 +107,7 @@ describe("Legacy Sheets settlement PDF containment (#657)", () => {
     ["unavailable", null],
     ["empty", []],
     ["incomplete", [{ CHOFER: "synthetic-id", TOTAL_PAGAR: 0 }]],
-    [
-      "ambiguous",
-      [{ CHOFER: "synthetic-id A" }, { CHOFER: "synthetic-id B" }],
-    ],
+    ["ambiguous", [{ CHOFER: "synthetic-id A" }, { CHOFER: "synthetic-id B" }]],
     [
       "legacy exact ID",
       [{ ID_CHOFER: "synthetic-id", chofer: "Fixture", ingreso: "120" }],

@@ -405,34 +405,31 @@ export class VerifiedMetricsService {
       },
     });
 
-    const allDeviceIds = new Set<string>();
+    // PlaybackEvent.deviceId is the hardware ID; the response retains Device.id.
     const deviceInfo = new Map<
       string,
       {
+        id: string;
         taxiNumber: string | null;
         driver: { id: string; fullName: string } | null;
       }
     >();
     for (const c of activeCampaigns) {
       for (const dc of c.devices) {
-        const devId =
-          dc.device_id ||
-          (dc as typeof dc & { deviceId?: string }).deviceId ||
-          dc.device?.id;
-        if (devId) {
-          allDeviceIds.add(devId);
-          deviceInfo.set(devId, {
-            taxiNumber: dc.device?.taxiNumber,
-            driver: dc.device?.driver,
-          });
-        }
+        const device = dc.device;
+        deviceInfo.set(device.deviceId, {
+          id: device.id,
+          taxiNumber: device.taxiNumber,
+          driver: device.driver,
+        });
       }
     }
+    const allDeviceIds = Array.from(deviceInfo.keys());
 
     // Dispositivos con al menos 1 evento verificado
     const devicesWithVerified = await this.prisma.playbackEvent.findMany({
       where: {
-        deviceId: { in: Array.from(allDeviceIds) },
+        deviceId: { in: allDeviceIds },
         eventType: "play_confirm",
         verified: true,
         timestamp: { gte: dateFrom, lte: dateTo },
@@ -444,20 +441,20 @@ export class VerifiedMetricsService {
     const verifiedDeviceIds = new Set(
       devicesWithVerified.map((d) => d.deviceId),
     );
-    const silentDevices = Array.from(allDeviceIds).filter(
-      (id) => !verifiedDeviceIds.has(id),
-    );
+    const silentDevices = Array.from(deviceInfo.entries())
+      .filter(([hardwareId]) => !verifiedDeviceIds.has(hardwareId))
+      .map(([, device]) => ({
+        deviceId: device.id,
+        taxiNumber: device.taxiNumber,
+        driverName: device.driver?.fullName,
+      }));
 
     return {
       period: { from: dateFrom, to: dateTo },
-      totalAssignedDevices: allDeviceIds.size,
+      totalAssignedDevices: deviceInfo.size,
       devicesWithVerifiedPlays: verifiedDeviceIds.size,
       silentDevicesCount: silentDevices.length,
-      silentDevices: silentDevices.map((id) => ({
-        deviceId: id,
-        taxiNumber: deviceInfo.get(id)?.taxiNumber,
-        driverName: deviceInfo.get(id)?.driver?.fullName,
-      })),
+      silentDevices,
     };
   }
 }

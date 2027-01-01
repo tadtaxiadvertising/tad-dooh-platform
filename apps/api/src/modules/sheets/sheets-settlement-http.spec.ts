@@ -86,19 +86,22 @@ describe("Legacy Sheets settlement PDF containment (#657)", () => {
   });
 
   it.each([
-    [undefined, 401],
-    ["invalid", 401],
-    [token("ADMIN", -60), 401],
-    [token("DRIVER"), 403],
-    [token("ADVERTISER"), 403],
-  ] as const)("rejects unauthorized requests with %s", async (bearer, status) => {
-    const response = await fetch(base + "/api/v1/sheets/invoice/synthetic-id", {
-      headers: bearer ? { Authorization: "Bearer " + bearer } : {},
-    });
-    expect(response.status).toBe(status);
-    expect(read).not.toHaveBeenCalled();
-    expect(pdf).not.toHaveBeenCalled();
-  });
+    ["anonymous", undefined, 401],
+    ["invalid", "invalid", 401],
+    ["expired", token("ADMIN", -60), 401],
+    ["driver", token("DRIVER"), 403],
+    ["advertiser", token("ADVERTISER"), 403],
+  ] as const)(
+    "rejects unauthorized %s requests",
+    async (_label, bearer, status) => {
+      const response = await fetch(base + "/api/v1/sheets/invoice/synthetic-id", {
+        headers: bearer ? { Authorization: "Bearer " + bearer } : {},
+      });
+      expect(response.status).toBe(status);
+      expect(read).not.toHaveBeenCalled();
+      expect(pdf).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
     ["unavailable", null],

@@ -173,7 +173,7 @@ export default function ReconciliationPage() {
   return (
     <div className="min-h-screen pb-20 animate-in fade-in duration-1000">
       <Head>
-        <title>Auditoría Fiscal & Conciliación | TAD Terminal</title>
+        <title>Conciliación operativa | TAD Terminal</title>
       </Head>
 
       {/* ── HEADER ────────────────────────────────────────────────────────── */}
@@ -186,15 +186,14 @@ export default function ReconciliationPage() {
             </p>
           </div>
           <h1 className="text-4xl lg:text-6xl font-black tracking-tighter text-white uppercase italic flex items-center gap-4">
-            AUDITORÍA{" "}
+            CONCILIACIÓN{" "}
             <span className="text-tad-yellow italic underline decoration-zinc-800 decoration-4 underline-offset-8">
-              FISCAL
+              OPERATIVA
             </span>
           </h1>
           <p className="text-zinc-500 mt-6 font-bold uppercase text-[10px] tracking-[0.2em] max-w-2xl leading-relaxed">
-            Módulo de certificación de impactos: Validación cruzada entre logs
-            de reproducción local y telemetría de red certificada por nodos
-            externos.
+            Reporte de suscripciones, reproducciones registradas y nómina. Este
+            reporte no constituye certificación fiscal.
           </p>
         </div>
 
@@ -268,7 +267,7 @@ export default function ReconciliationPage() {
           loading={loading}
         />
         <ReconStat
-          label="Índice de Certificación"
+          label="Entrega estimada (BI)"
           value={
             typeof kpis?.deliveryRateAvg === "number" &&
             Number.isFinite(kpis.deliveryRateAvg)
@@ -279,6 +278,16 @@ export default function ReconciliationPage() {
           loading={loading}
         />
       </div>
+
+      <aside className="mb-4 rounded-xl border border-amber-500/30 p-4 text-sm text-zinc-300">
+        <p className="font-semibold">No sumar ingresos entre filas.</p>
+        <p>
+          El generador actual copia el ingreso publicitario global del periodo
+          en cada fila de conductor. La referencia fija no acredita un contrato
+          individual. Los valores históricos requieren conciliación con el
+          ledger. La nómina total incluye los importes registrados como pagados.
+        </p>
+      </aside>
 
       {/* ── MAIN LEDGER TABLE ──────────────────────────────────────────────── */}
       <div className="bg-zinc-950/40 backdrop-blur-3xl border border-white/[0.05] rounded-[40px] overflow-hidden shadow-2xl">
@@ -334,16 +343,16 @@ export default function ReconciliationPage() {
                     Socio Estratégico / Unidad
                   </th>
                   <th className="px-10 py-6 text-[10px] font-black text-zinc-500 uppercase tracking-widest text-center">
-                    Impactos
+                    Reproducciones registradas
                   </th>
                   <th className="px-10 py-6 text-[10px] font-black text-zinc-500 uppercase tracking-widest">
-                    Certificado vs Real
+                    Referencias de ingresos
                   </th>
                   <th className="px-10 py-6 text-[10px] font-black text-zinc-500 uppercase tracking-widest">
-                    Payroll Acumulado
+                    Nómina registrada
                   </th>
                   <th className="px-10 py-6 text-[10px] font-black text-zinc-500 uppercase tracking-widest">
-                    Status Integridad
+                    Alertas del reporte
                   </th>
                   <th className="px-10 py-6 text-[10px] font-black text-zinc-500 uppercase tracking-widest text-right">
                     Auditoría
@@ -375,11 +384,12 @@ export default function ReconciliationPage() {
                     <td className="px-10 py-8">
                       <div className="flex flex-col gap-1">
                         <span className="text-[10px] text-zinc-600 font-bold tracking-tighter">
-                          CERT: RD${" "}
-                          {(r.revenueContracted || 0).toLocaleString()}
+                          Referencia fija: RD${" "}
+                          {r.revenueContracted.toLocaleString()}
                         </span>
-                        <span className="text-xs font-black text-emerald-500 italic tracking-tight">
-                          REAL: RD$ {(r.revenueReceived || 0).toLocaleString()}
+                        <span className="text-xs font-black text-zinc-300 tracking-tight">
+                          Ingreso registrado (sin atribución individual): RD${" "}
+                          {r.revenueReceived.toLocaleString()}
                         </span>
                       </div>
                     </td>
@@ -387,19 +397,19 @@ export default function ReconciliationPage() {
                       <div className="flex items-center gap-3">
                         <div className="flex flex-col">
                           <span className="text-[9px] text-zinc-600 font-black uppercase mb-0.5">
-                            Pendiente
+                            Total registrado
                           </span>
-                          <span className="text-xs font-bold text-rose-500/80">
-                            RD$ {(r.payrollDue || 0).toLocaleString()}
+                          <span className="text-xs font-bold text-zinc-300">
+                            RD$ {r.payrollDue.toLocaleString()}
                           </span>
                         </div>
                         <div className="w-px h-6 bg-white/[0.05]" />
                         <div className="flex flex-col">
                           <span className="text-[9px] text-zinc-600 font-black uppercase mb-0.5">
-                            Pagado
+                            Pagado registrado
                           </span>
-                          <span className="text-xs font-bold text-emerald-500/80">
-                            RD$ {(r.payrollPaid || 0).toLocaleString()}
+                          <span className="text-xs font-bold text-zinc-300">
+                            RD$ {r.payrollPaid.toLocaleString()}
                           </span>
                         </div>
                       </div>
@@ -411,17 +421,17 @@ export default function ReconciliationPage() {
                             "px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest border w-fit",
                             r.hasDiscrepancy
                               ? "bg-rose-500/10 text-rose-500 border-rose-500/20 animate-pulse shadow-[0_0_15px_rgba(244,63,94,0.1)]"
-                              : "bg-emerald-500/10 text-emerald-500 border-emerald-500/20",
+                              : "bg-zinc-800 text-zinc-300 border-zinc-700",
                           )}
                         >
                           {r.hasDiscrepancy
-                            ? "Anomalía de Red"
-                            : "Sincronizado"}
+                            ? "Alerta detectada"
+                            : "Sin alerta detectada"}
                         </div>
                         <span className="text-[8px] text-zinc-600 font-bold uppercase tracking-widest ml-1">
                           {r.discrepancyType
                             ? r.discrepancyType.replace(/_/g, " ")
-                            : "VERIFICADO"}
+                            : "Sin clasificación"}
                         </span>
                       </div>
                     </td>
@@ -527,13 +537,10 @@ export default function ReconciliationPage() {
               Protocolo de Cierre e Integridad
             </h3>
             <p className="text-zinc-500 text-[11px] font-bold uppercase tracking-[0.15em] leading-relaxed max-w-3xl">
-              El motor de conciliación TAD detecta automáticamente desconexiones
-              prolongadas, falsificación de GPS (GPS Spoofing) y caídas de
-              sesión que invalidan la certificación de impactos. Cada registro
-              marcado como{" "}
-              <span className="text-rose-500 italic">ANOMALÍA</span> debe ser
-              auditado manualmente antes del procesamiento de la nómina del
-              socio para garantizar la equidad y evitar pérdidas operativas.
+              Las alertas actuales se basan en el estado de suscripción y el
+              umbral de reproducciones. La ausencia de alertas no acredita la
+              integridad del ledger ni autoriza un pago. Revisar la evidencia
+              original antes del cierre mensual.
             </p>
           </div>
 

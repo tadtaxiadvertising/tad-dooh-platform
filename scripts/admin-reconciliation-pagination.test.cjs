@@ -133,3 +133,26 @@ test("pagination is wired to the API and SQL ordering is stable for ties", () =>
   assert.ok(feedSource.includes("Sin discrepancias en esta página"));
   assert.ok(feedSource.includes("No se pudo verificar la conciliación."));
 });
+
+test("reconciliation labels global revenue and recorded payroll without claiming driver attribution or certification", () => {
+  for (const label of [
+    "No sumar ingresos entre filas",
+    "Referencia fija",
+    "Ingreso registrado (sin atribución individual)",
+    "Total registrado",
+    "Pagado registrado",
+    "Sin alerta detectada",
+    "Entrega estimada (BI)",
+    "no constituye certificación fiscal",
+  ]) assert.ok(pageSource.includes(label), "Missing scope disclosure: " + label);
+  for (const label of [
+    "Certificado vs Real",
+    "CERT: RD$",
+    "REAL: RD$",
+    "Índice de Certificación",
+    "falsificación de GPS (GPS Spoofing)",
+  ]) assert.ok(!pageSource.includes(label), "Unsupported claim: " + label);
+  assert.match(pageSource, /\{r\.revenueReceived\.toLocaleString\(\)\}/);
+  assert.match(pageSource, /\{r\.payrollDue\.toLocaleString\(\)\}/);
+  assert.match(pageSource, /\{r\.payrollPaid\.toLocaleString\(\)\}/);
+});

@@ -245,39 +245,58 @@ describe("VerifiedMetricsService", () => {
   });
 
   describe("detectAnomalies", () => {
-    it("should detect silent devices", async () => {
-      mockPrisma.campaign.findMany.mockResolvedValue([
-        {
-          devices: [
-            {
-              deviceId: "device-1",
-              device: {
-                id: "device-1",
-                taxiNumber: "T-001",
-                driver: { id: "driver-1", fullName: "Driver 1" },
-              },
-            },
-            {
-              deviceId: "device-2",
-              device: {
-                id: "device-2",
-                taxiNumber: "T-002",
-                driver: { id: "driver-2", fullName: "Driver 2" },
-              },
-            },
-          ],
+    it("queries hardware IDs and returns internal UUIDs for silent devices", async () => {
+      const active = {
+        device_id: "a1111111-1111-4111-8111-111111111111",
+        device: {
+          id: "a1111111-1111-4111-8111-111111111111",
+          deviceId: "TAD-HW-A",
+          taxiNumber: "T-001",
+          driver: { id: "driver-1", fullName: "Driver 1" },
         },
+      };
+      const silent = {
+        device_id: "b2222222-2222-4222-8222-222222222222",
+        device: {
+          id: "b2222222-2222-4222-8222-222222222222",
+          deviceId: "TAD-HW-B",
+          taxiNumber: "T-002",
+          driver: { id: "driver-2", fullName: "Driver 2" },
+        },
+      };
+      mockPrisma.campaign.findMany.mockResolvedValue([
+        { devices: [active, silent] },
+        { devices: [active] },
       ]);
       mockPrisma.playbackEvent.findMany.mockResolvedValue([
-        { deviceId: "device-1" },
+        { deviceId: "TAD-HW-A" },
       ]);
+      const from = new Date("2026-11-01T00:00:00Z");
+      const to = new Date("2026-11-30T23:59:59Z");
 
-      const result = await service.detectAnomalies(new Date(), new Date());
+      const result = await service.detectAnomalies(from, to);
 
+      expect(mockPrisma.playbackEvent.findMany).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.playbackEvent.findMany).toHaveBeenCalledWith({
+        where: {
+          deviceId: { in: ["TAD-HW-A", "TAD-HW-B"] },
+          eventType: "play_confirm",
+          verified: true,
+          timestamp: { gte: from, lte: to },
+        },
+        select: { deviceId: true },
+        distinct: ["deviceId"],
+      });
       expect(result.totalAssignedDevices).toBe(2);
       expect(result.devicesWithVerifiedPlays).toBe(1);
       expect(result.silentDevicesCount).toBe(1);
-      expect(result.silentDevices[0].deviceId).toBe("device-2");
+      expect(result.silentDevices).toEqual([
+        {
+          deviceId: silent.device.id,
+          taxiNumber: "T-002",
+          driverName: "Driver 2",
+        },
+      ]);
     });
   });
 });

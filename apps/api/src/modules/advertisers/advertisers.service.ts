@@ -470,6 +470,10 @@ export class AdvertisersService {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
+    const videoIds =
+      campaignIds.length > 0
+        ? await this.getAdvertiserVideoIds(advertiser.id)
+        : [];
     const [
       metricsAgg,
       totalScans,
@@ -477,6 +481,7 @@ export class AdvertisersService {
       latestInvoice,
       geoData,
       uniqueNodes,
+      verifiedPlaybackEvidence,
     ] = await Promise.all([
       campaignIds.length > 0
         ? this.prisma.campaignMetric.aggregate({
@@ -498,7 +503,7 @@ export class AdvertisersService {
         : Promise.resolve(0),
       // Live impressions (Today only, as midnight cron handles previous days)
       campaignIds.length > 0
-        ? this.getLiveImpressionsForCampaigns(advertiser.id)
+        ? this.getLiveImpressionsForCampaigns(videoIds, today)
         : Promise.resolve(0),
       // Latest Invoice for dashboard display
       this.prisma.invoice.findFirst({
@@ -518,11 +523,12 @@ export class AdvertisersService {
         ? this.prisma.playbackEvent.groupBy({
             by: ["deviceId"],
             where: {
-              videoId: { in: await this.getAdvertiserVideoIds(advertiser.id) },
+              videoId: { in: videoIds },
               eventType: "play_confirm",
             },
           })
         : Promise.resolve([]),
+      this.getVerifiedPortalPlaybackEvidence(videoIds, today),
     ]);
 
     const totalImpressions =
@@ -761,6 +767,14 @@ export class AdvertisersService {
         totalScans,
         activeCampaigns: totalAds,
         activeNodes,
+        playbackEvidence: {
+          legacyMetricBasis: "raw_plus_historical",
+          liveSince: today.toISOString(),
+          assetScope: "videos_and_media_assets",
+          liveRawImpressions: liveImpressions,
+          allTimeRawNodes: activeNodes,
+          ...verifiedPlaybackEvidence,
+        },
         avgFrequency,
         // FIX MOCK-4: Eliminar fallback hardcoded de geoDistribution
         // Si no hay datos geográficos, devolver array vacío — la UI mostrará Zero State
@@ -970,13 +984,9 @@ export class AdvertisersService {
   }
 
   private async getLiveImpressionsForCampaigns(
-    advertiserId: string,
+    videoIds: string[],
+    today: Date,
   ): Promise<number> {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    const videoIds = await this.getAdvertiserVideoIds(advertiserId);
-
     if (videoIds.length === 0) return 0;
 
     return this.prisma.playbackEvent.count({
@@ -986,5 +996,37 @@ export class AdvertisersService {
         eventType: "play_confirm",
       },
     });
+  }
+
+  // Additive evidence only. Existing raw and historical aggregates are not
+  // relabeled as verified, and current simulation flags are not provenance.
+  private async getVerifiedPortalPlaybackEvidence(
+    videoIds: string[],
+    today: Date,
+  ): Promise<{ liveVerifiedImpressions: number; allTimeVerifiedNodes: number }> {
+    if (videoIds.length === 0) {
+      return { liveVerifiedImpressions: 0, allTimeVerifiedNodes: 0 };
+    }
+
+    const where: Prisma.PlaybackEventWhereInput = {
+      videoId: { in: videoIds },
+      eventType: "play_confirm",
+      verified: true,
+      isSimulated: false,
+      device: {
+        isSimulated: false,
+        OR: [{ driverId: null }, { driver: { isSimulated: false } }],
+      },
+    };
+    const [liveVerifiedImpressions, nodes] = await Promise.all([
+      this.prisma.playbackEvent.count({
+        where: { ...where, timestamp: { gte: today } },
+      }),
+      this.prisma.playbackEvent.groupBy({
+        by: ["deviceId"],
+        where,
+      }),
+    ]);
+    return { liveVerifiedImpressions, allTimeVerifiedNodes: nodes.length };
   }
 }

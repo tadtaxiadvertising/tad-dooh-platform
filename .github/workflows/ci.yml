@@ -365,7 +365,7 @@ jobs:
 
       - name: TruffleHog secret scan
         if: ${{ always() }}
-        uses: trufflesecurity/trufflehog@v3.100.2
+        uses: trufflesecurity/trufflehog@v3.101.0
         with:
           path: ./
           extra_args: --results=verified,unknown

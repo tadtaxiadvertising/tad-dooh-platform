@@ -49,11 +49,7 @@ describe("Payroll recipient HMAC candidate", () => {
 
   it("uses the stored key version after rotation, not the active version", () => {
     const old = oldFingerprint();
-    const next = createPayrollRecipientFingerprint(
-      rotatedRing,
-      "v2",
-      context,
-    );
+    const next = createPayrollRecipientFingerprint(rotatedRing, "v2", context);
     expect(next.digest).not.toBe(old.digest);
     expect(verifyPayrollRecipientFingerprint(rotatedRing, old, context)).toBe(
       "matched",
@@ -62,10 +58,11 @@ describe("Payroll recipient HMAC candidate", () => {
       "matched",
     );
     expect(
-      verifyPayrollRecipientFingerprint(rotatedRing, {
-        ...old,
-        keyId: "v2",
-      }, context),
+      verifyPayrollRecipientFingerprint(
+        rotatedRing,
+        { ...old, keyId: "v2" },
+        context,
+      ),
     ).toBe("conflict");
   });
 
@@ -82,12 +79,10 @@ describe("Payroll recipient HMAC candidate", () => {
   it.each(["not-a-digest", "a".repeat(63), "A".repeat(64)])(
     "rejects malformed stored digest",
     (digest) => {
-      expect(
-        verifyPayrollRecipientFingerprint(oldRing, {
-          keyId: "v1",
-          digest,
-        }, context),
-      ).toBe("conflict");
+      const stored = { keyId: "v1", digest };
+      expect(verifyPayrollRecipientFingerprint(oldRing, stored, context)).toBe(
+        "conflict",
+      );
     },
   );
 

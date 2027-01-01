@@ -17,11 +17,9 @@ interface MetricsGridProps {
 }
 
 function formatCount(value: unknown): string {
-  return typeof value === "number" &&
-    Number.isSafeInteger(value) &&
-    value >= 0
-    ? value.toLocaleString("es-DO")
-    : "—";
+  if (typeof value !== "number") return "—";
+  if (!Number.isSafeInteger(value) || value < 0) return "—";
+  return value.toLocaleString("es-DO");
 }
 
 export function MetricsGrid({ data }: MetricsGridProps) {

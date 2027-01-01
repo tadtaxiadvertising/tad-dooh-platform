@@ -48,7 +48,7 @@ function selectFixtureDDL(full) {
     part.split("\n").filter(line => !line.trim().startsWith("--")).join("\n").trim()
   ).filter(Boolean);
   const tables = ["drivers", "payroll_payments", "financial_transactions", "wallets",
-    "devices", "campaigns", "device_campaigns", "media", "driver_locations", "playback_events", "advertisers"];
+    "devices", "campaigns", "device_campaigns", "media", "driver_locations", "playback_events", "advertisers", "videos", "media_assets"];
   const selected = [];
   for (const type of ['CREATE TYPE "SystemStatus" AS ENUM', 'CREATE TYPE "Currency" AS ENUM']) {
     const matches = statements.filter(statement => statement.startsWith(type));
@@ -495,6 +495,83 @@ async function verify() {
       assert.ok(allCsv.includes(campaign.id + ",Synthetic Commercial Campaign,ACTIVE,0,3,1500\n"));
       assert.deepEqual(await snapshot(), before, "Reports must not change playback evidence");
       console.log("TAD_COMMERCIAL_POP_SIMULATION_PASS");
+    });
+
+    await runCase("advertiser portal separates raw and verified playback evidence", async () => {
+      const { AdvertisersService } = require("../src/modules/advertisers/advertisers.service.ts");
+      const instance = new AdvertisersService(first, {});
+      const createAdvertiser = () => first.advertiser.create({ data: {
+        companyName: "Synthetic Portal Client", contactName: "Fixture Contact",
+        email: "fixture-" + randomUUID() + "@example.invalid",
+      } });
+      const advertiser = await createAdvertiser();
+      const other = await createAdvertiser();
+      const today = new Date("2026-11-15T00:00:00Z");
+      const createCampaign = owner => first.campaign.create({ data: {
+        name: "Synthetic Portal Campaign", advertiser: owner.companyName,
+        advertiserId: owner.id, status: "ACTIVE",
+        startDate: new Date("2026-11-01T00:00:00Z"),
+        endDate: new Date("2026-12-01T00:00:00Z"),
+      } });
+      const campaign = await createCampaign(advertiser);
+      const otherCampaign = await createCampaign(other);
+      const createVideo = campaignId => first.video.create({ data: {
+        campaignId, title: "Fixture", url: "https://example.invalid/fixture", duration: 30,
+      } });
+      const video = await createVideo(campaign.id);
+      const otherVideo = await createVideo(otherCampaign.id);
+      const asset = await first.mediaAsset.create({ data: {
+        campaignId: campaign.id, type: "video/mp4", filename: "fixture.mp4",
+        url: "https://example.invalid/asset", fileSize: 10, checksum: "fixture",
+      } });
+      const createDriver = isSimulated => first.driver.create({ data: {
+        fullName: "Synthetic Portal Identity", phone: "809" + String(sequence++),
+        isSimulated,
+      } });
+      const real = await createDriver(false);
+      const simulated = await createDriver(true);
+      const device = (driverId, isSimulated = false) => first.device.create({ data: {
+        deviceId: "fixture-" + randomUUID(), driverId, isSimulated,
+      } });
+      const realDevice = await device(real.id);
+      const historicDevice = await device(real.id);
+      const simulatedDevice = await device(real.id, true);
+      const deviceOfSimulated = await device(simulated.id);
+      const unassigned = await device(null);
+      let offset = 0;
+      const play = (screen, videoId, options = {}) => ({
+        deviceId: screen.deviceId, videoId, eventType: "play_confirm",
+        verified: true, isSimulated: false,
+        timestamp: new Date(today.getTime() + 1000 * offset++), ...options,
+      });
+      await first.playbackEvent.createMany({ data: [
+        play(realDevice, video.id), play(realDevice, asset.id),
+        play(unassigned, asset.id),
+        play(realDevice, video.id, { isSimulated: true }),
+        play(simulatedDevice, video.id), play(deviceOfSimulated, video.id),
+        play(realDevice, video.id, { verified: false }),
+        play(realDevice, video.id, { eventType: "END" }),
+        play(historicDevice, video.id, { timestamp: new Date(today.getTime() - 1000) }),
+        play(realDevice, otherVideo.id),
+      ] });
+      const ids = await instance.getAdvertiserVideoIds(advertiser.id);
+      assert.deepEqual(new Set(ids), new Set([video.id, asset.id]));
+      assert.equal(await instance.getLiveImpressionsForCampaigns(ids, today), 7,
+        "Legacy raw live count must not change");
+      assert.deepEqual(await instance.getVerifiedPortalPlaybackEvidence(ids, today), {
+        liveVerifiedImpressions: 3, allTimeVerifiedNodes: 3,
+      });
+      const otherIds = await instance.getAdvertiserVideoIds(other.id);
+      assert.deepEqual(await instance.getVerifiedPortalPlaybackEvidence(otherIds, today), {
+        liveVerifiedImpressions: 1, allTimeVerifiedNodes: 1,
+      });
+      assert.deepEqual(await instance.getVerifiedPortalPlaybackEvidence([], today), {
+        liveVerifiedImpressions: 0, allTimeVerifiedNodes: 0,
+      });
+      assert.equal(await first.playbackEvent.count({
+        where: { videoId: { in: [...ids, ...otherIds] } },
+      }), 10);
+      console.log("TAD_ADVERTISER_VERIFIED_PORTAL_EVIDENCE_PASS");
     });
 
     assert.equal(await first.financialTransaction.count(), 0);

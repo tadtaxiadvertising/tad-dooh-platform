@@ -391,8 +391,40 @@ describe("monthly payroll excludes one-time driver referral commissions", () => 
     expect(applyPenaltyLogic).toHaveBeenCalledTimes(3);
     expect(applyPenaltyLogic).toHaveBeenCalledWith(driver.id, 500);
     expect(findDrivers).toHaveBeenCalledWith({
+      where: { isSimulated: false },
       select: expect.not.objectContaining({ referrals: expect.anything() }),
     });
+    expect(findDrivers).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({
+          devices: expect.objectContaining({
+            where: { isSimulated: false },
+          }),
+        }),
+      }),
+    );
+    expect(context.prisma.driverLocation.groupBy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          isSimulated: false,
+          driver: { isSimulated: false },
+          device: { isSimulated: false },
+        }),
+      }),
+    );
+    expect(context.prisma.playbackEvent.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          eventType: "play_confirm",
+          verified: true,
+          isSimulated: false,
+          device: {
+            isSimulated: false,
+            driver: { isSimulated: false },
+          },
+        }),
+      }),
+    );
     expect(context.logger.error).not.toHaveBeenCalled();
   });
 });

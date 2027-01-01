@@ -426,6 +426,67 @@ async function verify() {
       console.log("TAD_PAYROLL_MIXED_EVIDENCE_PASS");
     });
 
+    await runCase("silent device detection uses hardware IDs and preserves UUIDs", async () => {
+      const { VerifiedMetricsService } = require("../src/modules/verified-metrics/verified-metrics.service.ts");
+      const instance = new VerifiedMetricsService(first);
+      const from = new Date("2024-02-01T00:00:00Z");
+      const to = new Date("2024-02-29T23:59:59Z");
+      const createDriver = () => first.driver.create({ data: {
+        fullName: "Synthetic Anomaly Driver", phone: "809" + String(sequence++),
+      } });
+      const activeDriver = await createDriver();
+      const silentDriver = await createDriver();
+      const device = (driverId, taxiNumber) => first.device.create({ data: {
+        deviceId: "fixture-" + randomUUID(), driverId, taxiNumber,
+      } });
+      const active = await device(activeDriver.id, "ANOMALY-A");
+      const silent = await device(silentDriver.id, "ANOMALY-B");
+      const unrelated = await device(null, "ANOMALY-C");
+      const createCampaign = () => first.campaign.create({ data: {
+        name: "Synthetic Anomaly Campaign", advertiser: "Fixture", status: "ACTIVE",
+        startDate: from, endDate: to,
+      } });
+      const campaign = await createCampaign();
+      const secondCampaign = await createCampaign();
+      const asset = await first.mediaAsset.create({ data: {
+        campaignId: campaign.id, type: "video/mp4", filename: "fixture.mp4",
+        url: "https://example.invalid/anomaly", fileSize: 10, checksum: "fixture",
+      } });
+      await first.deviceCampaign.createMany({ data: [
+        { campaign_id: campaign.id, device_id: active.id },
+        { campaign_id: campaign.id, device_id: silent.id },
+        { campaign_id: secondCampaign.id, device_id: active.id },
+      ] });
+      let offset = 0;
+      const play = (screen, options = {}) => ({
+        deviceId: screen.deviceId, videoId: asset.id, eventType: "play_confirm",
+        verified: true, isSimulated: false,
+        timestamp: new Date(Date.UTC(2024, 1, 15, 12, 0, offset++)), ...options,
+      });
+      await first.playbackEvent.createMany({ data: [
+        play(active), play(active), play(unrelated),
+        play(silent, { verified: false }),
+        play(silent, { eventType: "END" }),
+        play(silent, { timestamp: new Date("2024-03-01T00:00:00Z") }),
+      ] });
+      const snapshot = () => first.playbackEvent.findMany({
+        where: { videoId: asset.id }, orderBy: { timestamp: "asc" },
+      });
+      const before = await snapshot();
+      assert.notEqual(active.id, active.deviceId);
+      assert.notEqual(silent.id, silent.deviceId);
+      const report = await instance.detectAnomalies(from, to);
+      assert.equal(report.totalAssignedDevices, 2);
+      assert.equal(report.devicesWithVerifiedPlays, 1);
+      assert.equal(report.silentDevicesCount, 1);
+      assert.deepEqual(report.silentDevices, [{
+        deviceId: silent.id, taxiNumber: "ANOMALY-B",
+        driverName: silentDriver.fullName,
+      }]);
+      assert.deepEqual(await snapshot(), before, "Anomaly reports are read-only");
+      console.log("TAD_SILENT_DEVICE_HARDWARE_ID_PASS");
+    });
+
     await runCase("commercial reports exclude simulated playback evidence", async () => {
       const instance = new FinanceService(first, {}, {}, {}, {}, {});
       const createDriver = isSimulated => first.driver.create({ data: {

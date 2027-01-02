@@ -594,6 +594,86 @@ async function verify() {
       console.log("TAD_PAYROLL_DELIVERY_CLAIM_LAB_PASS");
     });
 
+    await runCase("append-only provider observation laboratory", async () => {
+      const { claimRecordedPayrollDelivery, recordPayrollDeliveryOutcome } =
+        require("../src/modules/finance/payroll-delivery-claim.candidate.ts");
+      const { appendPayrollDeliveryObservation, summarizePayrollDeliveryObservation } =
+        require("../src/modules/finance/payroll-delivery-observation.candidate.ts");
+      await sql(fs.readFileSync(path.join(api, "scripts/fixtures/payroll-delivery-observation.candidate.sql"), "utf8"));
+      const person = await driver();
+      await payroll(person.id, 126);
+      const paid = await invoke(service(first), person.id);
+      const ledger = await first.financialTransaction.findUniqueOrThrow({
+        where: { reference: paid.referenceNum },
+      });
+      const wallet = await first.wallet.findUniqueOrThrow({ where: { driverId: person.id } });
+      const count = notifications.length;
+      const input = {
+        payrollId: paid.id, ledgerId: ledger.id, channel: "WHATSAPP",
+        evidenceDigest: "1".repeat(64), recipientDigest: "2".repeat(64),
+      };
+      const claim = await claimRecordedPayrollDelivery(first, input);
+      assert.equal(claim.kind, "claimed");
+      const id = claim.claimId;
+      const observation = {
+        claimId: id, providerEventDigest: "3".repeat(64),
+        providerMessageDigest: "4".repeat(64), outcome: "DELIVERED",
+      };
+      assert.equal(await appendPayrollDeliveryObservation(first, observation), "not-terminal");
+      assert.equal(await recordPayrollDeliveryOutcome(first, id, "UNKNOWN"), "recorded");
+      const outcomes = await Promise.all(Array.from({ length: 10 }, (_, i) =>
+        appendPayrollDeliveryObservation(i % 2 ? first : second, observation)));
+      assert.equal(outcomes.filter(x => x === "recorded").length, 1);
+      assert.equal(outcomes.filter(x => x === "existing").length, 9);
+      assert.equal(await appendPayrollDeliveryObservation(first, {
+        ...observation, outcome: "FAILED_DEFINITE",
+      }), "conflict");
+      assert.equal(await appendPayrollDeliveryObservation(first, {
+        ...observation, providerEventDigest: "5".repeat(64),
+        providerMessageDigest: "6".repeat(64),
+      }), "conflict");
+      assert.equal(await appendPayrollDeliveryObservation(first, {
+        ...observation, providerEventDigest: "7".repeat(64), outcome: "ACCEPTED",
+      }), "recorded");
+      assert.deepEqual(await summarizePayrollDeliveryObservation(first, id), {
+        reservation: "UNKNOWN", observation: "DELIVERED", resendAllowed: false,
+      });
+      assert.equal(await appendPayrollDeliveryObservation(first, {
+        ...observation, providerEventDigest: "8".repeat(64), outcome: "FAILED_DEFINITE",
+      }), "recorded");
+      assert.deepEqual(await summarizePayrollDeliveryObservation(first, id), {
+        reservation: "UNKNOWN", observation: "CONFLICT", resendAllowed: false,
+      });
+      assert.deepEqual(await claimRecordedPayrollDelivery(second, input), {
+        kind: "existing", state: "UNKNOWN",
+      });
+      assert.equal(await appendPayrollDeliveryObservation(first, {
+        ...observation, claimId: randomUUID(),
+      }), "not-found");
+      await assert.rejects(appendPayrollDeliveryObservation(first, {
+        ...observation, providerMessageDigest: "raw-provider-id",
+      }));
+      const other = await claimRecordedPayrollDelivery(second, { ...input, channel: "EMAIL" });
+      assert.equal(other.kind, "claimed");
+      assert.equal(await recordPayrollDeliveryOutcome(second, other.claimId, "UNKNOWN"), "recorded");
+      assert.equal(await appendPayrollDeliveryObservation(second, {
+        ...observation, claimId: other.claimId, providerEventDigest: "9".repeat(64),
+      }), "conflict");
+      assert.equal(await appendPayrollDeliveryObservation(second, {
+        ...observation, claimId: other.claimId, providerMessageDigest: "a".repeat(64),
+      }), "conflict");
+      assert.deepEqual(await summarizePayrollDeliveryObservation(second, other.claimId), {
+        reservation: "UNKNOWN", observation: "NONE", resendAllowed: false,
+      });
+      assert.equal(await sql('SELECT count(*) FROM "tad_payroll_delivery_message_lab"'), "1");
+      assert.equal(await sql('SELECT count(*) FROM "tad_payroll_delivery_observation_lab"'), "3");
+      assert.deepEqual(await first.payrollPayment.findUniqueOrThrow({ where: { id: paid.id } }), paid);
+      assert.deepEqual(await first.financialTransaction.findUniqueOrThrow({ where: { id: ledger.id } }), ledger);
+      assert.deepEqual(await first.wallet.findUniqueOrThrow({ where: { id: wallet.id } }), wallet);
+      assert.equal(notifications.length, count);
+      console.log("TAD_PAYROLL_DELIVERY_OBSERVATION_LAB_PASS");
+    });
+
     if (failures.length) {
       throw new Error("RED payroll contracts: " + failures.length + "\n" + failures.join("\n"));
     }

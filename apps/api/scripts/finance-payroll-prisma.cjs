@@ -674,6 +674,119 @@ async function verify() {
       console.log("TAD_PAYROLL_DELIVERY_OBSERVATION_LAB_PASS");
     });
 
+    await runCase("integrated UltraMsg reconciliation laboratory", async () => {
+      const { createHash, createSecretKey, randomBytes } = require("node:crypto");
+      const { createPayrollRecipientFingerprint, verifyPayrollRecipientFingerprint } =
+        require("../src/modules/finance/payroll-recipient-hmac.candidate.ts");
+      const { claimRecordedPayrollDelivery, recordPayrollDeliveryOutcome } =
+        require("../src/modules/finance/payroll-delivery-claim.candidate.ts");
+      const { appendPayrollDeliveryObservation, summarizePayrollDeliveryObservation } =
+        require("../src/modules/finance/payroll-delivery-observation.candidate.ts");
+      const { createUltraMsgPayrollReadPort } =
+        require("../src/modules/finance/payroll-ultramsg-http-read.candidate.ts");
+      const { observeUltraMsgPayrollDelivery } =
+        require("../src/modules/finance/payroll-ultramsg-read.candidate.ts");
+      const person = await driver();
+      await payroll(person.id, 127);
+      const instance = service(first);
+      const paid = await invoke(instance, person.id);
+      const evidence = await instance.getRecordedPayrollSettlement(paid.id);
+      const ledger = await first.financialTransaction.findUniqueOrThrow({ where: { id: evidence.ledgerId } });
+      const wallet = await first.wallet.findUniqueOrThrow({ where: { driverId: person.id } });
+      const count = notifications.length;
+      const phone = "+18095550100"; // Synthetic recipient; not fetched from an auth provider.
+      const context = { payrollId: paid.id, driverId: person.id, phone };
+      const historicalKey = createSecretKey(randomBytes(32));
+      const keys = new Map([["fixture-v1", historicalKey], ["fixture-v2", createSecretKey(randomBytes(32))]]);
+      const fingerprint = createPayrollRecipientFingerprint(keys, "fixture-v1", context);
+      const hash = (...parts) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+      const input = {
+        payrollId: paid.id, ledgerId: ledger.id, channel: "WHATSAPP",
+        evidenceDigest: hash("fixture-evidence-v1", evidence),
+        recipientDigest: fingerprint.digest,
+      };
+      const claim = await claimRecordedPayrollDelivery(first, input);
+      assert.equal(claim.kind, "claimed");
+      const id = claim.claimId;
+      const binding = { instanceId: "instance123", messageId: 311777, referenceId: id, phone };
+      const messageDigest = hash("fixture-message-v1", binding.instanceId, binding.messageId);
+      assert.equal(await recordPayrollDeliveryOutcome(first, id, "UNKNOWN"), "recorded");
+      const row = {
+        id: binding.messageId, referenceId: binding.referenceId, to: "18095550100@c.us",
+        type: "chat", status: "sent", ack: "server", body: "synthetic private content",
+      };
+      let responseRows = [row];
+      let readCount = 0;
+      let unavailable = false;
+      const port = createUltraMsgPayrollReadPort(
+        { instanceId: binding.instanceId, token: "synthetic-fixture-token" },
+        async (url, init) => {
+          readCount++;
+          assert.equal(init.method, "GET");
+          assert.equal(init.redirect, "error");
+          assert.equal(new URL(url).origin, "https://api.ultramsg.com");
+          if (unavailable) throw new Error("synthetic transport failure");
+          return new Response(JSON.stringify({ messages: responseRows }), {
+            headers: { "content-type": "application/json" },
+          });
+        },
+      );
+      const { reconcileBoundUltraMsgObservationLab } =
+        require("../src/modules/finance/payroll-ultramsg-reconciliation.candidate.ts");
+      const run = (client = first, change = {}, keyRing = keys) =>
+        reconcileBoundUltraMsgObservationLab(client, port, keyRing, {
+          claimId: id, binding, context, keyId: fingerprint.keyId, ...change,
+        });
+      assert.equal(await run(), "conflict", "Missing dispatch binding must not be inferred");
+      assert.equal(readCount, 0);
+      assert.equal(await appendPayrollDeliveryObservation(first, {
+        claimId: id, providerMessageDigest: messageDigest,
+        providerEventDigest: hash("unbound-fixture-event", id), outcome: "DELIVERED",
+      }, true), "conflict");
+      // Simulate a previously established dispatch receipt. No provider call or
+      // actual dispatch is made; polling must not establish a new message identity.
+      await first.$executeRaw`
+        INSERT INTO "tad_payroll_delivery_message_lab" ("claim_id", "provider_message_digest")
+        VALUES (${id}::uuid, ${messageDigest})
+      `;
+      assert.equal(verifyPayrollRecipientFingerprint(keys, fingerprint, context), "matched");
+      const retiredKeys = new Map([["fixture-v2", keys.get("fixture-v2")]]);
+      assert.equal(await run(first, {}, retiredKeys), "unavailable");
+      assert.equal(await run(first, { context: { ...context, phone: "+18295550100" } }), "conflict");
+      assert.equal(await run(first, { binding: { ...binding, messageId: 311778 } }), "conflict");
+      assert.equal(await run(first, { binding: { ...binding, referenceId: randomUUID() } }), "conflict");
+      assert.equal(readCount, 0, "Unbound identities must not reach the provider read port");
+      responseRows = [];
+      assert.equal(await run(), "unknown");
+      responseRows = [row, { ...row, id: 311778 }];
+      assert.equal(await run(), "unknown");
+      unavailable = true;
+      assert.equal(await run(), "unavailable");
+      unavailable = false;
+      assert.deepEqual(await summarizePayrollDeliveryObservation(first, id), {
+        reservation: "UNKNOWN", observation: "NONE", resendAllowed: false,
+      });
+      responseRows = [row];
+      assert.equal(await run(), "recorded");
+      responseRows = [{ ...row, ack: "device" }];
+      const observed = await Promise.all(Array.from({ length: 10 }, (_, i) => run(i % 2 ? first : second)));
+      assert.equal(observed.filter(x => x === "recorded").length, 1);
+      assert.equal(observed.filter(x => x === "existing").length, 9);
+      responseRows = [{ ...row, ack: "read" }];
+      assert.equal(await run(), "existing");
+      const events = await first.$queryRaw`SELECT count(*)::int AS count FROM "tad_payroll_delivery_observation_lab" WHERE "claim_id" = ${id}::uuid`;
+      assert.deepEqual(events, [{ count: 2 }]);
+      assert.deepEqual(await summarizePayrollDeliveryObservation(first, id), {
+        reservation: "UNKNOWN", observation: "DELIVERED", resendAllowed: false,
+      });
+      assert.deepEqual(await claimRecordedPayrollDelivery(second, input), { kind: "existing", state: "UNKNOWN" });
+      assert.deepEqual(await first.payrollPayment.findUniqueOrThrow({ where: { id: paid.id } }), paid);
+      assert.deepEqual(await first.financialTransaction.findUniqueOrThrow({ where: { id: ledger.id } }), ledger);
+      assert.deepEqual(await first.wallet.findUniqueOrThrow({ where: { id: wallet.id } }), wallet);
+      assert.equal(notifications.length, count);
+      console.log("TAD_ULTRAMSG_RECONCILIATION_E2E_LAB_PASS");
+    });
+
     if (failures.length) {
       throw new Error("RED payroll contracts: " + failures.length + "\n" + failures.join("\n"));
     }

@@ -390,6 +390,8 @@ export class FinanceService {
                 : penaltyPercentage,
             currency: "DOP",
             status: paymentRecord?.status || "PENDING",
+            payrollId:
+              paymentRecord?.status === "PAID" ? paymentRecord.id : null,
             paidAt: paymentRecord?.paidAt,
             reference: paymentRecord?.referenceNum,
           };

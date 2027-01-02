@@ -527,6 +527,8 @@ async function verify() {
       } });
       await assert.rejects(instance.getRecordedPayrollSettlement(paid.id), expectConflict);
       await assert.rejects(instance.getRecordedPayrollSettlement(duplicate.id), expectConflict);
+      // Remove only the deliberately inserted synthetic duplicate after verifying rejection.
+      await first.payrollPayment.delete({ where: { id: duplicate.id } });
       const legacy = await driver();
       const incomplete = await payroll(legacy.id, 123, "PAID", null);
       await assert.rejects(instance.getRecordedPayrollSettlement(incomplete.id), expectConflict);
@@ -884,6 +886,75 @@ async function verify() {
       assert.deepEqual(await first.wallet.findUniqueOrThrow({ where: { id: wallet.id } }), wallet);
       assert.equal(notifications.length, count);
       console.log("TAD_ULTRAMSG_RECONCILIATION_E2E_LAB_PASS");
+    });
+
+    await runCase("payroll reference uniqueness migration laboratory", async () => {
+      const readFixture = name => fs.readFileSync(path.join(api, "scripts/fixtures", name), "utf8");
+      const preflightSql = readFixture("payroll-reference-preflight.sql");
+      const indexSql = readFixture("payroll-reference-unique.candidate.sql");
+      const preflight = async () => JSON.parse(await sql(preflightSql));
+      const original = await preflight();
+      assert.equal(original.duplicate_groups, 0);
+      const person = await driver();
+      const other = await driver();
+      const third = await driver();
+      await payroll(person.id, 128);
+      const paid = await invoke(service(first), person.id);
+      const ledger = await first.financialTransaction.findUniqueOrThrow({ where: { reference: paid.referenceNum } });
+      const wallet = await first.wallet.findUniqueOrThrow({ where: { driverId: person.id } });
+      const count = notifications.length;
+      const duplicate = await payroll(other.id, 128, "PAID", paid.referenceNum);
+      const blank = await payroll(third.id, 10, "PENDING", "   ");
+      const dirty = await preflight();
+      assert.equal(dirty.duplicate_groups, 1);
+      assert.equal(dirty.duplicate_rows, 2);
+      assert.equal(dirty.blank_references, original.blank_references + 1);
+      assert.equal(dirty.total_rows, original.total_rows + 3);
+      assert.ok(!JSON.stringify(dirty).includes(paid.referenceNum));
+      await assert.rejects(sql(indexSql), error =>
+        /could not create unique index|duplicate key/i.test(error.stderr || error.message));
+      assert.deepEqual(await preflight(), dirty);
+      assert.deepEqual(await first.payrollPayment.findUniqueOrThrow({ where: { id: duplicate.id } }), duplicate);
+      assert.equal(await sql("SELECT count(*) FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'tad_payroll_reference_unique_lab'"), "0");
+      await assert.rejects(service(first).getRecordedPayrollSettlement(paid.id), expectConflict);
+
+      // Test cleanup only: never propose deleting historical production data.
+      await first.payrollPayment.delete({ where: { id: duplicate.id } });
+      await first.payrollPayment.delete({ where: { id: blank.id } });
+      assert.equal((await preflight()).duplicate_groups, 0);
+      assert.equal((await preflight()).blank_references, original.blank_references);
+      await sql(indexSql);
+      assert.equal(await sql("SELECT count(*) FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname = 'tad_payroll_reference_unique_lab' AND i.indisunique AND i.indisvalid"), "1");
+      const pendingA = await payroll(other.id, 22);
+      const pendingB = await payroll(third.id, 23);
+      assert.equal(pendingA.referenceNum, null);
+      assert.equal(pendingB.referenceNum, null);
+      const newReference = "FIXTURE-CONCURRENT-" + randomUUID();
+      const contenders = await Promise.allSettled([
+        first.payrollPayment.update({ where: { id: pendingA.id }, data: { referenceNum: newReference } }),
+        second.payrollPayment.update({ where: { id: pendingB.id }, data: { referenceNum: newReference } }),
+      ]);
+      assert.equal(contenders.filter(x => x.status === "fulfilled").length, 1);
+      const rejected = contenders.find(x => x.status === "rejected");
+      assert.equal(rejected.reason.code, "P2002");
+      const remaining = await first.payrollPayment.findMany({ where: { id: { in: [pendingA.id, pendingB.id] } } });
+      assert.equal(remaining.filter(x => x.referenceNum === newReference).length, 1);
+      const loser = remaining.find(x => x.referenceNum === null);
+      assert.ok(loser);
+      await assert.rejects(second.$transaction(async tx => {
+        await tx.wallet.update({ where: { id: wallet.id }, data: { availableBalance: { increment: 1 } } });
+        await tx.payrollPayment.update({ where: { id: loser.id }, data: { referenceNum: paid.referenceNum } });
+      }), error => error.code === "P2002");
+      assert.deepEqual(await first.payrollPayment.findUniqueOrThrow({ where: { id: loser.id } }), loser);
+      const insertionDriver = await driver();
+      await assert.rejects(payroll(insertionDriver.id, 30, "PENDING", paid.referenceNum), error => error.code === "P2002");
+      assert.equal((await preflight()).duplicate_groups, 0);
+      assert.deepEqual(await first.payrollPayment.findUniqueOrThrow({ where: { id: paid.id } }), paid);
+      assert.deepEqual(await first.financialTransaction.findUniqueOrThrow({ where: { id: ledger.id } }), ledger);
+      assert.deepEqual(await first.wallet.findUniqueOrThrow({ where: { id: wallet.id } }), wallet);
+      assert.equal(notifications.length, count);
+      assert.equal((await service(first).getRecordedPayrollSettlement(paid.id)).reference, paid.referenceNum);
+      console.log("TAD_PAYROLL_REFERENCE_UNIQUENESS_LAB_PASS");
     });
 
     if (failures.length) {

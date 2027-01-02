@@ -653,6 +653,19 @@ async function verify() {
       await assert.rejects(appendPayrollDeliveryObservation(first, {
         ...observation, providerMessageDigest: "raw-provider-id",
       }));
+      const other = await claimRecordedPayrollDelivery(second, { ...input, channel: "EMAIL" });
+      assert.equal(other.kind, "claimed");
+      assert.equal(await recordPayrollDeliveryOutcome(second, other.claimId, "UNKNOWN"), "recorded");
+      assert.equal(await appendPayrollDeliveryObservation(second, {
+        ...observation, claimId: other.claimId, providerEventDigest: "9".repeat(64),
+      }), "conflict");
+      assert.equal(await appendPayrollDeliveryObservation(second, {
+        ...observation, claimId: other.claimId, providerMessageDigest: "a".repeat(64),
+      }), "conflict");
+      assert.deepEqual(await summarizePayrollDeliveryObservation(second, other.claimId), {
+        reservation: "UNKNOWN", observation: "NONE", resendAllowed: false,
+      });
+      assert.equal(await sql('SELECT count(*) FROM "tad_payroll_delivery_message_lab"'), "1");
       assert.equal(await sql('SELECT count(*) FROM "tad_payroll_delivery_observation_lab"'), "3");
       assert.deepEqual(await first.payrollPayment.findUniqueOrThrow({ where: { id: paid.id } }), paid);
       assert.deepEqual(await first.financialTransaction.findUniqueOrThrow({ where: { id: ledger.id } }), ledger);

@@ -40,7 +40,7 @@ describe("Recorded payroll settlement PDF HTTP", () => {
     amount: 123.45,
     currency: "DOP" as const,
     recordedAt: "2026-12-01T00:00:00.000Z",
-    reference: "FIXTURE-REFERENCE",
+    reference: "PAY-2611-33333333-3333-4333-8333-333333333333",
     ledgerId: "22222222-2222-4222-8222-222222222222",
     evidenceType: "RECORDED_PAYROLL_SETTLEMENT" as const,
     bankTransferEvidence: "NOT_ESTABLISHED" as const,
@@ -171,6 +171,7 @@ describe("Recorded payroll settlement PDF HTTP", () => {
       expect(spy).toHaveBeenCalledWith(evidence);
       expect(render).toHaveBeenCalledTimes(1);
       expect(definition).toContain("DOP 123.45");
+      expect(definition).toContain(evidence.reference);
       expect(definition).toContain("2026-11");
       expect(definition).toContain("NO ACREDITADA");
       expect(definition).toContain("No acredita una transferencia bancaria");

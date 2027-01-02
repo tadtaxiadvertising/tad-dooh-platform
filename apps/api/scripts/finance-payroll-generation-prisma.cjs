@@ -404,6 +404,8 @@ async function verify() {
       const paidRow = calculated.find(row => row.driverId === paidDriver.id);
       assert.ok(paidRow, "Paid history missing");
       assert.equal(paidRow.status, "PAID");
+      assert.equal(paidRow.payrollId, priorPaid.id);
+      assert.equal(realRow.payrollId, null);
       assert.equal(paidRow.totalAmount, priorPaid.amount);
       assert.equal(paidRow.activeAds, priorPaid.activeAds);
       assert.equal(paidRow.gpsPoints, priorPaid.gpsPoints);

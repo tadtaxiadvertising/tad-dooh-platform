@@ -8,6 +8,7 @@ import {
   Query,
   Res,
   HttpStatus,
+  ConflictException,
   Logger,
   UseInterceptors,
   InternalServerErrorException,
@@ -199,21 +200,11 @@ export class FinanceController {
     );
   }
 
+  // Legacy caller-supplied payment claims cannot authorize external delivery.
   @Post("payroll/whatsapp-confirm")
-  async sendWhatsAppPaymentConfirm(
-    @Body()
-    body: {
-      phone: string;
-      driverName: string;
-      amount: number;
-      month: string;
-    },
-  ) {
-    return this.whatsappService.sendDriverPaymentConfirm(
-      body.phone,
-      body.driverName,
-      body.amount,
-      body.month,
+  async sendWhatsAppPaymentConfirm(): Promise<never> {
+    throw new ConflictException(
+      "MANUAL_PAYROLL_CONFIRMATION_CANONICAL_DELIVERY_REQUIRED",
     );
   }
 
@@ -472,56 +463,13 @@ export class FinanceController {
   }
 
   /**
-   * Envía la confirmación de pago a un conductor por email.
-   * POST /finance/payroll/email-confirm
-   * Body: { email: string; driverName: string; amount: number; month: string; driverId?: string }
+   * Containment until recipient binding and idempotent delivery are available.
    */
   @Post("payroll/email-confirm")
-  async emailDriverPaymentConfirm(
-    @Body()
-    body: {
-      email: string;
-      driverName: string;
-      amount: number;
-      month: string;
-      driverId?: string;
-    },
-  ) {
-    let pdfBuffer: Buffer | undefined;
-
-    // Generate driver settlement PDF if driverId provided
-    if (body.driverId) {
-      try {
-        const driver = await this.prisma.driver.findUnique({
-          where: { id: body.driverId },
-        });
-        if (driver) {
-          pdfBuffer = await this.invoiceService.generateDriverSettlementPDF({
-            chofer: driver.fullName,
-            placa: driver.licensePlate || "N/A",
-            ingreso: body.amount.toString(),
-            anuncios: "Revisar Detalle",
-          });
-        }
-      } catch (e) {
-        // PDF generation is optional; proceed without it
-      }
-    }
-
-    const result = await this.emailService.sendDriverPaymentConfirmation(
-      body.email,
-      body.driverName,
-      body.amount,
-      body.month,
-      pdfBuffer,
+  async emailDriverPaymentConfirm(): Promise<never> {
+    throw new ConflictException(
+      "MANUAL_PAYROLL_CONFIRMATION_CANONICAL_DELIVERY_REQUIRED",
     );
-
-    return {
-      ...result,
-      message: result.success
-        ? "Email enviado al conductor"
-        : "Error al enviar el email",
-    };
   }
 
   // ─────────────────────────────────────────────────────────────────────────────

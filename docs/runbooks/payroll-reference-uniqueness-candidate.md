@@ -95,3 +95,34 @@ Acceptance marker: TAD_PAYROLL_REFERENCE_CONCURRENT_INDEX_RECOVERY_LAB_PASS.
 New CI results pending at authoring. No production counts, live index builds,
 actual runner migration rehearsal, 10x benchmark, or release authorization
 are established by this design.
+
+## Bounded 10x reference-index microbenchmark
+
+The disposable payroll fixture now runs a reference-index microbenchmark
+using a separate table cloned from the generated payroll column types and
+defaults, without copying financial records, foreign keys or indexes.
+The synthetic baseline is 10,000 rows and the 10x case is 100,000 rows;
+80% contain distinct 45-character references and 20% contain NULL.
+These are experimental sizes, not observed TAD production volumes.
+
+For each size it measures five exact-reference count lookups without the
+reference index, then alternates two ordinary and two concurrent unique
+index builds, one at a time on identical data. It measures five indexed
+lookups after the first build. Record wall-clock build time (includes
+Docker/psql invocation), index bytes, PostgreSQL execution time and plan
+node types. Verify actual row count, NULL count, unique/valid/ready/live
+catalog flags and indexed lookup correctness. No fixed latency threshold:
+runner noise, cache state and storage affect results.
+
+Output markers:
+- TAD_PAYROLL_REFERENCE_INDEX_10X_METRICS (JSON; synthetic aggregate only).
+- TAD_PAYROLL_REFERENCE_INDEX_10X_LAB_PASS.
+
+This is not a concurrent workload benchmark, cold-cache test, live
+migration or full payroll/API throughput test. The table has no production
+secondary indexes, foreign keys, RLS, tenant distribution or real write
+traffic. Do not extrapolate these results into a production SLA or choose
+a migration strategy solely from elapsed build time. The restored staging
+rehearsal must still measure writer lock waits, long transactions, disk and
+WAL usage, query latency under representative concurrent load, actual
+Prisma runner behavior and recovery. Preserve #217/#627 release hold.

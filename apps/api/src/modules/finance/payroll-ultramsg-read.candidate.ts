@@ -73,11 +73,15 @@ export async function observeUltraMsgPayrollDelivery(
       return { kind: "unknown" };
     }
 
-    const matches = rows.filter((row) => row.id === binding.messageId);
+    const matches = rows.filter(
+      (row) =>
+        row.id === binding.messageId || row.referenceId === binding.referenceId,
+    );
     if (matches.length !== 1) return { kind: "unknown" };
     const message = matches[0];
     const expectedTo = binding.phone.slice(1) + "@c.us";
     if (
+      message.id !== binding.messageId ||
       message.referenceId !== binding.referenceId ||
       message.to !== expectedTo ||
       message.type !== "chat" ||

@@ -76,7 +76,10 @@ export async function reconcileBoundUltraMsgObservationLab(
         AND p."driver_id" = ${context.driverId}
         AND p."status" = 'PAID'
     `;
-    if (rows.length !== 1 || rows[0].provider_message_digest !== messageDigest) {
+    if (
+      rows.length !== 1 ||
+      rows[0].provider_message_digest !== messageDigest
+    ) {
       return "conflict";
     }
     return verifyPayrollRecipientFingerprint(

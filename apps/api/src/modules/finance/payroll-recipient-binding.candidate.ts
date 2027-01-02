@@ -8,6 +8,7 @@ import type { SupabaseService } from "../supabase/supabase.service";
 type RecipientDecision =
   | { kind: "bound"; phone: string }
   | { kind: "denied" | "unavailable" };
+  { kind: "bound"; phone: string } | { kind: "denied" | "unavailable" };
 
 /**
  * Internal candidate only. The driver ID must come from recorded payroll

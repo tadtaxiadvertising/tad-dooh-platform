@@ -805,7 +805,68 @@ async function verify() {
       assert.deepEqual({ ...restoredPayroll, ...("updatedAt" in paid ? { updatedAt: paid.updatedAt } : {}) }, paid);
       assert.deepEqual({ ...restoredLedger, ...("updatedAt" in ledger ? { updatedAt: ledger.updatedAt } : {}) }, ledger);
       responseRows = [row];
-      assert.equal(await run(), "recorded");
+      // Test at the actual append boundary, after the eligibility callback.
+      // NOWAIT proves conflicting locks without sleeps or timing guesses.
+      let lockChecks = 0;
+      const lockConflict = error =>
+        error?.code === "P2010" && error?.meta?.code === "55P03";
+      const lockedClient = new Proxy(first, {
+        get(target, property) {
+          if (property !== "$transaction") {
+            const value = Reflect.get(target, property, target);
+            return typeof value === "function" ? value.bind(target) : value;
+          }
+          return (callback, ...args) => target.$transaction(tx =>
+            callback(new Proxy(tx, {
+              get(transaction, method) {
+                const value = Reflect.get(transaction, method, transaction);
+                if (method !== "$executeRaw") {
+                  return typeof value === "function" ? value.bind(transaction) : value;
+                }
+                return async (strings, ...params) => {
+                  if (strings.join(" ").includes('INSERT INTO "tad_payroll_delivery_observation_lab"')) {
+                    await assert.rejects(second.$queryRaw`
+                      SELECT "id" FROM "payroll_payments"
+                      WHERE "id" = ${paid.id}::uuid FOR NO KEY UPDATE NOWAIT
+                    `, lockConflict);
+                    await assert.rejects(second.$queryRaw`
+                      SELECT "id" FROM "financial_transactions"
+                      WHERE "id" = ${ledger.id}::uuid FOR NO KEY UPDATE NOWAIT
+                    `, lockConflict);
+                    await assert.rejects(second.$queryRaw`
+                      SELECT "claim_id" FROM "tad_payroll_delivery_message_lab"
+                      WHERE "claim_id" = ${id}::uuid FOR NO KEY UPDATE NOWAIT
+                    `, lockConflict);
+                    await assert.rejects(second.$queryRaw`
+                      SELECT "id" FROM "wallets"
+                      WHERE "id" = ${wallet.id}::uuid FOR UPDATE NOWAIT
+                    `, lockConflict);
+                    // Only wallet existence matters; balance writers must not
+                    // be blocked by a stronger wallet row lock than necessary.
+                    assert.equal((await second.$queryRaw`
+                      SELECT "id" FROM "wallets"
+                      WHERE "id" = ${wallet.id}::uuid FOR NO KEY UPDATE NOWAIT
+                    `).length, 1);
+                    lockChecks++;
+                  }
+                  return value.call(transaction, strings, ...params);
+                };
+              },
+            })), ...args);
+        },
+      });
+      assert.equal(await run(lockedClient), "recorded");
+      assert.equal(lockChecks, 1);
+      // Transaction ended: locks must be released, not retained during polling.
+      assert.equal((await second.$queryRaw`
+        SELECT "id" FROM "payroll_payments"
+        WHERE "id" = ${paid.id}::uuid FOR UPDATE NOWAIT
+      `).length, 1);
+      assert.equal((await second.$queryRaw`
+        SELECT "id" FROM "financial_transactions"
+        WHERE "id" = ${ledger.id}::uuid FOR UPDATE NOWAIT
+      `).length, 1);
+      console.log("TAD_PAYROLL_OBSERVATION_ROW_LOCKS_LAB_PASS");
       responseRows = [{ ...row, ack: "device" }];
       const observed = await Promise.all(Array.from({ length: 10 }, (_, i) => run(i % 2 ? first : second)));
       assert.equal(observed.filter(x => x === "recorded").length, 1);

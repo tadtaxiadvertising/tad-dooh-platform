@@ -105,6 +105,7 @@ describe("UltraMsg bounded HTTP read candidate", () => {
     ["application/json", "{"],
     ["application/json", '{"messages":null}'],
     ["application/json", '{"messages":[null]}'],
+    ["application/json", JSON.stringify({ messages: [{ ...row, ack: { body: "private" } }] })],
     ["application/json", JSON.stringify({ messages: Array(101).fill(row) })],
   ])("rejects an invalid payload", async (contentType, body) => {
     const { request, port } = fixture();

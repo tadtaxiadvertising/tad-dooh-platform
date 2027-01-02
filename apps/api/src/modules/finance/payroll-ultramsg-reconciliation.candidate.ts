@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
-import type { PrismaClient } from "@prisma/client";
+import { ConflictException, NotFoundException } from "@nestjs/common";
+import type { Prisma, PrismaClient } from "@prisma/client";
+import { readRecordedPayrollSettlement } from "./recorded-payroll-evidence";
 import { appendPayrollDeliveryObservation } from "./payroll-delivery-observation.candidate";
 import { verifyPayrollRecipientFingerprint } from "./payroll-recipient-hmac.candidate";
 import { observeUltraMsgPayrollDelivery } from "./payroll-ultramsg-read.candidate";
@@ -12,7 +14,6 @@ type Input = {
   claimId: string;
   binding: Binding;
   context: Context;
-  keyId: string;
 };
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -24,7 +25,7 @@ function hash(...parts: unknown[]): string {
 /**
  * LAB ONLY. The fixture supplies synthetic dispatch and recipient evidence.
  * Never establishes a message binding, sends, or releases a reservation.
- * Production needs durable key IDs, authenticated dispatch evidence, scoped
+ * Production needs authenticated dispatch evidence, scoped
  * provider digests, and a reviewed retention/credential policy.
  */
 export async function reconcileBoundUltraMsgObservationLab(
@@ -33,8 +34,9 @@ export async function reconcileBoundUltraMsgObservationLab(
   keys: Keys,
   input: Input,
 ) {
-  const { claimId, binding, context, keyId } = input;
+  const { claimId, binding, context } = input;
   if (
+    "keyId" in input ||
     !uuid.test(claimId) ||
     !uuid.test(context.payrollId) ||
     binding.referenceId !== claimId ||
@@ -50,7 +52,7 @@ export async function reconcileBoundUltraMsgObservationLab(
   );
 
   // No network call while a transaction or lock is held.
-  const eligibility = await prisma.$transaction(async (tx) => {
+  const checkEligibility = async (tx: Prisma.TransactionClient) => {
     const identity = await tx.$queryRaw<{ db: string; socket: boolean }[]>`
       SELECT current_database() AS db, inet_server_addr() IS NULL AS socket
     `;
@@ -63,9 +65,16 @@ export async function reconcileBoundUltraMsgObservationLab(
     }
 
     const rows = await tx.$queryRaw<
-      { recipient_digest: string; provider_message_digest: string }[]
+      {
+        recipient_digest: string;
+        recipient_key_id: string | null;
+        evidence_digest: string;
+        ledger_id: string;
+        provider_message_digest: string;
+      }[]
     >`
-      SELECT c."recipient_digest", m."provider_message_digest"
+      SELECT c."recipient_digest", c."recipient_key_id", c."evidence_digest",
+        c."ledger_id", m."provider_message_digest"
       FROM "tad_payroll_delivery_claim_lab" c
       JOIN "tad_payroll_delivery_message_lab" m USING ("claim_id")
       JOIN "payroll_payments" p ON p."id" = c."payroll_id"
@@ -82,11 +91,40 @@ export async function reconcileBoundUltraMsgObservationLab(
     ) {
       return "conflict";
     }
-    return verifyPayrollRecipientFingerprint(
+    const row = rows[0];
+    if (!row.recipient_key_id) return "conflict";
+    const recipient = verifyPayrollRecipientFingerprint(
       keys,
-      { keyId, digest: rows[0].recipient_digest },
+      { keyId: row.recipient_key_id, digest: row.recipient_digest },
       context,
     );
+    if (recipient !== "matched") return recipient;
+
+    try {
+      const evidence = await readRecordedPayrollSettlement(
+        tx,
+        context.payrollId,
+      );
+      if (
+        evidence.driverId !== context.driverId ||
+        evidence.ledgerId !== row.ledger_id ||
+        hash("fixture-evidence-v1", evidence) !== row.evidence_digest
+      ) {
+        return "conflict";
+      }
+      return "matched";
+    } catch (error: unknown) {
+      if (
+        error instanceof NotFoundException ||
+        error instanceof ConflictException
+      ) {
+        return "conflict";
+      }
+      throw error;
+    }
+  };
+  const eligibility = await prisma.$transaction(checkEligibility, {
+    isolationLevel: "RepeatableRead",
   });
   if (eligibility !== "matched") return eligibility;
 
@@ -110,5 +148,6 @@ export async function reconcileBoundUltraMsgObservationLab(
       outcome: result.observation,
     },
     true,
+    async (tx) => (await checkEligibility(tx)) === "matched",
   );
 }

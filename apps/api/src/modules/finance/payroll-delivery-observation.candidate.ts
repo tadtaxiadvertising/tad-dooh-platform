@@ -35,6 +35,7 @@ export async function appendPayrollDeliveryObservation(
   prisma: Pick<PrismaClient, "$transaction">,
   input: Observation,
   requireExistingBinding = false,
+  verifyEvidence?: (tx: Prisma.TransactionClient) => Promise<boolean>,
 ): Promise<Result> {
   if (
     !uuid.test(input.claimId) ||
@@ -55,6 +56,7 @@ export async function appendPayrollDeliveryObservation(
       `;
         if (claims.length !== 1) return "not-found";
         if (claims[0].state === "CLAIMED") return "not-terminal";
+        if (verifyEvidence && !(await verifyEvidence(tx))) return "conflict";
 
         const previous = await tx.$queryRaw<
           {

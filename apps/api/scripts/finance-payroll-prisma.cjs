@@ -704,6 +704,7 @@ async function verify() {
         payrollId: paid.id, ledgerId: ledger.id, channel: "WHATSAPP",
         evidenceDigest: hash("fixture-evidence-v1", evidence),
         recipientDigest: fingerprint.digest,
+        recipientKeyId: fingerprint.keyId,
       };
       const claim = await claimRecordedPayrollDelivery(first, input);
       assert.equal(claim.kind, "claimed");
@@ -718,6 +719,7 @@ async function verify() {
       let responseRows = [row];
       let readCount = 0;
       let unavailable = false;
+      let mutateDuringRead = false;
       const port = createUltraMsgPayrollReadPort(
         { instanceId: binding.instanceId, token: "synthetic-fixture-token" },
         async (url, init) => {
@@ -726,6 +728,9 @@ async function verify() {
           assert.equal(init.redirect, "error");
           assert.equal(new URL(url).origin, "https://api.ultramsg.com");
           if (unavailable) throw new Error("synthetic transport failure");
+          if (mutateDuringRead) {
+            await second.financialTransaction.update({ where: { id: ledger.id }, data: { amount: ledger.amount + 1 } });
+          }
           return new Response(JSON.stringify({ messages: responseRows }), {
             headers: { "content-type": "application/json" },
           });
@@ -735,7 +740,7 @@ async function verify() {
         require("../src/modules/finance/payroll-ultramsg-reconciliation.candidate.ts");
       const run = (client = first, change = {}, keyRing = keys) =>
         reconcileBoundUltraMsgObservationLab(client, port, keyRing, {
-          claimId: id, binding, context, keyId: fingerprint.keyId, ...change,
+          claimId: id, binding, context, ...change,
         });
       assert.equal(await run(), "conflict", "Missing dispatch binding must not be inferred");
       assert.equal(readCount, 0);
@@ -756,6 +761,35 @@ async function verify() {
       assert.equal(await run(first, { binding: { ...binding, messageId: 311778 } }), "conflict");
       assert.equal(await run(first, { binding: { ...binding, referenceId: randomUUID() } }), "conflict");
       assert.equal(readCount, 0, "Unbound identities must not reach the provider read port");
+      assert.equal(await run(first, { keyId: "fixture-v2" }), "conflict", "Caller cannot choose historical key");
+      assert.equal(readCount, 0);
+      assert.deepEqual(await claimRecordedPayrollDelivery(second, { ...input, recipientKeyId: "fixture-v2" }), { kind: "conflict" });
+      await second.financialTransaction.update({ where: { id: ledger.id }, data: { amount: ledger.amount + 1 } });
+      try {
+        assert.equal(await run(), "conflict", "Invalid ledger must block polling");
+        assert.equal(readCount, 0);
+      } finally {
+        await second.financialTransaction.update({ where: { id: ledger.id }, data: { amount: ledger.amount } });
+      }
+      await second.payrollPayment.update({ where: { id: paid.id }, data: { amount: paid.amount + 1 } });
+      await second.financialTransaction.update({ where: { id: ledger.id }, data: { amount: ledger.amount + 1, netAmount: ledger.netAmount + 1 } });
+      try {
+        assert.equal(await run(), "conflict", "Coherent but changed evidence must block polling");
+        assert.equal(readCount, 0);
+      } finally {
+        await second.payrollPayment.update({ where: { id: paid.id }, data: { amount: paid.amount } });
+        await second.financialTransaction.update({ where: { id: ledger.id }, data: { amount: ledger.amount, netAmount: ledger.netAmount } });
+      }
+      mutateDuringRead = true;
+      try {
+        assert.equal(await run(), "conflict", "Changed evidence during network must block append");
+      } finally {
+        mutateDuringRead = false;
+        await second.financialTransaction.update({ where: { id: ledger.id }, data: { amount: ledger.amount } });
+      }
+      assert.deepEqual(await summarizePayrollDeliveryObservation(first, id), {
+        reservation: "UNKNOWN", observation: "NONE", resendAllowed: false,
+      });
       responseRows = [];
       assert.equal(await run(), "unknown");
       responseRows = [row, { ...row, id: 311778 }];
@@ -766,6 +800,10 @@ async function verify() {
       assert.deepEqual(await summarizePayrollDeliveryObservation(first, id), {
         reservation: "UNKNOWN", observation: "NONE", resendAllowed: false,
       });
+      const restoredPayroll = await first.payrollPayment.findUniqueOrThrow({ where: { id: paid.id } });
+      const restoredLedger = await first.financialTransaction.findUniqueOrThrow({ where: { id: ledger.id } });
+      assert.deepEqual({ ...restoredPayroll, ...("updatedAt" in paid ? { updatedAt: paid.updatedAt } : {}) }, paid);
+      assert.deepEqual({ ...restoredLedger, ...("updatedAt" in ledger ? { updatedAt: ledger.updatedAt } : {}) }, ledger);
       responseRows = [row];
       assert.equal(await run(), "recorded");
       responseRows = [{ ...row, ack: "device" }];
@@ -780,8 +818,8 @@ async function verify() {
         reservation: "UNKNOWN", observation: "DELIVERED", resendAllowed: false,
       });
       assert.deepEqual(await claimRecordedPayrollDelivery(second, input), { kind: "existing", state: "UNKNOWN" });
-      assert.deepEqual(await first.payrollPayment.findUniqueOrThrow({ where: { id: paid.id } }), paid);
-      assert.deepEqual(await first.financialTransaction.findUniqueOrThrow({ where: { id: ledger.id } }), ledger);
+      assert.deepEqual(await first.payrollPayment.findUniqueOrThrow({ where: { id: paid.id } }), restoredPayroll);
+      assert.deepEqual(await first.financialTransaction.findUniqueOrThrow({ where: { id: ledger.id } }), restoredLedger);
       assert.deepEqual(await first.wallet.findUniqueOrThrow({ where: { id: wallet.id } }), wallet);
       assert.equal(notifications.length, count);
       console.log("TAD_ULTRAMSG_RECONCILIATION_E2E_LAB_PASS");

@@ -139,6 +139,28 @@ describe("UltraMsg bounded HTTP read candidate", () => {
     );
   });
 
+  it("aborts a stalled request at the total deadline", async () => {
+    jest.useFakeTimers();
+    try {
+      const { request, port } = fixture();
+      request.mockImplementationOnce((_url, init) => {
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(new Error("fixture aborted"));
+          });
+        });
+      });
+      const result = expect(port.readPage(binding)).rejects.toThrow(
+        "Provider read unavailable",
+      );
+      await jest.advanceTimersByTimeAsync(5000);
+      await result;
+      expect(request).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it("sanitizes transport errors and does not retry", async () => {
     const { request, port } = fixture();
     request.mockRejectedValueOnce(new Error(token));

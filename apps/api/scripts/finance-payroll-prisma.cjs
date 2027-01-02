@@ -1012,6 +1012,20 @@ async function verify() {
       console.log("TAD_PAYROLL_REFERENCE_UNIQUENESS_LAB_PASS");
     });
 
+    await runCase("payroll reference index 10x benchmark laboratory", async () => {
+      const { measurePayrollReferenceIndexes } = require("./payroll-reference-index-benchmark.cjs");
+      const metrics = await measurePayrollReferenceIndexes(sql);
+      assert.deepEqual(metrics.map(item => item.rows), [10000, 100000]);
+      for (const item of metrics) {
+        assert.equal(item.builds.length, 4);
+        assert.equal(item.lookups.unindexed.samples.length, 5);
+        assert.equal(item.lookups.indexed.samples.length, 5);
+        assert.ok(item.lookups.indexed.nodes.some(node => node.includes("Index")));
+      }
+      console.log("TAD_PAYROLL_REFERENCE_INDEX_10X_METRICS " + JSON.stringify(metrics));
+      console.log("TAD_PAYROLL_REFERENCE_INDEX_10X_LAB_PASS");
+    });
+
     if (failures.length) {
       throw new Error("RED payroll contracts: " + failures.length + "\n" + failures.join("\n"));
     }

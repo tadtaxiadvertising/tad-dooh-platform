@@ -19,7 +19,10 @@ describe("UltraMsg bounded HTTP read candidate", () => {
     body: "private fixture message",
   };
   function fixture() {
-    const request = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>();
+    const request = jest.fn<
+      ReturnType<typeof fetch>,
+      Parameters<typeof fetch>
+    >();
     request.mockResolvedValue(
       new Response(JSON.stringify({ messages: [row] }), {
         headers: { "content-type": "application/json" },
@@ -86,26 +89,32 @@ describe("UltraMsg bounded HTTP read candidate", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it.each([301, 401, 429, 500])("rejects HTTP %i without retry", async (status) => {
-    const { request, port } = fixture();
-    request.mockResolvedValueOnce(
-      new Response("private response", {
-        status,
-        headers: { location: "https://example.invalid/" },
-      }),
-    );
-    await expect(port.readPage(binding)).rejects.toThrow(
-      "Provider read unavailable",
-    );
-    expect(request).toHaveBeenCalledTimes(1);
-  });
+  it.each([301, 401, 429, 500])(
+    "rejects HTTP %i without retry",
+    async (status) => {
+      const { request, port } = fixture();
+      request.mockResolvedValueOnce(
+        new Response("private response", {
+          status,
+          headers: { location: "https://example.invalid/" },
+        }),
+      );
+      await expect(port.readPage(binding)).rejects.toThrow(
+        "Provider read unavailable",
+      );
+      expect(request).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it.each([
     ["text/html", "<html>fixture</html>"],
     ["application/json", "{"],
     ["application/json", '{"messages":null}'],
     ["application/json", '{"messages":[null]}'],
-    ["application/json", JSON.stringify({ messages: [{ ...row, ack: { body: "private" } }] })],
+    [
+      "application/json",
+      JSON.stringify({ messages: [{ ...row, ack: { body: "private" } }] }),
+    ],
     ["application/json", JSON.stringify({ messages: Array(101).fill(row) })],
   ])("rejects an invalid payload", async (contentType, body) => {
     const { request, port } = fixture();

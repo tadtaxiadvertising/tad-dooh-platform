@@ -10,6 +10,7 @@ type ClaimInput = {
   channel: Channel;
   evidenceDigest: string;
   recipientDigest: string;
+  recipientKeyId?: string;
 };
 type Decision =
   | { kind: "claimed"; claimId: string }
@@ -46,7 +47,10 @@ export async function claimRecordedPayrollDelivery(
     !uuid.test(input.ledgerId) ||
     !["EMAIL", "WHATSAPP"].includes(input.channel) ||
     !digest.test(input.evidenceDigest) ||
-    !digest.test(input.recipientDigest)
+    !digest.test(input.recipientDigest) ||
+    (input.recipientKeyId !== undefined &&
+      (typeof input.recipientKeyId !== "string" ||
+        !/^[a-zA-Z0-9_-]{1,32}$/.test(input.recipientKeyId)))
   ) {
     throw new Error("Invalid delivery claim candidate");
   }
@@ -58,10 +62,10 @@ export async function claimRecordedPayrollDelivery(
       const inserted = await tx.$queryRaw<{ claim_id: string }[]>`
         INSERT INTO "tad_payroll_delivery_claim_lab"
           ("claim_id", "payroll_id", "ledger_id", "channel",
-           "evidence_digest", "recipient_digest")
+           "evidence_digest", "recipient_digest", "recipient_key_id")
         VALUES (${claimId}::uuid, ${input.payrollId}::uuid,
           ${input.ledgerId}::uuid, ${input.channel},
-          ${input.evidenceDigest}, ${input.recipientDigest})
+          ${input.evidenceDigest}, ${input.recipientDigest}, ${input.recipientKeyId ?? null})
         ON CONFLICT ("payroll_id", "channel") DO NOTHING
         RETURNING "claim_id"
       `;
@@ -73,10 +77,11 @@ export async function claimRecordedPayrollDelivery(
           ledger_id: string;
           evidence_digest: string;
           recipient_digest: string;
+          recipient_key_id: string | null;
           state: State;
         }[]
       >`
-        SELECT "ledger_id", "evidence_digest", "recipient_digest", "state"
+        SELECT "ledger_id", "evidence_digest", "recipient_digest", "recipient_key_id", "state"
         FROM "tad_payroll_delivery_claim_lab"
         WHERE "payroll_id" = ${input.payrollId}::uuid
           AND "channel" = ${input.channel}
@@ -85,7 +90,8 @@ export async function claimRecordedPayrollDelivery(
         rows.length !== 1 ||
         rows[0].ledger_id !== input.ledgerId.toLowerCase() ||
         rows[0].evidence_digest !== input.evidenceDigest ||
-        rows[0].recipient_digest !== input.recipientDigest
+        rows[0].recipient_digest !== input.recipientDigest ||
+        rows[0].recipient_key_id !== (input.recipientKeyId ?? null)
       ) {
         return { kind: "conflict" };
       }

@@ -34,6 +34,8 @@ async function assertLab(tx: Prisma.TransactionClient): Promise<void> {
 export async function appendPayrollDeliveryObservation(
   prisma: Pick<PrismaClient, "$transaction">,
   input: Observation,
+  requireExistingBinding = false,
+  verifyEvidence?: (tx: Prisma.TransactionClient) => Promise<boolean>,
 ): Promise<Result> {
   if (
     !uuid.test(input.claimId) ||
@@ -54,6 +56,7 @@ export async function appendPayrollDeliveryObservation(
       `;
         if (claims.length !== 1) return "not-found";
         if (claims[0].state === "CLAIMED") return "not-terminal";
+        if (verifyEvidence && !(await verifyEvidence(tx))) return "conflict";
 
         const previous = await tx.$queryRaw<
           {
@@ -78,12 +81,14 @@ export async function appendPayrollDeliveryObservation(
 
         // Roll back tentative message binding if another claim wins an event
         // race. A conflict must not poison the losing claim's message identity.
-        await tx.$executeRaw`
-        INSERT INTO "tad_payroll_delivery_message_lab"
-          ("claim_id", "provider_message_digest")
-        VALUES (${input.claimId}::uuid, ${input.providerMessageDigest})
-        ON CONFLICT DO NOTHING
-      `;
+        if (!requireExistingBinding) {
+          await tx.$executeRaw`
+          INSERT INTO "tad_payroll_delivery_message_lab"
+            ("claim_id", "provider_message_digest")
+          VALUES (${input.claimId}::uuid, ${input.providerMessageDigest})
+          ON CONFLICT DO NOTHING
+        `;
+        }
         const bindings = await tx.$queryRaw<
           { provider_message_digest: string }[]
         >`

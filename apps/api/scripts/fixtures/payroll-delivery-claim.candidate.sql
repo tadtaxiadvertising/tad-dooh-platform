@@ -17,6 +17,7 @@ CREATE TABLE "tad_payroll_delivery_claim_lab" (
   "channel" TEXT NOT NULL CHECK ("channel" IN ('EMAIL', 'WHATSAPP')),
   "evidence_digest" TEXT NOT NULL CHECK ("evidence_digest" ~ '^[0-9a-f]{64}$'),
   "recipient_digest" TEXT NOT NULL CHECK ("recipient_digest" ~ '^[0-9a-f]{64}$'),
+  "recipient_key_id" TEXT CHECK ("recipient_key_id" ~ '^[a-zA-Z0-9_-]{1,32}$'),
   "state" TEXT NOT NULL DEFAULT 'CLAIMED'
     CHECK ("state" IN ('CLAIMED', 'ACCEPTED', 'UNKNOWN', 'FAILED_DEFINITE')),
   "created_at" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,

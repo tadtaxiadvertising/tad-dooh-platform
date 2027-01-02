@@ -710,12 +710,6 @@ async function verify() {
       const id = claim.claimId;
       const binding = { instanceId: "instance123", messageId: 311777, referenceId: id, phone };
       const messageDigest = hash("fixture-message-v1", binding.instanceId, binding.messageId);
-      // Simulate a previously established dispatch receipt. No provider call or
-      // actual dispatch is made; polling must not establish a new message identity.
-      await first.$executeRaw`
-        INSERT INTO "tad_payroll_delivery_message_lab" ("claim_id", "provider_message_digest")
-        VALUES (${id}::uuid, ${messageDigest})
-      `;
       assert.equal(await recordPayrollDeliveryOutcome(first, id, "UNKNOWN"), "recorded");
       const row = {
         id: binding.messageId, referenceId: binding.referenceId, to: "18095550100@c.us",
@@ -743,6 +737,18 @@ async function verify() {
         reconcileBoundUltraMsgObservationLab(client, port, keyRing, {
           claimId: id, binding, context, keyId: fingerprint.keyId, ...change,
         });
+      assert.equal(await run(), "conflict", "Missing dispatch binding must not be inferred");
+      assert.equal(readCount, 0);
+      assert.equal(await appendPayrollDeliveryObservation(first, {
+        claimId: id, providerMessageDigest: messageDigest,
+        providerEventDigest: hash("unbound-fixture-event", id), outcome: "DELIVERED",
+      }, true), "conflict");
+      // Simulate a previously established dispatch receipt. No provider call or
+      // actual dispatch is made; polling must not establish a new message identity.
+      await first.$executeRaw`
+        INSERT INTO "tad_payroll_delivery_message_lab" ("claim_id", "provider_message_digest")
+        VALUES (${id}::uuid, ${messageDigest})
+      `;
       assert.equal(verifyPayrollRecipientFingerprint(keys, fingerprint, context), "matched");
       const retiredKeys = new Map([["fixture-v2", keys.get("fixture-v2")]]);
       assert.equal(await run(first, {}, retiredKeys), "unavailable");
@@ -768,6 +774,8 @@ async function verify() {
       assert.equal(observed.filter(x => x === "existing").length, 9);
       responseRows = [{ ...row, ack: "read" }];
       assert.equal(await run(), "existing");
+      const events = await first.$queryRaw`SELECT count(*)::int AS count FROM "tad_payroll_delivery_observation_lab" WHERE "claim_id" = ${id}::uuid`;
+      assert.deepEqual(events, [{ count: 2 }]);
       assert.deepEqual(await summarizePayrollDeliveryObservation(first, id), {
         reservation: "UNKNOWN", observation: "DELIVERED", resendAllowed: false,
       });

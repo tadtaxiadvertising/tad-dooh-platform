@@ -487,7 +487,7 @@ export class FinanceService {
    * Processes a payment for a driver and records it in the database.
    *
    * F15: reclamación atómica de nómina persistida + ledger + wallet y referencia
-   * interna `PAY-YYMM-UUID8` generada por el servidor (no controlada por el cliente).
+   * interna `PAY-YYMM-UUIDv4` generada por el servidor (no controlada por el cliente).
    * El endpoint expuesto aplica IdempotencyInterceptor (Idempotency-Key).
    */
   async processPayment(
@@ -568,7 +568,7 @@ export class FinanceService {
 
         // Claim the persisted amount once. PostgreSQL rechecks the predicate
         // after a concurrent row writer commits; only the winner may credit.
-        const reference = `PAY-${String(year).slice(2)}${String(month).padStart(2, "0")}-${crypto.randomUUID().slice(0, 8)}`;
+        const reference = `PAY-${String(year).slice(2)}${String(month).padStart(2, "0")}-${crypto.randomUUID()}`;
         const claim = await tx.payrollPayment.updateMany({
           where: {
             id: existing.id,

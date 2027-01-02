@@ -110,6 +110,22 @@ export function createUltraMsgPayrollReadPort(
         const rows = json.messages;
         if (rows.length > 100 || !rows.every(record)) throw unavailable();
 
+        const fields = ["id", "referenceId", "to", "type", "status", "ack"];
+        for (const row of rows) {
+          if (
+            fields.some((field) => {
+              const value = row[field];
+              return (
+                value != null &&
+                typeof value !== "string" &&
+                typeof value !== "number"
+              );
+            })
+          ) {
+            throw unavailable();
+          }
+        }
+
         // Do not return provider bodies, attachments or extra metadata.
         return {
           instanceId,

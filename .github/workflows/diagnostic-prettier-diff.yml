@@ -18,5 +18,5 @@ jobs:
           node-version: '22'
       - name: Format two reviewed source files and print diff
         run: |
-          npx --yes prettier@3.9.10 --write apps/api/src/modules/finance/payroll-ultramsg-read.candidate.spec.ts
-          git diff -- apps/api/src/modules/finance/payroll-ultramsg-read.candidate.spec.ts
+          npx --yes prettier@3.9.10 --write apps/api/src/modules/finance/payroll-ultramsg-http-read.candidate.spec.ts apps/api/src/modules/finance/payroll-ultramsg-reconciliation.candidate.ts
+          git diff -- apps/api/src/modules/finance/payroll-ultramsg-http-read.candidate.spec.ts apps/api/src/modules/finance/payroll-ultramsg-reconciliation.candidate.ts

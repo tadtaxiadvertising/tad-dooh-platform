@@ -57,7 +57,10 @@ export async function resolveRecordedPayrollPhone(
     const meta = user.app_metadata;
     const confirmedAt = Date.parse(user.phone_confirmed_at || "");
     const pendingPhone = "new_phone" in user ? user.new_phone : undefined;
-    const bannedUntil = "banned_until" in user ? user.banned_until : undefined;
+    const ban = "banned_until" in user ? user.banned_until : undefined;
+    const banDate = typeof ban === "string" ? Date.parse(ban) : NaN;
+    const hasInvalidBan =
+      ban != null && (!Number.isFinite(banDate) || banDate > now);
     const hasPendingPhone = pendingPhone != null && pendingPhone !== "";
     if (
       user.id !== driver.authUserId ||
@@ -66,10 +69,7 @@ export async function resolveRecordedPayrollPhone(
       !Number.isFinite(confirmedAt) ||
       confirmedAt > now ||
       hasPendingPhone ||
-      (bannedUntil != null &&
-        (typeof bannedUntil !== "string" ||
-          !Number.isFinite(Date.parse(bannedUntil)) ||
-          Date.parse(bannedUntil) > now)) ||
+      hasInvalidBan ||
       meta?.role !== "DRIVER" ||
       meta.entityId !== driverId ||
       meta.tad_onboarding_reservation !== undefined ||

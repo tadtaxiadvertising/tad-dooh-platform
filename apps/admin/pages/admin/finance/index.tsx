@@ -15,6 +15,7 @@ import {
   getFinancialSummary,
   getFinancialLedger,
   downloadPayrollCsv,
+  downloadRecordedPayrollPdf,
   downloadCampaignReport,
   openInvoiceHtml,
 } from "@tad/services";
@@ -37,8 +38,6 @@ import {
   Building2,
   RefreshCcw,
   PieChart,
-  MessageSquare,
-  Mail,
 } from "lucide-react";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
@@ -63,8 +62,7 @@ export default function FinancePage() {
       gpsPoints: number;
       gpsBonus: number;
       totalAmount: number;
-      driverEmail?: string;
-      driverPhone?: string;
+      payrollId?: string | null;
       status?: string;
       paidAt?: string;
       reference?: string;
@@ -184,6 +182,17 @@ export default function FinancePage() {
         loadData();
       },
     });
+  };
+
+  const handleDownloadRecordedPayroll = async (
+    payrollId: string | null | undefined,
+  ) => {
+    if (!payrollId) return;
+    try {
+      await downloadRecordedPayrollPdf(payrollId);
+    } catch (err: unknown) {
+      toast.error("Constancia no disponible: " + getErrorMessage(err));
+    }
   };
 
   useTabSync("FINANCE", loadData);
@@ -338,6 +347,11 @@ export default function FinancePage() {
       <div className="animate-in fade-in slide-in-from-bottom-12 duration-1000 fill-mode-both">
         {activeTab === "payroll" ? (
           <div className="space-y-8">
+            <p className="text-sm text-gray-300 px-4 py-3 border border-gray-700 rounded-xl">
+              Comunicaciones manuales temporalmente no disponibles. La
+              constancia PDF de liquidaciones registradas no acredita una
+              transferencia bancaria.
+            </p>
             {/* Payroll Ledger Surface */}
             <div className="bg-gray-800/40 backdrop-blur-xl border border-gray-700/50 rounded-3xl overflow-hidden shadow-lg relative">
               <div className="absolute top-0 right-0 w-96 h-96 bg-tad-yellow/[0.02] blur-[120px] -z-10" />
@@ -535,88 +549,20 @@ export default function FinancePage() {
                                 </AntigravityButton>
                               )}
 
-                              <button
-                                onClick={async () => {
-                                  const loadingToast = toast.loading(
-                                    "Enviando comprobante WhatsApp...",
-                                  );
-                                  try {
-                                    const { sendDriverPaymentWhatsApp } =
-                                      await import("@tad/services");
-                                    await sendDriverPaymentWhatsApp({
-                                      phone: item.driverPhone || "",
-                                      driverName: item.driverName,
-                                      amount: item.totalAmount,
-                                      month: format(new Date(), "MMMM yyyy", {
-                                        locale: es,
-                                      }),
-                                    });
-                                    toast.success(
-                                      "✅ Notificado exitosamente",
-                                      { id: loadingToast },
-                                    );
-                                  } catch (err: unknown) {
-                                    toast.error(
-                                      "❌ Fallo: " + getErrorMessage(err),
-                                      {
-                                        id: loadingToast,
-                                      },
-                                    );
+                              {item.status === "PAID" && item.payrollId && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleDownloadRecordedPayroll(
+                                      item.payrollId,
+                                    )
                                   }
-                                }}
-                                title="Notificar por WhatsApp"
-                                className="w-12 h-12 flex items-center justify-center bg-gray-900 border border-[#25D366]/30 text-[#25D366] hover:bg-[#25D366] hover:text-white rounded-xl transition-all shadow-sm group/was"
-                              >
-                                <MessageSquare className="w-5 h-5 group-hover/was:scale-110 transition-transform" />
-                              </button>
-
-                              <button
-                                onClick={async () => {
-                                  setPromptConfig({
-                                    isOpen: true,
-                                    title: "Notificar por Email",
-                                    description: `Enviar comprobante de liquidación a ${item.driverName}.`,
-                                    defaultValue: item.driverEmail || "",
-                                    placeholder: "correo@ejemplo.com",
-                                    confirmText: "Enviar Email",
-                                    type: "email",
-                                    onConfirm: async (email: string) => {
-                                      const loadingToast = toast.loading(
-                                        "Enviando comprobante por email...",
-                                      );
-                                      try {
-                                        const { emailDriverPaymentConfirm } =
-                                          await import("@tad/services");
-                                        await emailDriverPaymentConfirm({
-                                          email,
-                                          driverName: item.driverName,
-                                          amount: item.totalAmount,
-                                          month: format(
-                                            new Date(),
-                                            "MMMM yyyy",
-                                            { locale: es },
-                                          ),
-                                          driverId: item.driverId,
-                                        });
-                                        toast.success(
-                                          "✅ Email enviado exitosamente",
-                                          { id: loadingToast },
-                                        );
-                                      } catch (err: unknown) {
-                                        toast.error(
-                                          "❌ Error al enviar email: " +
-                                            getErrorMessage(err),
-                                          { id: loadingToast },
-                                        );
-                                      }
-                                    },
-                                  });
-                                }}
-                                title="Notificar por Email"
-                                className="w-12 h-12 flex items-center justify-center bg-gray-900 border border-blue-500/30 text-blue-400 hover:bg-blue-500 hover:text-white rounded-xl transition-all shadow-sm group/mail"
-                              >
-                                <Mail className="w-5 h-5 group-hover/mail:scale-110 transition-transform" />
-                              </button>
+                                  className="px-3 py-2 flex items-center gap-2 bg-gray-900 border border-gray-700 text-white rounded-xl hover:bg-gray-700"
+                                >
+                                  <Download className="w-4 h-4" />
+                                  Constancia PDF
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>

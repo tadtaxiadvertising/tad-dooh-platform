@@ -130,3 +130,14 @@ test("cards use the boundary and do not assert an unsupported health ratio", () 
   assert.ok(source.includes("Resumen financiero no disponible"));
   assert.doesNotMatch(source, /SALUDABLE|netProjection > 0 \? 85 : 15/);
 });
+
+test("payroll UI does not offer blocked manual delivery and uses exact recorded ID", () => {
+  assert.doesNotMatch(source, /sendDriverPaymentWhatsApp|emailDriverPaymentConfirm/);
+  assert.match(source, /Comunicaciones manuales temporalmente no disponibles/);
+  assert.match(source, /downloadRecordedPayrollPdf\(payrollId\)/);
+  assert.match(source, /item\.status === "PAID" && item\.payrollId/);
+  assert.match(source, /handlePay\(item\.driverId, item\.totalAmount\)/);
+  const sdk = fs.readFileSync(path.join(root, "packages/services/api.ts"), "utf8");
+  assert.ok(sdk.includes("/finance/payroll/${payrollId}/recorded.pdf"));
+  assert.match(sdk, /downloadRecordedPayrollPdf/);
+});

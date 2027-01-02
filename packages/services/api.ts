@@ -477,6 +477,14 @@ export const downloadTransactionPdf = async (id: string) => {
   triggerDownload(res.data, `Recibo_Transaccion_${id.substring(0,8)}.pdf`, 'application/pdf');
 };
 
+export const downloadRecordedPayrollPdf = async (payrollId: string) => {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(payrollId)) {
+    throw new Error('Identificador de nómina inválido');
+  }
+  const res = await api.get(`/finance/payroll/${payrollId}/recorded.pdf`, { responseType: 'blob' });
+  triggerDownload(res.data, `TAD_Liquidacion_${payrollId}.pdf`, 'application/pdf');
+};
+
 export const downloadDriverInvoicePdf = async (driverId: string) => {
   const res = await api.get(`/sheets/invoice/${driverId}`, { responseType: 'blob' });
   triggerDownload(res.data, `TAD_Factura_${driverId}.pdf`, 'application/pdf');

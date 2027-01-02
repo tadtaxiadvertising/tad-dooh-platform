@@ -922,6 +922,44 @@ async function verify() {
       assert.equal(await sql("SELECT count(*) FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'tad_payroll_reference_unique_lab'"), "0");
       await assert.rejects(service(first).getRecordedPayrollSettlement(paid.id), expectConflict);
 
+      // The earlier atomic build failed cleanly. A concurrent build behaves
+      // differently: it can leave an invalid index in the catalog.
+      const concurrentIndex = 'CREATE UNIQUE INDEX CONCURRENTLY "tad_payroll_reference_concurrent_lab" ON "public"."payroll_payments" ("reference_num")';
+      const concurrentState = async () => JSON.parse(await sql(`
+        SELECT COALESCE(json_agg(json_build_object(
+          'valid', i.indisvalid, 'ready', i.indisready, 'live', i.indislive,
+          'unique', i.indisunique, 'definition', pg_get_indexdef(i.indexrelid)
+        )), '[]'::json)
+        FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public' AND c.relname = 'tad_payroll_reference_concurrent_lab'
+          AND i.indrelid = 'public.payroll_payments'::regclass
+      `));
+      const isolatedStatement = async statement => {
+        assert.equal(await sql("SELECT current_database() || ':' || (inet_server_addr() IS NULL)::text"), db + ":true");
+        return sql(statement); // fixed statement, disposable container, own psql session
+      };
+      await assert.rejects(isolatedStatement("BEGIN; " + concurrentIndex + "; COMMIT;"),
+        error => /cannot run inside a transaction block/i.test(error.stderr || error.message));
+      assert.deepEqual(await concurrentState(), []);
+      await assert.rejects(isolatedStatement(concurrentIndex),
+        error => /could not create unique index|duplicate key/i.test(error.stderr || error.message));
+      const invalid = await concurrentState();
+      assert.equal(invalid.length, 1);
+      assert.equal(invalid[0].valid, false);
+      assert.equal(invalid[0].unique, true);
+      assert.deepEqual(await preflight(), dirty);
+      // IF NOT EXISTS is not a recovery mechanism: it can succeed without
+      // rebuilding the invalid index. Demonstrate this only in the fixture.
+      await isolatedStatement(concurrentIndex.replace("INDEX CONCURRENTLY", "INDEX CONCURRENTLY IF NOT EXISTS"));
+      assert.deepEqual(await concurrentState(), invalid);
+      // Drop only the exact invalid synthetic index, never a valid index.
+      assert.equal((await concurrentState())[0].valid, false);
+      await isolatedStatement('DROP INDEX CONCURRENTLY "public"."tad_payroll_reference_concurrent_lab"');
+      assert.deepEqual(await concurrentState(), []);
+      assert.deepEqual(await preflight(), dirty);
+      assert.deepEqual(await first.payrollPayment.findUniqueOrThrow({ where: { id: duplicate.id } }), duplicate);
+
       // Test cleanup only: never propose deleting historical production data.
       await first.payrollPayment.delete({ where: { id: duplicate.id } });
       await first.payrollPayment.delete({ where: { id: blank.id } });
@@ -929,6 +967,18 @@ async function verify() {
       assert.equal((await preflight()).blank_references, original.blank_references);
       await sql(indexSql);
       assert.equal(await sql("SELECT count(*) FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname = 'tad_payroll_reference_unique_lab' AND i.indisunique AND i.indisvalid"), "1");
+      await isolatedStatement(concurrentIndex);
+      const valid = await concurrentState();
+      assert.equal(valid.length, 1);
+      assert.equal(valid[0].valid, true);
+      assert.equal(valid[0].ready, true);
+      assert.equal(valid[0].live, true);
+      assert.equal(valid[0].unique, true);
+      assert.match(valid[0].definition, /ON public\.payroll_payments USING btree \(reference_num\)$/);
+      // Remove the ordinary synthetic index only after proving its replacement
+      // is valid. All remaining uniqueness/rollback assertions exercise CIC.
+      await isolatedStatement('DROP INDEX "public"."tad_payroll_reference_unique_lab"');
+      assert.equal(await sql("SELECT count(*) FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'tad_payroll_reference_unique_lab'"), "0");
       const pendingA = await payroll(other.id, 22);
       const pendingB = await payroll(third.id, 23);
       assert.equal(pendingA.referenceNum, null);
@@ -958,6 +1008,7 @@ async function verify() {
       assert.deepEqual(await first.wallet.findUniqueOrThrow({ where: { id: wallet.id } }), wallet);
       assert.equal(notifications.length, count);
       assert.equal((await service(first).getRecordedPayrollSettlement(paid.id)).reference, paid.referenceNum);
+      console.log("TAD_PAYROLL_REFERENCE_CONCURRENT_INDEX_RECOVERY_LAB_PASS");
       console.log("TAD_PAYROLL_REFERENCE_UNIQUENESS_LAB_PASS");
     });
 

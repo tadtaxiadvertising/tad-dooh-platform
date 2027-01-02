@@ -52,7 +52,10 @@ export async function reconcileBoundUltraMsgObservationLab(
   );
 
   // No network call while a transaction or lock is held.
-  const checkEligibility = async (tx: Prisma.TransactionClient) => {
+  const checkEligibility = async (
+    tx: Prisma.TransactionClient,
+    lockEvidence = false,
+  ) => {
     const identity = await tx.$queryRaw<{ db: string; socket: boolean }[]>`
       SELECT current_database() AS db, inet_server_addr() IS NULL AS socket
     `;
@@ -62,6 +65,26 @@ export async function reconcileBoundUltraMsgObservationLab(
       !identity[0].socket
     ) {
       throw new Error("Refused: isolated payroll fixture required");
+    }
+
+    if (lockEvidence) {
+      // The append transaction already holds the claim row lock. Protect
+      // existing financial evidence until the observation is committed.
+      // Wallet existence is sufficient: balance updates remain compatible.
+      // This cannot prevent a different payroll from acquiring the same
+      // reference; a reviewed uniqueness contract is still required.
+      const locked = await tx.$queryRaw<{ id: string }[]>`
+        SELECT p."id"
+        FROM "tad_payroll_delivery_claim_lab" c
+        JOIN "payroll_payments" p ON p."id" = c."payroll_id"
+        JOIN "financial_transactions" l ON l."id" = c."ledger_id"
+        JOIN "wallets" w ON w."driver_id_text_217" = p."driver_id"
+        JOIN "tad_payroll_delivery_message_lab" m USING ("claim_id")
+        WHERE c."claim_id" = ${claimId}::uuid
+          AND p."id" = ${context.payrollId}::uuid
+        FOR SHARE OF p, l, m FOR KEY SHARE OF w
+      `;
+      if (locked.length !== 1) return "conflict";
     }
 
     const rows = await tx.$queryRaw<
@@ -123,7 +146,7 @@ export async function reconcileBoundUltraMsgObservationLab(
       throw error;
     }
   };
-  const eligibility = await prisma.$transaction(checkEligibility, {
+  const eligibility = await prisma.$transaction((tx) => checkEligibility(tx), {
     isolationLevel: "RepeatableRead",
   });
   if (eligibility !== "matched") return eligibility;
@@ -148,6 +171,6 @@ export async function reconcileBoundUltraMsgObservationLab(
       outcome: result.observation,
     },
     true,
-    async (tx) => (await checkEligibility(tx)) === "matched",
+    async (tx) => (await checkEligibility(tx, true)) === "matched",
   );
 }

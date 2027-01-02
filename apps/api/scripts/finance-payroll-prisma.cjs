@@ -333,9 +333,12 @@ async function verify() {
       }];
       const result = await invoke(instance, person.id);
       assert.equal(result.amount, persistedAmount);
+      assert.match(result.referenceNum, /^PAY-2611-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      assert.equal((await invoke(instance, person.id)).referenceNum, result.referenceNum);
       const ledger = await first.financialTransaction.findMany({ where: { entityId: person.id } });
       assert.equal(ledger.length, 1);
       assert.equal(ledger[0].amount, persistedAmount);
+      assert.equal(ledger[0].reference, result.referenceNum);
       assert.equal((await first.wallet.findUniqueOrThrow({ where: { driverId: person.id } })).availableBalance,
         persistedAmount);
       console.log("PASS payment uses the persisted payroll amount for record, ledger and wallet");
@@ -422,7 +425,7 @@ async function verify() {
     // A valid PAID replay is read-only and must not send another notification.
     await runCase("valid paid replay", async () => {
       const person = await driver();
-      const reference = "FIXTURE-PAID-" + randomUUID();
+      const reference = "PAY-2611-" + randomUUID().slice(0, 8); // Legacy format must still replay.
       const record = await payroll(person.id, 321, "PAID", reference);
       await first.financialTransaction.create({ data: {
         type: "OUTGOING", category: "OPEX_DRIVER_PAYOUT", amount: 321,
@@ -443,6 +446,7 @@ async function verify() {
       };
       const result = await invoke(instance, person.id);
       assert.equal(result.id, record.id);
+      assert.equal(result.referenceNum, reference);
       assert.equal(calculations, 0, "PAID replay must not recalculate payroll");
       assert.equal((await first.wallet.findUniqueOrThrow({ where: { driverId: person.id } })).availableBalance, 321);
       assert.equal(notifications.length, notificationCount);

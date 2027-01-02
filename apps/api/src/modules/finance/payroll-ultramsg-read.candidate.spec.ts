@@ -54,22 +54,24 @@ describe("UltraMsg payroll read-only contract candidate", () => {
     },
   );
 
-  it.each([
-    [],
-    [{ ...message, id: 311778 }],
-    [{ ...message, id: String(binding.messageId) }],
-    [message, message],
-    [message, { ...message, id: 311778 }],
-    [message, { ...message, id: String(binding.messageId) }],
-    [{ ...message, referenceId: null }],
-    [{ ...message, referenceId: "different" }],
-    [{ ...message, to: "18295550100@c.us" }],
-    [{ ...message, to: "18095550100@g.us" }],
-    [{ ...message, type: "document" }],
-    [null, message],
-    Array.from({ length: 101 }, () => message),
-    null,
-  ].map((rows) => [rows]))("does not trust response %#", async (rows) => {
+  it.each(
+    [
+      [],
+      [{ ...message, id: 311778 }],
+      [{ ...message, id: String(binding.messageId) }],
+      [message, message],
+      [message, { ...message, id: 311778 }],
+      [message, { ...message, id: String(binding.messageId) }],
+      [{ ...message, referenceId: null }],
+      [{ ...message, referenceId: "different" }],
+      [{ ...message, to: "18295550100@c.us" }],
+      [{ ...message, to: "18095550100@g.us" }],
+      [{ ...message, type: "document" }],
+      [null, message],
+      Array.from({ length: 101 }, () => message),
+      null,
+    ].map((rows) => [rows]),
+  )("does not trust response %#", async (rows) => {
     const f = fixture(rows);
     await expect(f.run()).resolves.toEqual({ kind: "unknown" });
   });

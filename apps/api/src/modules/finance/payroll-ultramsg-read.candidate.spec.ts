@@ -59,6 +59,8 @@ describe("UltraMsg payroll read-only contract candidate", () => {
     [{ ...message, id: 311778 }],
     [{ ...message, id: String(binding.messageId) }],
     [message, message],
+    [message, { ...message, id: 311778 }],
+    [message, { ...message, id: String(binding.messageId) }],
     [{ ...message, referenceId: null }],
     [{ ...message, referenceId: "different" }],
     [{ ...message, to: "18295550100@c.us" }],

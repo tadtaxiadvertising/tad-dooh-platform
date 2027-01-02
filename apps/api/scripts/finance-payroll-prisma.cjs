@@ -800,6 +800,10 @@ async function verify() {
       assert.deepEqual(await summarizePayrollDeliveryObservation(first, id), {
         reservation: "UNKNOWN", observation: "NONE", resendAllowed: false,
       });
+      const restoredPayroll = await first.payrollPayment.findUniqueOrThrow({ where: { id: paid.id } });
+      const restoredLedger = await first.financialTransaction.findUniqueOrThrow({ where: { id: ledger.id } });
+      assert.deepEqual({ ...restoredPayroll, ...("updatedAt" in paid ? { updatedAt: paid.updatedAt } : {}) }, paid);
+      assert.deepEqual({ ...restoredLedger, ...("updatedAt" in ledger ? { updatedAt: ledger.updatedAt } : {}) }, ledger);
       responseRows = [row];
       assert.equal(await run(), "recorded");
       responseRows = [{ ...row, ack: "device" }];
@@ -814,11 +818,8 @@ async function verify() {
         reservation: "UNKNOWN", observation: "DELIVERED", resendAllowed: false,
       });
       assert.deepEqual(await claimRecordedPayrollDelivery(second, input), { kind: "existing", state: "UNKNOWN" });
-      const finalPayroll = await first.payrollPayment.findUniqueOrThrow({ where: { id: paid.id } });
-      // Fixture mutations above may change ORM-managed updatedAt; compare business fields.
-      assert.deepEqual({ ...finalPayroll, ...("updatedAt" in paid ? { updatedAt: paid.updatedAt } : {}) }, paid);
-      const finalLedger = await first.financialTransaction.findUniqueOrThrow({ where: { id: ledger.id } });
-      assert.deepEqual({ ...finalLedger, ...("updatedAt" in ledger ? { updatedAt: ledger.updatedAt } : {}) }, ledger);
+      assert.deepEqual(await first.payrollPayment.findUniqueOrThrow({ where: { id: paid.id } }), restoredPayroll);
+      assert.deepEqual(await first.financialTransaction.findUniqueOrThrow({ where: { id: ledger.id } }), restoredLedger);
       assert.deepEqual(await first.wallet.findUniqueOrThrow({ where: { id: wallet.id } }), wallet);
       assert.equal(notifications.length, count);
       console.log("TAD_ULTRAMSG_RECONCILIATION_E2E_LAB_PASS");

@@ -1,0 +1,22 @@
+name: Diagnostic Prettier diff only
+on:
+  push:
+    branches:
+      - diagnostic/prettier-1173-1176
+permissions:
+  contents: read
+jobs:
+  format-diff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Format two reviewed source files and print diff
+        run: |
+          npx --yes prettier@3.9.10 --write apps/api/src/modules/finance/payroll-recipient-binding.candidate.ts apps/api/src/modules/finance/payroll-delivery-observation.candidate.ts
+          git diff -- apps/api/src/modules/finance/payroll-recipient-binding.candidate.ts apps/api/src/modules/finance/payroll-delivery-observation.candidate.ts
